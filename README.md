@@ -1,6 +1,6 @@
 # fud
 
-fud (Financial Buddy) tracks one owner's money from bank notification emails. It has one Owner, no user table, and no forwarding addresses. The Parser registry includes the BCA Internet Transaction Journal reader for successful QRIS and virtual-account debits. Other Inbound Emails remain `unrecognized`; unreadable journals record a `failed` reason.
+fud (Financial Buddy) tracks one owner's money from bank notification emails. It has one Owner, no user table, and no forwarding addresses. Parsers read BCA transaction journals, cash withdrawals and deposits, and KlikBCA debit card purchases and refunds. Other Inbound Emails remain `unrecognized`; an unreadable email of a known layout records a `failed` reason. The home screen shows each month's Spent by Group.
 
 Next.js 16 serves the interface. WorkOS AuthKit signs the Owner in through Google and supplies an access token to Convex. Google Apps Script runs in the Owner's Google account, reads Gmail, and posts Inbound Emails to a Convex HTTP action. Convex deduplicates Gmail message ids and runs the Parser registry within the insertion mutation. Reactive queries update the interface without a reload.
 

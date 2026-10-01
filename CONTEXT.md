@@ -20,7 +20,7 @@ The millisecond timestamp reached by Gmail Sync after a 202 response or a perman
 _Avoid_: watermark, offset, checkpoint
 
 **Parser**:
-A pure function with an id and sender match that turns an Inbound Email into Transaction fields or returns null. The registry includes the BCA Internet Transaction Journal Parser for successful QRIS and virtual-account debits. An unreadable journal throws a reason for a failed Parse Status.
+A pure function with an id and sender match that turns an Inbound Email into Transaction fields or returns null. The registry reads BCA transaction journals, BCA cash emails, and KlikBCA debit card purchases and refunds. An unreadable email of a known layout throws a reason for a failed Parse Status.
 _Avoid_: extractor, recognizer, adapter
 
 **Parse Status**:
