@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useConvexAuth, useQuery } from "convex/react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
-import { formatAmount } from "./money";
+import { groups } from "../convex/groups";
+import { MonthView } from "./month-view";
+import { jakartaDate, monthQueryArgs, shownMonth } from "./month";
 
 function RelativeTime({ timestamp }: { timestamp: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -31,114 +34,92 @@ function RelativeTime({ timestamp }: { timestamp: number }) {
 }
 
 function OwnerView() {
-  const transactions = useQuery(api.transactions.recent);
+  const params = useSearchParams();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const today = jakartaDate(now);
+  const month = shownMonth(params.get("month"), today.slice(0, 7));
+  const spending = useQuery(api.spending.month, monthQueryArgs(month, today));
+  const setPayeeGroup = useMutation(api.spending.setPayeeGroup);
   const emails = useQuery(api.inboundEmails.recent);
   const latest = useQuery(api.inboundEmails.latestReceivedAt);
+  useEffect(() => {
+    if (params.get("month") === month) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("month", month);
+    window.history.replaceState(null, "", url);
+  }, [params, month]);
   return (
     <>
-      <div className="dashboard-intro">
-        <p className="eyebrow">Your record</p>
-        <h1>Money, in view.</h1>
-        <p className="muted last-received">
-          Last email received:{" "}
-          {latest === undefined ? (
-            "loading…"
-          ) : latest === null ? (
-            "none yet"
-          ) : (
-            <RelativeTime timestamp={latest} />
-          )}
-        </p>
-      </div>
-      <div className="dashboard-grid">
-        <section className="panel" aria-labelledby="transactions-heading">
-          <div className="panel-heading">
-            <h2 id="transactions-heading">Transactions</h2>
-            <span className="muted">Recent</span>
+      <MonthView
+        data={spending}
+        month={month}
+        today={today}
+        groupChoices={groups}
+        onChangeMonth={(next) => {
+          const url = new URL(window.location.href);
+          url.searchParams.set("month", next);
+          window.history.pushState(null, "", url);
+        }}
+        onSetPayeeGroup={(counterparty, group) => setPayeeGroup({ counterparty, group })}
+      />
+      <details className="panel bank-emails">
+        <summary>
+          <span>Bank emails</span>
+          <span className="muted">
+            Last email:{" "}
+            {latest === undefined ? (
+              "loading…"
+            ) : latest === null ? (
+              "none yet"
+            ) : (
+              <RelativeTime timestamp={latest} />
+            )}
+          </span>
+        </summary>
+        <div className="panel-heading">
+          <h2>Bank emails</h2>
+          <span className="muted">Latest 50</span>
+        </div>
+        {emails === undefined ? (
+          <p className="empty" role="status">
+            Loading bank emails…
+          </p>
+        ) : emails.length === 0 ? (
+          <div className="empty">
+            <span className="empty-symbol" aria-hidden="true">
+              ✉
+            </span>
+            <h3>Waiting for your first email.</h3>
+            <p>Connect Gmail to bring your bank emails here.</p>
           </div>
-          {transactions === undefined ? (
-            <p className="empty" role="status">
-              Loading transactions…
-            </p>
-          ) : transactions.length === 0 ? (
-            <div className="empty">
-              <span className="empty-symbol" aria-hidden="true">
-                ↗
-              </span>
-              <h3>Your first transaction starts here.</h3>
-              <p>When fud reads a bank email, the transaction shows up here.</p>
-            </div>
-          ) : (
-            <ul className="records">
-              {transactions.map((transaction) => (
-                <li key={transaction._id} className="transaction-row">
-                  <span className="direction" aria-hidden="true">
-                    {transaction.direction === "debit" ? "↗" : "↙"}
+        ) : (
+          <ul className="records">
+            {emails.map((email) => (
+              <li className="email-row" key={email._id}>
+                <div className="email-top">
+                  <h3>{email.subject || "(No subject)"}</h3>
+                  <span className={`status ${email.parse.status}`}>
+                    {
+                      { parsed: "Read", unrecognized: "Not read yet", failed: "Couldn't read" }[
+                        email.parse.status
+                      ]
+                    }
                   </span>
-                  <div className="record-copy">
-                    <h3>{transaction.counterparty || "No name provided"}</h3>
-                    <time
-                      className="muted"
-                      dateTime={new Date(transaction.occurredAt).toISOString()}
-                    >
-                      {new Intl.DateTimeFormat("en", {
-                        dateStyle: "medium",
-                        timeZone: "Asia/Jakarta",
-                      }).format(transaction.occurredAt)}
-                    </time>
-                  </div>
-                  <span className={`amount ${transaction.direction}`}>
-                    {formatAmount(transaction)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section className="panel" aria-labelledby="emails-heading">
-          <div className="panel-heading">
-            <h2 id="emails-heading">Bank emails</h2>
-            <span className="muted">Latest 50</span>
-          </div>
-          {emails === undefined ? (
-            <p className="empty" role="status">
-              Loading bank emails…
-            </p>
-          ) : emails.length === 0 ? (
-            <div className="empty">
-              <span className="empty-symbol" aria-hidden="true">
-                ✉
-              </span>
-              <h3>Waiting for your first email.</h3>
-              <p>Connect Gmail to bring your bank emails here.</p>
-            </div>
-          ) : (
-            <ul className="records">
-              {emails.map((email) => (
-                <li className="email-row" key={email._id}>
-                  <div className="email-top">
-                    <h3>{email.subject || "(No subject)"}</h3>
-                    <span className={`status ${email.parse.status}`}>
-                      {
-                        { parsed: "Read", unrecognized: "Not read yet", failed: "Couldn't read" }[
-                          email.parse.status
-                        ]
-                      }
-                    </span>
-                  </div>
-                  <p className="muted sender">{email.from}</p>
-                  <p className="muted">
-                    <RelativeTime timestamp={email.receivedAt} />
-                  </p>
-                  {email.parse.status === "failed" && (
-                    <p className="failure">{email.parse.reason}</p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+                </div>
+                <p className="muted sender">{email.from}</p>
+                <p className="muted">
+                  <RelativeTime timestamp={email.receivedAt} />
+                </p>
+                {email.parse.status === "failed" && <p className="failure">{email.parse.reason}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
     </>
   );
 }
@@ -172,7 +153,15 @@ export function Dashboard({ workosUserId }: { workosUserId: string }) {
           <code>{workosUserId}</code>
         </div>
       ) : (
-        <OwnerView />
+        <Suspense
+          fallback={
+            <p className="empty" role="status">
+              Opening this month…
+            </p>
+          }
+        >
+          <OwnerView />
+        </Suspense>
       )}
     </main>
   );

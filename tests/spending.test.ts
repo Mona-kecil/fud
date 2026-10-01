@@ -1,0 +1,284 @@
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { api } from "../convex/_generated/api";
+import type { Doc } from "../convex/_generated/dataModel";
+import { groups } from "../convex/groups";
+import { payeeKey } from "../convex/payee";
+import schema from "../convex/schema";
+
+const modules = import.meta.glob("../convex/**/*.{ts,js}");
+const setup = () => convexTest(schema, modules).withIdentity({ subject: "user_owner" });
+const at = (date: string) => Date.parse(date);
+type Transaction = Pick<
+  Doc<"transactions">,
+  "amountMinor" | "currency" | "direction" | "counterparty" | "occurredAt"
+>;
+const transaction = (
+  counterparty: string,
+  amountMinor: number,
+  date = "2026-10-02T12:00:00+07:00",
+  fields: Partial<Transaction> = {},
+): Transaction => ({
+  counterparty,
+  amountMinor,
+  currency: "IDR",
+  direction: "debit",
+  occurredAt: at(date),
+  ...fields,
+});
+async function seed(t: ReturnType<typeof setup>, transactions: Transaction[]) {
+  return t.run(async (ctx) => {
+    const emailId = await ctx.db.insert("inboundEmails", {
+      gmailMessageId: "fictional-spending",
+      from: "bank@example.com",
+      subject: "Test receipt",
+      receivedAt: 0,
+      parse: { status: "unrecognized" },
+    });
+    const rows = [];
+    for (const transaction of transactions) {
+      const id = await ctx.db.insert("transactions", {
+        ...transaction,
+        emailId,
+        parserId: "fixture",
+      });
+      rows.push((await ctx.db.get(id))!);
+    }
+    return rows;
+  });
+}
+
+beforeEach(() => vi.stubEnv("OWNER_WORKOS_USER_ID", "user_owner"));
+afterEach(() => vi.unstubAllEnvs());
+
+test("an empty record has no earliest month, groups, or normal amount", async () => {
+  expect(await setup().query(api.spending.month, { month: "2026-10" })).toEqual({
+    spentMinor: 0,
+    normalMinor: null,
+    groups: [],
+    transactions: [],
+    ungroupedPayees: 0,
+    earliestMonth: null,
+  });
+});
+
+test("Jakarta boundaries include local midnight and exclude the next month's midnight", async () => {
+  const t = setup();
+  const rows = await seed(t, [
+    transaction("Fictional boundary", 10, "2026-09-30T16:59:59.999Z"),
+    transaction("Fictional boundary", 20, "2026-09-30T17:00:00Z"),
+    transaction("Fictional boundary", 30, "2026-09-30T17:30:00Z"),
+    transaction("Fictional boundary", 40, "2026-10-31T16:59:59.999Z"),
+    transaction("Fictional boundary", 50, "2026-10-31T17:00:00Z"),
+  ]);
+  expect(await t.query(api.spending.month, { month: "2026-10" })).toEqual({
+    spentMinor: 90,
+    normalMinor: null,
+    groups: [{ group: null, amountMinor: 90, count: 3 }],
+    transactions: [rows[3], rows[2], rows[1]].map((row) => ({ ...row, group: null })),
+    ungroupedPayees: 1,
+    earliestMonth: "2026-09",
+  });
+  expect(await t.query(api.spending.month, { month: "2026-10", throughDay: 1 })).toEqual(
+    await t.query(api.spending.month, { month: "2026-10" }),
+  );
+});
+
+test("Spent nets refunds, excludes own, keeps foreign rows and counts distinct ungrouped Payees", async () => {
+  const t = setup();
+  const rows = await seed(t, [
+    transaction("Fictional cafe", 800, "2026-10-01T01:00:00+07:00"),
+    transaction(" fictional   CAFE ", 100, "2026-10-01T02:00:00+07:00", { direction: "credit" }),
+    transaction("Fictional account", 5000, "2026-10-01T03:00:00+07:00"),
+    transaction("Fictional account", 1000, "2026-10-01T04:00:00+07:00", { direction: "credit" }),
+    transaction("Fictional market", 200, "2026-10-01T05:00:00+07:00"),
+    transaction("Fictional market", 9000, "2026-10-01T06:00:00+07:00", { currency: "USD" }),
+    transaction("Fictional stranger", 10000, "2026-10-01T07:00:00+07:00"),
+    transaction(" fictional   STRANGER ", 300, "2026-10-01T08:00:00+07:00", {
+      direction: "credit",
+    }),
+    transaction("Fictional overseas", 99999, "2026-10-01T09:00:00+07:00", {
+      currency: "EUR",
+      direction: "credit",
+    }),
+  ]);
+  for (const [counterparty, group] of [
+    ["Fictional cafe", "food"],
+    ["Fictional account", "own"],
+    ["Fictional market", "groceries"],
+  ] as const)
+    await t.mutation(api.spending.setPayeeGroup, { counterparty, group });
+  const assigned = [
+    "food",
+    "food",
+    "own",
+    "own",
+    "groceries",
+    "groceries",
+    null,
+    null,
+    null,
+  ] as const;
+  expect(await t.query(api.spending.month, { month: "2026-10", throughDay: 1 })).toEqual({
+    spentMinor: 10600,
+    normalMinor: null,
+    groups: [
+      { group: "own", amountMinor: 4000, count: 2 },
+      { group: "food", amountMinor: 700, count: 2 },
+      { group: "groceries", amountMinor: 200, count: 2 },
+      { group: null, amountMinor: 9700, count: 3 },
+    ],
+    transactions: rows.map((row, index) => ({ ...row, group: assigned[index] })).reverse(),
+    ungroupedPayees: 2,
+    earliestMonth: "2026-10",
+  });
+});
+
+test("the derived validator accepts every Group in table order and rejects another id", async () => {
+  const t = setup();
+  for (const { id } of groups)
+    await t.mutation(api.spending.setPayeeGroup, { counterparty: `Fictional ${id}`, group: id });
+  expect(
+    await t.run(async (ctx) =>
+      (await ctx.db.query("payees").collect()).map(({ name, group }) => ({ name, group })),
+    ),
+  ).toEqual(groups.map(({ id }) => ({ name: payeeKey(`Fictional ${id}`), group: id })));
+  await expect(
+    t.mutation(api.spending.setPayeeGroup, {
+      counterparty: "Fictional invalid",
+      group: "invalid" as never,
+    }),
+  ).rejects.toThrow();
+});
+
+test("payee keys trim, collapse all whitespace, and use uppercase", () => {
+  expect(payeeKey(" \tFictional\n  shop\r\n ")).toBe("FICTIONAL SHOP");
+});
+
+test("setting a Group upserts one key, changes all matching Transactions, and null deletes it", async () => {
+  const t = setup();
+  const rows = await seed(t, [transaction("  Grab  ", 100), transaction("GRAB", 200)]);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "  Grab  ", group: "food" });
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "GRAB", group: "own" });
+  const payees = () =>
+    t.run(async (ctx) =>
+      (await ctx.db.query("payees").collect()).map(({ name, group }) => ({ name, group })),
+    );
+  expect(await payees()).toEqual([{ name: "GRAB", group: "own" }]);
+  const own = await t.query(api.spending.month, { month: "2026-10" });
+  expect(own).toEqual({
+    spentMinor: 0,
+    normalMinor: null,
+    groups: [{ group: "own", amountMinor: 300, count: 2 }],
+    transactions: rows.map((row) => ({ ...row, group: "own" })),
+    ungroupedPayees: 0,
+    earliestMonth: "2026-10",
+  });
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: " grab ", group: null });
+  expect(await payees()).toEqual([]);
+  expect(await t.query(api.spending.month, { month: "2026-10" })).toEqual({
+    ...own,
+    spentMinor: 300,
+    groups: [{ group: null, amountMinor: 300, count: 2 }],
+    transactions: own!.transactions.map((row) => ({ ...row, group: null })),
+    ungroupedPayees: 1,
+  });
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "GRAB", group: null });
+  expect(await payees()).toEqual([]);
+});
+
+test("whole-month normal uses only the preceding six months, skips empty months and rounds an even median", async () => {
+  const t = setup();
+  await seed(t, [
+    transaction("Fictional history", 9000, "2026-03-01T12:00:00+07:00"),
+    ...[
+      ["04", 100],
+      ["05", 201],
+      ["07", 300],
+      ["09", 400],
+    ].map(([month, amount]) =>
+      transaction("Fictional history", Number(amount), `2026-${month}-28T23:59:59.999+07:00`),
+    ),
+    transaction("Fictional history", 9999),
+    transaction("Fictional history", 9999, "2026-11-01T00:00:00+07:00"),
+  ]);
+  expect((await t.query(api.spending.month, { month: "2026-10" }))!.normalMinor).toBe(251);
+  expect(
+    (await t.query(api.spending.month, { month: "2026-10", throughDay: 2 }))!.normalMinor,
+  ).toBe(0);
+});
+
+test("normal through a day includes its final millisecond and uses the same spending rules", async () => {
+  const t = setup();
+  for (const [month, amount] of [
+    ["07", 100],
+    ["08", 200],
+    ["09", 300],
+  ] as const) {
+    await seed(t, [
+      transaction("Fictional history", amount, `2026-${month}-02T23:59:59.999+07:00`),
+      transaction("Fictional refund", 50, `2026-${month}-02T01:00:00+07:00`, {
+        direction: "credit",
+      }),
+      transaction("Fictional history", 1000, `2026-${month}-03T00:00:00+07:00`),
+      transaction("Fictional foreign", 5000, `2026-${month}-01T00:00:00+07:00`, {
+        currency: "USD",
+      }),
+      transaction("Fictional account", 10000, `2026-${month}-01T00:00:00+07:00`),
+    ]);
+  }
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional account", group: "own" });
+  expect(
+    (await t.query(api.spending.month, { month: "2026-10", throughDay: 2 }))!.normalMinor,
+  ).toBe(150);
+  expect((await t.query(api.spending.month, { month: "2026-10" }))!.normalMinor).toBe(1150);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional history", group: "own" });
+  expect((await t.query(api.spending.month, { month: "2026-10" }))!.normalMinor).toBe(-50);
+});
+
+test("throughDay 31 caps February and 30-day months and crosses a year", async () => {
+  const t = setup();
+  await seed(t, [
+    transaction("Fictional end", 100, "2025-12-31T23:59:59.999+07:00"),
+    transaction("Fictional end", 200, "2026-01-31T23:59:59.999+07:00"),
+    transaction("Fictional end", 300, "2026-02-28T23:59:59.999+07:00"),
+    transaction("Fictional end", 400, "2026-03-31T23:59:59.999+07:00"),
+    transaction("Fictional end", 500, "2026-04-30T23:59:59.999+07:00"),
+    transaction("Fictional end", 600, "2026-05-31T23:59:59.999+07:00"),
+    transaction("Fictional end", 9999, "2026-06-01T00:00:00+07:00"),
+  ]);
+  expect(
+    (await t.query(api.spending.month, { month: "2026-06", throughDay: 31 }))!.normalMinor,
+  ).toBe(350);
+  expect(
+    (await t.query(api.spending.month, { month: "2026-06", throughDay: 1 }))!.normalMinor,
+  ).toBe(0);
+});
+
+test("fewer than three months gives null; a foreign-only month still counts as a month with Transactions", async () => {
+  const t = setup();
+  await seed(t, [
+    transaction("Fictional history", 100, "2026-07-01T00:00:00+07:00"),
+    transaction("Fictional history", 300, "2026-08-01T00:00:00+07:00"),
+  ]);
+  expect((await t.query(api.spending.month, { month: "2026-10" }))!.normalMinor).toBeNull();
+  expect(
+    (await t.query(api.spending.month, { month: "2026-10", throughDay: 2 }))!.normalMinor,
+  ).toBeNull();
+  await seed(t, [
+    transaction("Fictional foreign", 9000, "2026-09-20T00:00:00+07:00", { currency: "USD" }),
+  ]);
+  expect((await t.query(api.spending.month, { month: "2026-10" }))!.normalMinor).toBe(100);
+});
+
+test.each(["2026-00", "2026-13", "2026-1", "26-10", "2026-10-01", " 2026-10", "2026-10\n", "bad"])(
+  "rejects malformed month %s",
+  async (month) => {
+    await expect(setup().query(api.spending.month, { month })).rejects.toThrow("YYYY-MM");
+  },
+);
+test.each([0, 32, -1, 1.5, NaN, Infinity])("rejects malformed day %s", async (throughDay) => {
+  await expect(setup().query(api.spending.month, { month: "2026-10", throughDay })).rejects.toThrow(
+    "day from 1 to 31",
+  );
+});

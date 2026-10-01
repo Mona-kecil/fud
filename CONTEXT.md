@@ -30,3 +30,12 @@ _Avoid_: processing state, outcome, classification
 **Transaction**:
 A debit or credit derived from an Inbound Email, with an integer amount in hundredths of the currency unit, currency, counterparty, timestamp, and Parser id.
 _Avoid_: payment, expense, entry, movement
+
+**Payee**:
+A counterparty whose key trims leading and trailing whitespace, collapses whitespace, and uses uppercase. One row in `payees` assigns its Group to every Transaction with that key. No row means Not grouped.
+
+**Group**:
+One of the ordered spending groups in `convex/groups.ts`. A Payee has at most one Group. My accounts appears apart from spending.
+
+**Spent**:
+IDR debits minus IDR credits, excluding Payees in My accounts. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta. A normal amount is the median Spent for the six preceding months with Transactions, with at least three such months.

@@ -1,0 +1,487 @@
+"use client";
+
+import { useEffect, useId, useReducer, useRef, useState, type CSSProperties } from "react";
+import { formatAmount, formatUnsignedAmount } from "./money";
+import {
+  daysFor,
+  emptySheet,
+  payeeKey,
+  payeesFor,
+  sheetReducer,
+  shiftMonth,
+  type GroupId,
+  type GroupSave,
+  type MonthData,
+  type Payee,
+  type SheetState,
+} from "./month";
+
+type Props = {
+  data: MonthData | null | undefined;
+  month: string;
+  today: string;
+  groupChoices: readonly { id: GroupId; label: string }[];
+  onChangeMonth: (month: string) => void;
+  onSetPayeeGroup: (counterparty: string, group: GroupId | null) => Promise<unknown>;
+};
+
+function netAmount(amountMinor: number, currency = "IDR") {
+  return (amountMinor < 0 ? "−" : "") + formatUnsignedAmount(amountMinor, currency);
+}
+
+const monthLabel = (month: string, year = true) =>
+  new Intl.DateTimeFormat("en", {
+    month: "long",
+    ...(year ? { year: "numeric" } : {}),
+    timeZone: "Asia/Jakarta",
+  }).format(new Date(`${month}-01T00:00:00+07:00`));
+const dayLabel = (date: string) => {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "Asia/Jakarta",
+  }).formatToParts(new Date(`${date}T00:00:00+07:00`));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value;
+  return `${part("weekday")}, ${part("day")} ${part("month")}`;
+};
+
+const colorForGroup = (group: GroupId | null, groupChoices: Props["groupChoices"]): CSSProperties =>
+  ({
+    "--group-color":
+      group === null
+        ? "var(--group-ungrouped)"
+        : `var(--group-${groupChoices.findIndex(({ id }) => id === group) + 1}, var(--group-ungrouped))`,
+  }) as CSSProperties;
+
+function GroupSheet({
+  children,
+  onClose,
+  titleId,
+  descriptionId,
+}: {
+  children: React.ReactNode;
+  onClose: () => void;
+  titleId: string;
+  descriptionId?: string;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    dialog.showModal();
+    document.body.style.overflow = "hidden";
+    return () => {
+      dialog.close();
+      document.body.style.overflow = overflow;
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="group-sheet"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < bounds.left ||
+          event.clientX > bounds.right ||
+          event.clientY < bounds.top ||
+          event.clientY > bounds.bottom
+        )
+          onClose();
+      }}
+    >
+      <button
+        type="button"
+        className="sheet-close"
+        aria-label="Close group choices"
+        onClick={onClose}
+      >
+        ×
+      </button>
+      {children}
+    </dialog>
+  );
+}
+
+function SaveErrors({
+  errors,
+  onSave,
+}: {
+  errors: GroupSave[];
+  onSave: (name: string, group: GroupId | null, advance: boolean) => void;
+}) {
+  return (
+    <div className="save-errors">
+      {errors.map((error) => (
+        <p className="failure" role="alert" key={error.request}>
+          Couldn&apos;t save {error.counterparty || "No name provided"}.{" "}
+          <button type="button" onClick={() => onSave(error.name, error.group, false)}>
+            Try again
+          </button>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+export function PayeeGroupSheet({
+  sheet,
+  groupChoices,
+  onClose,
+  onSave,
+}: {
+  sheet: SheetState;
+  groupChoices: Props["groupChoices"];
+  onClose: () => void;
+  onSave: (name: string, group: GroupId | null, advance: boolean) => void;
+}) {
+  const id = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const currentPayee = sheet.payees[sheet.index];
+  const errors = sheet.errors.filter(({ request }) => sheet.requests.includes(request));
+  const pending = sheet.pending.filter(({ request }) => sheet.requests.includes(request));
+  const payee = currentPayee ?? (sheet.hadFailure ? undefined : sheet.payees.at(-1));
+  const saving = pending.length > 0 && (!currentPayee || sheet.remove);
+  const groupColor = (group: GroupId | null) => colorForGroup(group, groupChoices);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [sheet.index, payee?.name]);
+  if (!sheet.open) return null;
+  return (
+    <GroupSheet
+      onClose={onClose}
+      titleId={`${id}-sheet-title`}
+      descriptionId={payee ? `${id}-sheet-description` : undefined}
+    >
+      {(!payee || sheet.payees.length > 1) && (
+        <p className="sheet-step muted">
+          {payee
+            ? `${Math.min(sheet.index + 1, sheet.payees.length)} of ${sheet.payees.length}`
+            : "Done"}
+        </p>
+      )}
+      <h2 ref={heading} tabIndex={-1} id={`${id}-sheet-title`}>
+        {payee ? payee.counterparty || "No name provided" : "Payees reviewed"}
+      </h2>
+      {payee && (
+        <p id={`${id}-sheet-description`} className="sheet-description">
+          The choice applies to every payment to this payee.
+        </p>
+      )}
+      {payee ? (
+        <>
+          <p className="sheet-amount">
+            {netAmount(payee.amountMinor)} <span className="muted">this month</span>
+          </p>
+          {payee.otherAmounts.map(({ currency, amountMinor }) => (
+            <p className="muted" key={currency}>
+              {netAmount(amountMinor, currency)} · not counted
+            </p>
+          ))}
+          {currentPayee && (
+            <div className="group-choices">
+              {groupChoices.map(({ id: group, label }) => (
+                <button
+                  type="button"
+                  key={group}
+                  aria-pressed={payee.group === group}
+                  disabled={saving}
+                  onClick={() => onSave(payee.name, group, true)}
+                >
+                  <span
+                    className="group-dot"
+                    data-group={group}
+                    style={groupColor(group)}
+                    aria-hidden="true"
+                  />
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {sheet.remove && currentPayee && (
+            <button
+              type="button"
+              className="remove-group"
+              disabled={saving}
+              onClick={() => onSave(payee.name, null, true)}
+            >
+              Remove group
+            </button>
+          )}
+        </>
+      ) : (
+        <p className="sheet-result" role="status">
+          {saving ? "Saving groups…" : "Some groups could not be saved."}
+        </p>
+      )}
+      {saving && payee && (
+        <p className="sheet-result" role="status">
+          Saving groups…
+        </p>
+      )}
+      <SaveErrors errors={errors} onSave={onSave} />
+      {!payee && (
+        <button type="button" className="sheet-done" onClick={onClose}>
+          Done
+        </button>
+      )}
+    </GroupSheet>
+  );
+}
+
+export function MonthView({
+  data,
+  month,
+  today,
+  groupChoices,
+  onChangeMonth,
+  onSetPayeeGroup,
+}: Props) {
+  const [filter, setFilter] = useState<GroupId | null | undefined>();
+  const [viewMonth, setViewMonth] = useState(month);
+  const [sheet, dispatch] = useReducer(sheetReducer, emptySheet);
+  const request = useRef(0);
+  const id = useId();
+  if (viewMonth !== month) {
+    setViewMonth(month);
+    setFilter(undefined);
+    dispatch({ type: "close" });
+  }
+  const current = month === today.slice(0, 7);
+  const groupLabel = (group: GroupId | null) =>
+    groupChoices.find(({ id }) => id === group)?.label ?? "Not grouped";
+  const groupColor = (group: GroupId | null) => colorForGroup(group, groupChoices);
+  const close = () => dispatch({ type: "close" });
+  const payees = payeesFor(data?.transactions ?? []);
+
+  function start(payees: Payee[], remove: boolean) {
+    dispatch({ type: "open", payees, remove });
+  }
+  function save(name: string, group: GroupId | null, advance: boolean) {
+    const counterparty =
+      payees.find((payee) => payee.name === name)?.counterparty ??
+      sheet.errors.find((error) => error.name === name)?.counterparty ??
+      sheet.payees.find((payee) => payee.name === name)?.counterparty ??
+      "";
+    const attempt: GroupSave = { name, counterparty, group, request: ++request.current };
+    dispatch({ type: "save", save: attempt, advance });
+    void Promise.resolve()
+      .then(() => onSetPayeeGroup(name, group))
+      .then(
+        () => dispatch({ type: "settled", request: attempt.request, failed: false }),
+        () => dispatch({ type: "settled", request: attempt.request, failed: true }),
+      );
+  }
+  const counted = data?.groups.filter(({ group }) => group !== "own") ?? [];
+  const own = data?.groups.find(({ group }) => group === "own");
+  const barTotal = counted.reduce((sum, { amountMinor }) => sum + Math.max(0, amountMinor), 0);
+  const days = daysFor(data?.transactions ?? [], filter);
+
+  return (
+    <>
+      <nav className="month-bar" aria-label="Spending month">
+        <button
+          type="button"
+          aria-label="Previous month"
+          disabled={!data?.earliestMonth || month <= data.earliestMonth}
+          onClick={() => onChangeMonth(shiftMonth(month, -1))}
+        >
+          ‹
+        </button>
+        <h1 aria-live="polite">{monthLabel(month)}</h1>
+        <button
+          type="button"
+          aria-label="Next month"
+          disabled={month >= today.slice(0, 7)}
+          onClick={() => onChangeMonth(shiftMonth(month, 1))}
+        >
+          ›
+        </button>
+      </nav>
+      {data === undefined ? (
+        <p className="empty" role="status">
+          Loading this month…
+        </p>
+      ) : data === null ? (
+        <p className="empty">This record is unavailable.</p>
+      ) : (
+        <div className="month-layout">
+          <div className="month-overview">
+            <section className="spending-summary" aria-labelledby={`${id}-spent`}>
+              <h2 id={`${id}-spent`}>
+                {current
+                  ? `Spent so far in ${monthLabel(month, false)}`
+                  : `Spent in ${monthLabel(month)}`}
+              </h2>
+              <p className="spent-amount">{formatUnsignedAmount(data.spentMinor)}</p>
+              {data.normalMinor !== null && (
+                <p className="normal-amount">
+                  {current
+                    ? `Normal by ${Number(today.slice(8, 10))} ${new Intl.DateTimeFormat("en", { month: "short", timeZone: "Asia/Jakarta" }).format(new Date(`${today}T00:00:00+07:00`))}`
+                    : "A normal month"}
+                  : {netAmount(data.normalMinor)}
+                </p>
+              )}
+            </section>
+            <section className="group-summary" aria-label="Spending by group">
+              <div className="spending-bar" aria-hidden="true">
+                {counted
+                  .filter(({ amountMinor }) => amountMinor > 0)
+                  .map(({ group, amountMinor }) => (
+                    <span
+                      key={group ?? "ungrouped"}
+                      data-group={group ?? "ungrouped"}
+                      style={{ ...groupColor(group), width: `${(amountMinor / barTotal) * 100}%` }}
+                    />
+                  ))}
+              </div>
+              <ul className="group-rows">
+                {counted.map(({ group, amountMinor, count }) => (
+                  <li key={group ?? "ungrouped"}>
+                    <button
+                      type="button"
+                      className="group-row"
+                      aria-pressed={filter === group}
+                      onClick={() => setFilter(filter === group ? undefined : group)}
+                    >
+                      <span
+                        className="group-dot"
+                        data-group={group ?? "ungrouped"}
+                        style={groupColor(group)}
+                        aria-hidden="true"
+                      />
+                      <span className="group-name">
+                        {groupLabel(group)}
+                        <span className="muted">
+                          {count} {count === 1 ? "payment" : "payments"}
+                        </span>
+                      </span>
+                      <span className="group-amount">{netAmount(amountMinor)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {own && (
+                <button
+                  type="button"
+                  className="group-row own-group"
+                  aria-pressed={filter === own.group}
+                  onClick={() => setFilter(filter === own.group ? undefined : own.group)}
+                >
+                  <span
+                    className="group-dot"
+                    data-group={own.group ?? "ungrouped"}
+                    style={groupColor(own.group)}
+                    aria-hidden="true"
+                  />
+                  <span className="group-name">
+                    Not counted · {groupLabel(own.group)}
+                    <span className="muted">
+                      {own.count} {own.count === 1 ? "payment" : "payments"}
+                    </span>
+                  </span>
+                  <span className="group-amount">{netAmount(own.amountMinor)}</span>
+                </button>
+              )}
+            </section>
+            {data.ungroupedPayees > 0 && (
+              <button
+                type="button"
+                className="group-prompt"
+                onClick={() =>
+                  start(
+                    payees.filter(({ group }) => group === null),
+                    false,
+                  )
+                }
+              >
+                {data.ungroupedPayees}{" "}
+                {data.ungroupedPayees === 1 ? "payee this month has" : "payees this month have"} no
+                group<span aria-hidden="true">→</span>
+              </button>
+            )}
+            {!sheet.open && <SaveErrors errors={sheet.errors} onSave={save} />}
+          </div>
+          <section className="day-list" aria-label="Transactions">
+            {filter !== undefined && (
+              <div className="list-filter">
+                <span>{groupLabel(filter)}</span>
+                <button type="button" onClick={() => setFilter(undefined)}>
+                  Show all
+                </button>
+              </div>
+            )}
+            {days.length === 0 ? (
+              <p className="empty">
+                {filter === undefined
+                  ? "No transactions this month."
+                  : "No transactions in this group."}
+              </p>
+            ) : (
+              days.map((day) => (
+                <section className="day" key={day.date} aria-labelledby={`${id}-${day.date}`}>
+                  <div className="day-heading">
+                    <h2 id={`${id}-${day.date}`}>{dayLabel(day.date)}</h2>
+                    <span>{netAmount(day.amountMinor)}</span>
+                  </div>
+                  <ul className="records">
+                    {day.transactions.map((transaction) => (
+                      <li key={transaction._id}>
+                        <button
+                          type="button"
+                          className="transaction-row"
+                          onClick={() =>
+                            start(
+                              payees.filter(
+                                ({ name }) => name === payeeKey(transaction.counterparty),
+                              ),
+                              true,
+                            )
+                          }
+                        >
+                          <span className="record-copy">
+                            <span className="payee-name">
+                              {transaction.counterparty || "No name provided"}
+                            </span>
+                            <span className="muted">
+                              <time dateTime={new Date(transaction.occurredAt).toISOString()}>
+                                {new Intl.DateTimeFormat("en-GB", {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                  timeZone: "Asia/Jakarta",
+                                }).format(transaction.occurredAt)}
+                              </time>{" "}
+                              · {groupLabel(transaction.group)}
+                            </span>
+                          </span>
+                          <span className={`amount ${transaction.direction}`}>
+                            {formatAmount(transaction)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))
+            )}
+          </section>
+        </div>
+      )}
+      {sheet.open && (
+        <PayeeGroupSheet sheet={sheet} groupChoices={groupChoices} onClose={close} onSave={save} />
+      )}
+    </>
+  );
+}

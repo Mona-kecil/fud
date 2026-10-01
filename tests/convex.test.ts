@@ -148,9 +148,22 @@ describe("Parser outcomes", () => {
   });
 });
 
-describe("every public query enforces the Owner gate", () => {
+describe("every public query and mutation enforces the Owner gate", () => {
+  test("without an Owner id, the spending query returns null and grouping leaves an existing row intact", async () => {
+    const t = convexTest(schema, modules).withIdentity({ subject: "user_owner" });
+    const row = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("payees", { name: "FICTIONAL SHOP", group: "food" });
+      return (await ctx.db.get(id))!;
+    });
+    vi.stubEnv("OWNER_WORKOS_USER_ID", "");
+    expect(await t.query(api.spending.month, { month: "2026-10" })).toBeNull();
+    await expect(
+      t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional shop", group: null }),
+    ).rejects.toThrow("Only the Owner");
+    expect(await t.run((ctx) => ctx.db.query("payees").collect())).toEqual([row]);
+  });
   test.each(["unauthenticated", "non-owner", "owner"])(
-    "public queries return only Owner data: %s",
+    "public queries and mutations allow only the Owner: %s",
     async (caller) => {
       const t = convexTest(schema, modules);
       const seeded = await t.run(async (ctx) => {
@@ -176,9 +189,32 @@ describe("every public query enforces the Owner gate", () => {
                 caller === "owner" ? "issuer|other-token-identifier" : "issuer|user_owner",
             });
       const owner = caller === "owner";
-      expect(await client.query(api.transactions.recent)).toEqual(
-        owner ? [seeded.transaction] : [],
+      const month = new Date(transaction.occurredAt + 7 * 60 * 60 * 1000).toISOString().slice(0, 7);
+      expect(await client.query(api.spending.month, { month })).toEqual(
+        owner
+          ? {
+              spentMinor: 0,
+              normalMinor: null,
+              groups: [{ group: null, amountMinor: 0, count: 1 }],
+              transactions: [{ ...seeded.transaction, group: null }],
+              ungroupedPayees: 1,
+              earliestMonth: month,
+            }
+          : null,
       );
+      const change = () =>
+        client.mutation(api.spending.setPayeeGroup, { counterparty: "Test shop", group: "food" });
+      if (owner) {
+        await change();
+        expect(
+          await t.run(async (ctx) =>
+            (await ctx.db.query("payees").collect()).map(({ name, group }) => ({ name, group })),
+          ),
+        ).toEqual([{ name: "TEST SHOP", group: "food" }]);
+      } else {
+        await expect(change()).rejects.toThrow("Only the Owner");
+        expect(await t.run((ctx) => ctx.db.query("payees").collect())).toEqual([]);
+      }
       expect(await client.query(api.inboundEmails.recent)).toEqual(owner ? [seeded.email] : []);
       expect(await client.query(api.inboundEmails.latestReceivedAt)).toBe(
         owner ? email.receivedAt : null,

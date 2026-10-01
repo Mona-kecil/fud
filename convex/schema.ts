@@ -1,7 +1,9 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { groupValidator } from "./groups";
 
 export default defineSchema({
+  payees: defineTable({ name: v.string(), group: groupValidator }).index("by_name", ["name"]),
   inboundEmails: defineTable({
     gmailMessageId: v.string(),
     from: v.string(),

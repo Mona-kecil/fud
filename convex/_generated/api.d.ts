@@ -11,11 +11,15 @@
 import type * as bca from "../bca.js";
 import type * as emailBody from "../emailBody.js";
 import type * as emailPayload from "../emailPayload.js";
+import type * as groups from "../groups.js";
 import type * as http from "../http.js";
 import type * as inboundEmails from "../inboundEmails.js";
+import type * as klikbca from "../klikbca.js";
 import type * as owner from "../owner.js";
 import type * as parsers from "../parsers.js";
-import type * as transactions from "../transactions.js";
+import type * as payee from "../payee.js";
+import type * as spending from "../spending.js";
+import type * as spendingRules from "../spendingRules.js";
 
 import type {
   ApiFromModules,
@@ -27,11 +31,15 @@ declare const fullApi: ApiFromModules<{
   bca: typeof bca;
   emailBody: typeof emailBody;
   emailPayload: typeof emailPayload;
+  groups: typeof groups;
   http: typeof http;
   inboundEmails: typeof inboundEmails;
+  klikbca: typeof klikbca;
   owner: typeof owner;
   parsers: typeof parsers;
-  transactions: typeof transactions;
+  payee: typeof payee;
+  spending: typeof spending;
+  spendingRules: typeof spendingRules;
 }>;
 
 /**

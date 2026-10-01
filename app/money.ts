@@ -1,18 +1,18 @@
-import type { Doc } from "../convex/_generated/dataModel";
+type Amount = { amountMinor: number; currency: string; direction: "debit" | "credit" };
 
-type Amount = Pick<Doc<"transactions">, "amountMinor" | "currency" | "direction">;
-
-export function formatAmount(transaction: Amount) {
+export function formatUnsignedAmount(amountMinor: number, currency = "IDR") {
   const formatter = new Intl.NumberFormat("id-ID", {
     style: "currency",
-    currency: transaction.currency,
-    ...(transaction.currency === "IDR"
-      ? { minimumFractionDigits: 0, maximumFractionDigits: 0 }
-      : {}),
+    currency,
+    ...(currency === "IDR" ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}),
   });
   // Parsers store hundredths. Intl's currency digits vary by runtime; Chrome gives IDR none.
+  return formatter.format(Math.abs(amountMinor) / 100);
+}
+
+export function formatAmount(transaction: Amount) {
   return (
     (transaction.direction === "debit" ? "−" : "+") +
-    formatter.format(transaction.amountMinor / 100)
+    formatUnsignedAmount(transaction.amountMinor, transaction.currency)
   );
 }
