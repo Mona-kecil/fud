@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useConvexAuth, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
-import type { Doc } from "../convex/_generated/dataModel";
+import { formatAmount } from "./money";
 
 function RelativeTime({ timestamp }: { timestamp: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -27,26 +27,6 @@ function RelativeTime({ timestamp }: { timestamp: number }) {
     <time dateTime={new Date(timestamp).toISOString()} suppressHydrationWarning>
       {label}
     </time>
-  );
-}
-
-function formatAmount(transaction: Doc<"transactions">) {
-  // IDR still has two minor-unit digits when we hide decimals on screen.
-  const minorDigits =
-    new Intl.NumberFormat("id-ID", {
-      style: "currency",
-      currency: transaction.currency,
-    }).resolvedOptions().maximumFractionDigits ?? 2;
-  const formatter = new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: transaction.currency,
-    ...(transaction.currency === "IDR"
-      ? { minimumFractionDigits: 0, maximumFractionDigits: 0 }
-      : {}),
-  });
-  return (
-    (transaction.direction === "debit" ? "−" : "+") +
-    formatter.format(transaction.amountMinor / 10 ** minorDigits)
   );
 }
 

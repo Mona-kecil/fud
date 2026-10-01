@@ -28,5 +28,5 @@ The stored discriminated union: `parsed` with a Transaction id, `unrecognized`, 
 _Avoid_: processing state, outcome, classification
 
 **Transaction**:
-A debit or credit derived from an Inbound Email, with an integer amount in ISO 4217 minor units, currency, counterparty, timestamp, and Parser id.
+A debit or credit derived from an Inbound Email, with an integer amount in hundredths of the currency unit, currency, counterparty, timestamp, and Parser id.
 _Avoid_: payment, expense, entry, movement
