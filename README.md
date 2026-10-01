@@ -30,11 +30,25 @@ sed '/^# Convex env/,$d' .env.example > .env.local
    ```
 
 5. Run `pnpm dev`. It starts Next and Convex together. Open `http://localhost:3000`, then sign in with Google. The non-owner screen shows your WorkOS user id for setup. Set `OWNER_WORKOS_USER_ID` to that id in Convex; the gate query updates the interface. `pnpm dev` reuses the selected local backend.
-6. A local backend can receive curl requests from your machine. Apps Script runs on Google's servers and needs a reachable `https://<deployment>.convex.site/inbound/email` endpoint from your own Convex free deployment. This scaffold does not publish the app or create a hosted backend. Use `.convex.cloud` for the frontend's Convex API URL and `.convex.site` for the Inbound Email endpoint.
+6. A local backend can receive curl requests from your machine. Apps Script runs on Google's servers and needs a reachable `https://<deployment>.convex.site/inbound/email` endpoint from a hosted Convex deployment. Use `.convex.cloud` for the frontend's Convex API URL and `.convex.site` for the Inbound Email endpoint.
 
 The frontend auth adapter ports the wiring from [WorkOS's reference template](https://github.com/workos/template-convex-nextjs-authkit) to Next 16 `proxy.ts`. It uses the installed `useAuth` and `useAccessToken` hooks. No bridge or extra UI library is needed.
 
 Turbopack's root is set to this repo so a parent lockfile does not change its scope. If a restricted environment reports Watchpack `EMFILE` errors, run `WATCHPACK_POLLING=true pnpm dev` to use polling for Next's file watcher.
+
+## Publish
+
+Vercel builds each push to `main`. `vercel.json` runs `npx convex deploy --cmd 'pnpm build'`: it pushes the Convex functions to the production deployment, then builds Next with that deployment's URL. Other branches fail to build because their previews have no deploy key.
+
+1. Create the production deploy key and give it to Vercel without printing it:
+
+   ```sh
+   npx convex deployment token create vercel-production --prod | vercel env add CONVEX_DEPLOY_KEY production --sensitive
+   ```
+
+2. Add `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `NEXT_PUBLIC_WORKOS_REDIRECT_URI` to Vercel's production env. Use the WorkOS production environment's client id and API key, and `https://<your-domain>/callback`.
+3. Set Convex's production env with `npx convex env set --prod`: `WORKOS_CLIENT_ID` (production client id), `INBOUND_EMAIL_SECRET`, and `OWNER_WORKOS_USER_ID`. WorkOS gives you a separate user id in each environment, so the production owner id differs from the local one.
+4. In WorkOS production, add the redirect, sign-in, and sign-out URLs on your domain, and enable Google with your own Google Cloud OAuth client.
 
 ## Install Gmail Sync
 
