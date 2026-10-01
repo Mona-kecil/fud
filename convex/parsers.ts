@@ -1,5 +1,5 @@
 import type { EmailPayload } from "./emailPayload";
-import { bcaParser } from "./bca";
+import { bcaCashParser, bcaParser } from "./bca";
 
 export type ParsedTransaction = {
   amountMinor: number;
@@ -15,7 +15,7 @@ export type Parser = {
   parse: (email: Readonly<EmailPayload>) => ParsedTransaction | null;
 };
 
-export const registry: Parser[] = [bcaParser];
+export const registry: Parser[] = [bcaParser, bcaCashParser];
 
 export function parseEmail(email: EmailPayload) {
   try {
