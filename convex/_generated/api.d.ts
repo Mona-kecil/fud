@@ -9,6 +9,7 @@
  */
 
 import type * as bca from "../bca.js";
+import type * as emailBody from "../emailBody.js";
 import type * as emailPayload from "../emailPayload.js";
 import type * as http from "../http.js";
 import type * as inboundEmails from "../inboundEmails.js";
@@ -24,6 +25,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   bca: typeof bca;
+  emailBody: typeof emailBody;
   emailPayload: typeof emailPayload;
   http: typeof http;
   inboundEmails: typeof inboundEmails;

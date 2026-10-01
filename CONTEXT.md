@@ -5,8 +5,11 @@ The one person allowed to read fud data, identified by the WorkOS user id in Con
 _Avoid_: customer, tenant, account holder, member
 
 **Inbound Email**:
-A Gmail message stored by fud with its Gmail message id, sender, subject, received timestamp, optional bodies, and Parse Status.
+A Gmail message stored by fud with its Gmail message id, sender, subject, received timestamp, and Parse Status. Its Email Body lives in a separate table.
 _Avoid_: forwarded message, webhook event, notification record
+
+**Email Body**:
+The optional plain text and slimmed HTML for one Inbound Email, stored once in `emailBodies` and read by parsing. Plain text stays unchanged. Slimmed HTML keeps tags and text, strips attributes, comments, head, style, script, and images, and collapses whitespace. `moveBodies` moves legacy bodies out of Inbound Emails in pages of 25.
 
 **Gmail Sync**:
 The Apps Script process that reads the Owner's Gmail through the advanced Gmail service with `gmail.readonly` and posts Inbound Emails to Convex. It searches ten minutes before the Sync Cursor, skips ids in the `FUD_SENT_IDS` Script Property, and prunes ids older than the overlap bound. It trims bodies to 250 KiB and records 400/413 rejections as handled so they do not block later emails.

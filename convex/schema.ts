@@ -7,6 +7,7 @@ export default defineSchema({
     from: v.string(),
     subject: v.string(),
     receivedAt: v.number(),
+    // Legacy bodies; remove these fields after moveBodies finishes.
     text: v.optional(v.string()),
     html: v.optional(v.string()),
     parse: v.union(
@@ -17,6 +18,11 @@ export default defineSchema({
   })
     .index("by_gmailMessageId", ["gmailMessageId"])
     .index("by_receivedAt", ["receivedAt"]),
+  emailBodies: defineTable({
+    emailId: v.id("inboundEmails"),
+    text: v.optional(v.string()),
+    html: v.optional(v.string()),
+  }).index("by_emailId", ["emailId"]),
   transactions: defineTable({
     emailId: v.id("inboundEmails"),
     amountMinor: v.number(),

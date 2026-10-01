@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { bcaParser } from "../convex/bca";
+import { slimHtml } from "../convex/emailBody";
 import { parseEmail } from "../convex/parsers";
 import {
   bcaQrisEmail,
@@ -17,6 +18,7 @@ test.each([
     parserId: "bca-internet-transaction-journal",
     transaction,
   });
+  expect(parseEmail({ ...email, html: slimHtml(email.html) })).toEqual(parseEmail(email));
 });
 
 test("sender matching accepts the BCA address and rejects lookalikes", () => {
