@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../convex/_generated/api";
 import type { Doc } from "../convex/_generated/dataModel";
 import { groups } from "../convex/groups";
-import { payeeKey } from "../convex/payee";
+import { merchantName, payeeKey } from "../convex/payee";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
@@ -151,9 +151,53 @@ test("the derived validator accepts every Group in table order and rejects anoth
   ).rejects.toThrow();
 });
 
-test("payee keys trim, collapse all whitespace, and use uppercase", () => {
-  expect(payeeKey(" \tFictional\n  shop\r\n ")).toBe("FICTIONAL SHOP");
+test.each([
+  [" \tFictional\n  shop\r\n ", "Fictional shop", "FICTIONAL SHOP"],
+  ["Grab* A-FAKE1234CODE", "Grab", "GRAB"],
+  ["GRAB* FAKE5678", "Grab", "GRAB"],
+  [" grab*A-x ", "Grab", "GRAB"],
+  ["GRABBIT CAFE", "GRABBIT CAFE", "GRABBIT CAFE"],
+  ["GRAB FOOD STALL", "GRAB FOOD STALL", "GRAB FOOD STALL"],
+  ["XGRAB* FAKE1234", "XGRAB* FAKE1234", "XGRAB* FAKE1234"],
+  ["Fictional GRAB* FAKE1234", "Fictional GRAB* FAKE1234", "FICTIONAL GRAB* FAKE1234"],
+])("merchantName and payeeKey normalize %j", (counterparty, name, key) => {
+  expect(merchantName(counterparty)).toBe(name);
+  expect(payeeKey(counterparty)).toBe(key);
 });
+
+test.each(["Grab* A-FAKE1234CODE", "GRAB* FAKE5678"])(
+  "Grab booking codes share one Payee and Group when set through %s",
+  async (counterparty) => {
+    const t = setup();
+    const rows = await seed(t, [
+      transaction("Grab* A-FAKE1234CODE", 100),
+      transaction("GRAB* FAKE5678", 200),
+    ]);
+    expect(await t.query(api.spending.month, { month: "2026-10" })).toMatchObject({
+      ungroupedPayees: 1,
+      transactions: rows.map((row) => ({ ...row, group: null })),
+    });
+
+    await t.mutation(api.spending.setPayeeGroup, { counterparty, group: "food" });
+    expect(await t.query(api.spending.month, { month: "2026-10" })).toMatchObject({
+      ungroupedPayees: 0,
+      groups: [{ group: "food", amountMinor: 300, count: 2 }],
+      transactions: rows.map((row) => ({ ...row, group: "food" })),
+    });
+    expect(
+      await t.run(async (ctx) =>
+        (await ctx.db.query("payees").collect()).map(({ name, group }) => ({ name, group })),
+      ),
+    ).toEqual([{ name: "GRAB", group: "food" }]);
+
+    const future = await seed(t, [transaction("gRaB*  A-FAKEFUTURE", 300)]);
+    expect(await t.query(api.spending.month, { month: "2026-10" })).toMatchObject({
+      ungroupedPayees: 0,
+      groups: [{ group: "food", amountMinor: 600, count: 3 }],
+      transactions: [...rows, ...future].map((row) => ({ ...row, group: "food" })),
+    });
+  },
+);
 
 test("setting a Group upserts one key, changes all matching Transactions, and null deletes it", async () => {
   const t = setup();

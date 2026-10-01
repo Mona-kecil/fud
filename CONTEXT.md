@@ -32,7 +32,7 @@ A debit or credit derived from an Inbound Email, with an integer amount in hundr
 _Avoid_: payment, expense, entry, movement
 
 **Payee**:
-A counterparty whose key trims leading and trailing whitespace, collapses whitespace, and uses uppercase. One row in `payees` assigns its Group to every Transaction with that key. No row means Not grouped.
+A counterparty whose merchant name trims leading and trailing whitespace and collapses whitespace. Names starting with `GRAB*` in any letter case become Grab because each charge has a booking code. Other names keep their spelling. The key uses the merchant name in uppercase. One row in `payees` assigns its Group to every Transaction with that key. No row means Not grouped.
 
 **Group**:
 One of the ordered spending groups in `convex/groups.ts`. A Payee has at most one Group. My accounts appears apart from spending.

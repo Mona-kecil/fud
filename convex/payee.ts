@@ -1,3 +1,9 @@
+export function merchantName(counterparty: string) {
+  const name = counterparty.trim().replace(/\s+/g, " ");
+  // Grab appends a booking code to each charge.
+  return /^GRAB\*/i.test(name) ? "Grab" : name;
+}
+
 export function payeeKey(counterparty: string) {
-  return counterparty.trim().replace(/\s+/g, " ").toUpperCase();
+  return merchantName(counterparty).toUpperCase();
 }

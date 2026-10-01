@@ -1,5 +1,5 @@
 import type { GroupId } from "../convex/groups";
-import { payeeKey } from "../convex/payee";
+import { merchantName, payeeKey } from "../convex/payee";
 import { isMonth, jakartaDate, netMinor, shiftMonth, spentMinor } from "../convex/spendingRules";
 
 export { payeeKey, jakartaDate, shiftMonth };
@@ -29,7 +29,7 @@ const uppercaseNameWords = [
 ];
 
 export function displayName(counterparty: string) {
-  const name = counterparty.trim().replace(/\s+/g, " ");
+  const name = merchantName(counterparty);
   if (/\p{Ll}/u.test(name)) return name;
   return name.replace(/[^\s\/&.()'-]+/g, (word, offset: number) => {
     if (/\d/.test(word)) return word;

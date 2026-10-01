@@ -96,6 +96,10 @@ test.each([
   ["NASI GORENG BANG EMBUN", "Nasi Goreng Bang Embun"],
   [" \t WARUNG   KHAYAL\n EMBUN \r", "Warung Khayal Embun"],
   ["Cash withdrawal", "Cash withdrawal"],
+  ["Grab* A-FAKE1234CODE", "Grab"],
+  ["GRAB* FAKE5678", "Grab"],
+  [" grab*A-x ", "Grab"],
+  ["GRABBIT CAFE", "Grabbit Cafe"],
   [" \tPT   Warung\nKHAYAL ", "PT Warung KHAYAL"],
   ["WARUNG CAFé", "WARUNG CAFé"],
   ["PT WARUNG KHAYAL / WARUNG KHAYAL", "PT Warung Khayal / Warung Khayal"],
@@ -125,6 +129,44 @@ test("a transaction row shows a bank Payee name in normal case", () => {
   });
   expect(html).toContain('<span class="payee-name">PT Warung Khayal / Warung Khayal</span>');
 });
+
+test.each(["Grab* A-FAKE1234CODE", "GRAB* FAKE5678"])(
+  "a transaction row renders %s as Grab",
+  (counterparty) => {
+    const html = render("2026-10", {
+      ...data,
+      transactions: [{ ...rows[0], counterparty }],
+    });
+    expect(html).toContain('<span class="payee-name">Grab</span>');
+    expect(html).not.toContain(counterparty);
+  },
+);
+
+test.each([true, false])(
+  "Grab charges share one Payee in the sheet and stepper, including save failures (remove: %s)",
+  (remove) => {
+    const payees = payeesFor([
+      { ...rows[0], counterparty: "Grab* A-FAKE1234CODE" },
+      { ...rows[1], counterparty: "GRAB* FAKE5678" },
+    ]);
+    expect(payees).toEqual([
+      {
+        name: "GRAB",
+        counterparty: "Grab* A-FAKE1234CODE",
+        amountMinor: 8000,
+        otherAmounts: [],
+        group: null,
+      },
+    ]);
+    let state = sheetReducer(emptySheet, { type: "open", payees, remove });
+    expect(renderSheet(state)).toMatch(/<h2[^>]*>Grab<\/h2>/);
+    const save = { ...payees[0], group: "food" as const, request: 1 };
+    state = sheetReducer(state, { type: "save", save, advance: true });
+    state = sheetReducer(state, { type: "settled", request: 1, failed: true });
+    expect(renderSheet(state)).toContain("save Grab.");
+    expect(renderSheet(state)).not.toContain("FAKE");
+  },
+);
 
 test.each([true, false])(
   "the sheet and stepper show normal-case titles and save failures (remove: %s)",
