@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
@@ -515,4 +516,11 @@ test("an empty month renders a message and disables previous when there is no hi
   expect(html).toContain("No transactions this month.");
   expect(html).toMatch(/aria-label="Previous month" disabled=""/);
   expect(render("2026-10", null)).toContain("This record is unavailable.");
+});
+
+test("every Group has a color in light and dark", () => {
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  for (const { id } of groups) {
+    expect(css.match(new RegExp(`--group-${id}:`, "g")), id).toHaveLength(2);
+  }
 });

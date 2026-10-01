@@ -48,13 +48,8 @@ const dayLabel = (date: string) => {
   return `${part("weekday")}, ${part("day")} ${part("month")}`;
 };
 
-const colorForGroup = (group: GroupId | null, groupChoices: Props["groupChoices"]): CSSProperties =>
-  ({
-    "--group-color":
-      group === null
-        ? "var(--group-ungrouped)"
-        : `var(--group-${groupChoices.findIndex(({ id }) => id === group) + 1}, var(--group-ungrouped))`,
-  }) as CSSProperties;
+const groupColor = (group: GroupId | null): CSSProperties =>
+  ({ "--group-color": `var(--group-${group ?? "ungrouped"})` }) as CSSProperties;
 
 function GroupSheet({
   children,
@@ -154,7 +149,6 @@ export function PayeeGroupSheet({
   const pending = sheet.pending.filter(({ request }) => sheet.requests.includes(request));
   const payee = currentPayee ?? (sheet.hadFailure ? undefined : sheet.payees.at(-1));
   const saving = pending.length > 0 && (!currentPayee || sheet.remove);
-  const groupColor = (group: GroupId | null) => colorForGroup(group, groupChoices);
   useEffect(() => {
     heading.current?.focus();
   }, [sheet.index, payee?.name]);
@@ -263,7 +257,6 @@ export function MonthView({
   const current = month === today.slice(0, 7);
   const groupLabel = (group: GroupId | null) =>
     groupChoices.find(({ id }) => id === group)?.label ?? "Not grouped";
-  const groupColor = (group: GroupId | null) => colorForGroup(group, groupChoices);
   const close = () => dispatch({ type: "close" });
   const payees = payeesFor(data?.transactions ?? []);
 

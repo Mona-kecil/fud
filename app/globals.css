@@ -455,18 +455,19 @@ button:active:not(:disabled),
   background: var(--group-color);
 }
 :root {
-  --group-1: hsl(32 85% 43%);
-  --group-2: hsl(128 62% 34%);
-  --group-3: hsl(224 72% 50%);
-  --group-4: hsl(288 61% 45%);
-  --group-5: hsl(64 75% 30%);
-  --group-6: hsl(0 72% 47%);
-  --group-7: hsl(192 82% 34%);
-  --group-8: hsl(256 65% 53%);
-  --group-9: hsl(160 85% 29%);
-  --group-10: hsl(320 72% 44%);
-  --group-11: #5d737d;
-  --group-12: hsl(28 28% 40%);
+  --group-food: hsl(32 85% 43%);
+  --group-groceries: hsl(128 62% 34%);
+  --group-transport: hsl(224 72% 50%);
+  --group-shopping: hsl(288 61% 45%);
+  --group-bills: hsl(64 75% 30%);
+  --group-rent: hsl(46 95% 38%);
+  --group-health: hsl(0 72% 47%);
+  --group-travel: hsl(192 82% 34%);
+  --group-education: hsl(256 65% 53%);
+  --group-wallets: hsl(160 85% 29%);
+  --group-people: hsl(320 72% 44%);
+  --group-own: #5d737d;
+  --group-other: hsl(28 28% 40%);
   --group-ungrouped: #8b938e;
 }
 .group-rows {
@@ -721,18 +722,19 @@ button:active:not(:disabled),
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --group-1: hsl(32 88% 66%);
-    --group-2: hsl(128 57% 63%);
-    --group-3: hsl(224 88% 73%);
-    --group-4: hsl(288 72% 73%);
-    --group-5: hsl(64 72% 62%);
-    --group-6: hsl(0 83% 72%);
-    --group-7: hsl(192 78% 64%);
-    --group-8: hsl(256 87% 77%);
-    --group-9: hsl(160 66% 60%);
-    --group-10: hsl(320 82% 71%);
-    --group-11: #94adb9;
-    --group-12: hsl(28 30% 66%);
+    --group-food: hsl(32 88% 66%);
+    --group-groceries: hsl(128 57% 63%);
+    --group-transport: hsl(224 88% 73%);
+    --group-shopping: hsl(288 72% 73%);
+    --group-bills: hsl(64 72% 62%);
+    --group-rent: hsl(46 90% 60%);
+    --group-health: hsl(0 83% 72%);
+    --group-travel: hsl(192 78% 64%);
+    --group-education: hsl(256 87% 77%);
+    --group-wallets: hsl(160 66% 60%);
+    --group-people: hsl(320 82% 71%);
+    --group-own: #94adb9;
+    --group-other: hsl(28 30% 66%);
     --group-ungrouped: #7f8d85;
   }
 }
