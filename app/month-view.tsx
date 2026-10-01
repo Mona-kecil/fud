@@ -4,6 +4,7 @@ import { useEffect, useId, useReducer, useRef, useState, type CSSProperties } fr
 import { formatAmount, formatUnsignedAmount } from "./money";
 import {
   daysFor,
+  displayName,
   emptySheet,
   payeeKey,
   payeesFor,
@@ -125,7 +126,7 @@ function SaveErrors({
     <div className="save-errors">
       {errors.map((error) => (
         <p className="failure" role="alert" key={error.request}>
-          Couldn&apos;t save {error.counterparty || "No name provided"}.{" "}
+          Couldn&apos;t save {displayName(error.counterparty) || "No name provided"}.{" "}
           <button type="button" onClick={() => onSave(error.name, error.group, false)}>
             Try again
           </button>
@@ -172,7 +173,7 @@ export function PayeeGroupSheet({
         </p>
       )}
       <h2 ref={heading} tabIndex={-1} id={`${id}-sheet-title`}>
-        {payee ? payee.counterparty || "No name provided" : "Payees reviewed"}
+        {payee ? displayName(payee.counterparty) || "No name provided" : "Payees reviewed"}
       </h2>
       {payee && (
         <p id={`${id}-sheet-description`} className="sheet-description">
@@ -453,7 +454,7 @@ export function MonthView({
                         >
                           <span className="record-copy">
                             <span className="payee-name">
-                              {transaction.counterparty || "No name provided"}
+                              {displayName(transaction.counterparty) || "No name provided"}
                             </span>
                             <span className="muted">
                               <time dateTime={new Date(transaction.occurredAt).toISOString()}>

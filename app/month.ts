@@ -5,6 +5,40 @@ import { isMonth, jakartaDate, netMinor, shiftMonth, spentMinor } from "../conve
 export { payeeKey, jakartaDate, shiftMonth };
 export type { GroupId };
 
+const uppercaseNameWords = [
+  "PT",
+  "CV",
+  "TBK",
+  "UD",
+  "QRIS",
+  "BCA",
+  "BNI",
+  "BRI",
+  "BSI",
+  "ATM",
+  "KFC",
+  "RS",
+  "RSIA",
+  "RSPI",
+  "SPBU",
+  "PLN",
+  "BPJS",
+  "DKI",
+  "UNIV",
+  "IDM",
+];
+
+export function displayName(counterparty: string) {
+  const name = counterparty.trim().replace(/\s+/g, " ");
+  if (/\p{Ll}/u.test(name)) return name;
+  return name.replace(/[^\s\/&.()'-]+/g, (word, offset: number) => {
+    if (/\d/.test(word)) return word;
+    if (offset > 0 && ".'".includes(name[offset - 1])) return word.toLowerCase();
+    if (!/[AEIOU]/.test(word) || uppercaseNameWords.includes(word)) return word;
+    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  });
+}
+
 export type MonthTransaction = {
   _id: string;
   counterparty: string;

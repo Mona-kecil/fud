@@ -5,6 +5,7 @@ import { groups } from "../convex/groups";
 import { formatUnsignedAmount } from "../app/money";
 import {
   daysFor,
+  displayName,
   emptySheet,
   monthQueryArgs,
   payeesFor,
@@ -87,6 +88,65 @@ const renderSheet = (sheet: SheetState) =>
       onSave: () => {},
     }),
   );
+
+test.each([
+  ["", ""],
+  [" \t\n ", ""],
+  ["NASI GORENG BANG EMBUN", "Nasi Goreng Bang Embun"],
+  [" \t WARUNG   KHAYAL\n EMBUN \r", "Warung Khayal Embun"],
+  ["Cash withdrawal", "Cash withdrawal"],
+  [" \tPT   Warung\nKHAYAL ", "PT Warung KHAYAL"],
+  ["WARUNG CAFé", "WARUNG CAFé"],
+  ["PT WARUNG KHAYAL / WARUNG KHAYAL", "PT Warung Khayal / Warung Khayal"],
+  ["WARUNG/KHAYAL", "Warung/Khayal"],
+  ["WARUNG-KHAYAL", "Warung-Khayal"],
+  ["WARUNG&KHAYAL", "Warung&Khayal"],
+  ["WARUNG.KHAYAL", "Warung.khayal"],
+  ["TOKO KHAYAL.COM", "Toko Khayal.com"],
+  ["WARUNG(KHAYAL)EMBUN", "Warung(Khayal)Embun"],
+  ["WARUNG'KHAYAL", "Warung'khayal"],
+  ["EMBUN'S CAFE", "Embun's Cafe"],
+  ["WARUNG//--&&..((''KHAYAL))", "Warung//--&&..((''khayal))"],
+  ["WARUNG A702 SKA3", "Warung A702 SKA3"],
+  ["WARUNG JKT MRT XYZ", "Warung JKT MRT XYZ"],
+  [
+    "PT CV TBK UD QRIS BCA BNI BRI BSI ATM KFC RS RSIA RSPI SPBU PLN BPJS DKI UNIV IDM KHAYAL",
+    "PT CV TBK UD QRIS BCA BNI BRI BSI ATM KFC RS RSIA RSPI SPBU PLN BPJS DKI UNIV IDM Khayal",
+  ],
+])("displayName(%j) returns %j", (counterparty, expected) => {
+  expect(displayName(counterparty)).toBe(expected);
+});
+
+test("a transaction row shows a bank Payee name in normal case", () => {
+  const html = render("2026-10", {
+    ...data,
+    transactions: [{ ...rows[0], counterparty: "PT WARUNG KHAYAL / WARUNG KHAYAL" }],
+  });
+  expect(html).toContain('<span class="payee-name">PT Warung Khayal / Warung Khayal</span>');
+});
+
+test.each([true, false])(
+  "the sheet and stepper show normal-case titles and save failures (remove: %s)",
+  (remove) => {
+    const payees = payeesFor(
+      rows.map((row) => ({ ...row, counterparty: row.counterparty.toUpperCase() })),
+    );
+    let state = sheetReducer(emptySheet, { type: "open", payees, remove });
+    expect(renderSheet(state)).toMatch(/<h2[^>]*>Fictional Account<\/h2>/);
+    const save = {
+      name: payees[0].name,
+      counterparty: payees[0].counterparty,
+      group: "food" as const,
+      request: 1,
+    };
+    state = sheetReducer(state, { type: "save", save, advance: true });
+    state = sheetReducer(state, { type: "settled", request: 1, failed: true });
+    expect(renderSheet(state)).toContain("save Fictional Account.");
+    expect(state.errors[0]).toEqual(save);
+    expect(payees[0].name).toBe("FICTIONAL ACCOUNT");
+    expect(payees[0].counterparty).toBe("FICTIONAL ACCOUNT");
+  },
+);
 
 test("URL months default to Jakarta's current month and reject malformed or future values", () => {
   expect([null, "bad", "2026-13", "2026-11"].map((month) => shownMonth(month, "2026-10"))).toEqual([
