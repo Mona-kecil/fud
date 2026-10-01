@@ -35,12 +35,20 @@ function harness({
   cursor,
   statuses = [] as number[],
   held = false,
+  getMs = 0,
+  postMs = 0,
 }: {
   messages?: ReturnType<typeof message>[];
   cursor?: number;
   statuses?: number[];
   held?: boolean;
+  getMs?: number;
+  postMs?: number;
 } = {}) {
+  const clock = { now };
+  const downloadStarts: number[] = [];
+  const downloadCursors: number[] = [];
+  const postStarts: number[] = [];
   const properties = new Map<string, string>([
     ["FUD_ENDPOINT", "https://example.convex.site/inbound/email"],
     ["FUD_SECRET", "test-placeholder"],
@@ -51,16 +59,26 @@ function harness({
   // Short pages catch code that stops at maxResults instead of nextPageToken.
   const list = vi.fn(
     (_user: string, options: { q: string; maxResults: number; pageToken?: string }) => {
+      // Gmail compares whole seconds; model the strictest reading of both bounds.
+      const after = Number(options.q.match(/\bafter:(\d+)/)![1]);
+      const before = Number(options.q.match(/\bbefore:(\d+)/)![1]);
+      const matches = messages.filter((entry) => {
+        const second = Math.floor(Number(entry.internalDate) / 1000);
+        return second > after && second < before;
+      });
       const start = Number(options.pageToken ?? 0);
       return {
-        messages: messages.slice(start, start + 2).map(({ id }) => ({ id })),
-        nextPageToken: start + 2 < messages.length ? String(start + 2) : undefined,
+        messages: matches.slice(start, start + 2).map(({ id }) => ({ id })),
+        nextPageToken: start + 2 < matches.length ? String(start + 2) : undefined,
       };
     },
   );
-  const get = vi.fn((_user: string, id: string, _options: { format: string }) =>
-    messages.find((entry) => entry.id === id),
-  );
+  const get = vi.fn((_user: string, id: string, _options: { format: string }) => {
+    downloadStarts.push(clock.now);
+    downloadCursors.push(Number(properties.get("SYNC_CURSOR") ?? 0));
+    clock.now += getMs;
+    return messages.find((entry) => entry.id === id);
+  });
   const fetch = vi.fn(
     (
       _url: string,
@@ -70,7 +88,11 @@ function harness({
         muteHttpExceptions: boolean;
         followRedirects: boolean;
       },
-    ) => ({ getResponseCode: () => statuses.shift() ?? 202 }),
+    ) => {
+      postStarts.push(clock.now);
+      clock.now += postMs;
+      return { getResponseCode: () => statuses.shift() ?? 202 };
+    },
   );
   const decode = vi.fn((data: string) => Array.from(Buffer.from(data, "base64url")));
   const blob = vi.fn((data: string | number[]) => {
@@ -84,7 +106,7 @@ function harness({
   const context = createContext({
     Date: class extends Date {
       static now() {
-        return now;
+        return clock.now;
       }
     },
     console: { warn },
@@ -102,6 +124,10 @@ function harness({
   runInContext(source, context);
   return {
     properties,
+    clock,
+    downloadStarts,
+    downloadCursors,
+    postStarts,
     lock,
     list,
     get,
@@ -115,20 +141,107 @@ function harness({
 }
 
 describe("Gmail Sync in Apps Script V8", () => {
+  test("a backlog crosses windows and resumes within the time budget", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const messages = Array.from({ length: 240 }, (_, index) =>
+      message("backlog-" + index, now - 2 * day + index * 12 * 60 * 1000 + 123),
+    );
+    const h = harness({
+      messages: [...messages].reverse(),
+      cursor: now - 120 * day,
+      getMs: 1000,
+      postMs: 45_000,
+    });
+    let runs = 0;
+    for (; runs < 100; runs++) {
+      const runStart = h.clock.now;
+      const previousCursor = Number(h.properties.get("SYNC_CURSOR"));
+      const downloads = h.downloadStarts.length;
+      const posts = h.postStarts.length;
+      h.sync();
+      expect(h.downloadStarts.slice(downloads).every((time) => time - runStart < 270_000)).toBe(
+        true,
+      );
+      expect(h.postStarts.slice(posts).every((time) => time - runStart < 270_000)).toBe(true);
+      expect(Number(h.properties.get("SYNC_CURSOR"))).toBeGreaterThanOrEqual(previousCursor);
+      if (runs === 0) {
+        expect(h.ids().length).toBeGreaterThan(0);
+        expect(h.ids().length).toBeLessThan(messages.length);
+      }
+      if (Number(h.properties.get("SYNC_CURSOR")) === h.clock.now) break;
+    }
+    expect(runs).toBeGreaterThan(1);
+    expect(runs).toBeLessThan(100);
+    expect(h.ids()).toEqual(messages.map(({ id }) => id));
+    expect(new Set(h.ids()).size).toBe(messages.length);
+    expect(h.properties.get("SYNC_CURSOR")).toBe(String(h.clock.now));
+    const windows = h.list.mock.calls
+      .filter(([, options]) => options.pageToken === undefined)
+      .map(([, options]) => options.q);
+    expect(new Set(windows).size).toBeGreaterThan(3);
+    expect(
+      windows.some((query, index) => {
+        const next = windows[index + 1];
+        return (
+          next &&
+          query.match(/after:\d+/)![0] === next.match(/after:\d+/)![0] &&
+          Number(next.match(/before:(\d+)/)![1]) < Number(query.match(/before:(\d+)/)![1])
+        );
+      }),
+    ).toBe(true);
+    const downloads = h.get.mock.calls.length;
+    h.sync();
+    expect(h.ids()).toEqual(messages.map(({ id }) => id));
+    expect(h.get.mock.calls).toHaveLength(downloads);
+    expect(h.lock.releaseLock).toHaveBeenCalledTimes(runs + 2);
+  });
+
+  test("cursor 0 crosses empty years to recent mail in fewer than 25 list calls", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const h = harness({
+      cursor: 0,
+      messages: [
+        message("recent", now - day),
+        message("month", now - 28 * day),
+        message("week", now - 7 * day),
+      ],
+    });
+    h.sync();
+    expect(h.ids()).toEqual(["month", "week", "recent"]);
+    expect(h.list.mock.calls.length).toBeLessThan(25);
+    expect(h.downloadCursors[0]).toBeGreaterThan(0);
+    expect(h.downloadCursors[0]).toBeLessThan(now - 28 * day);
+    expect(h.properties.get("SYNC_CURSOR")).toBe(String(now));
+    expect(JSON.parse(h.properties.get("FUD_SENT_IDS")!)).toEqual({});
+  });
+
+  test("a message in the same second as the window start still syncs", () => {
+    const cursor = now - 60 * 60 * 1000 + 300;
+    const h = harness({ cursor, messages: [message("edge", cursor - 10 * 60 * 1000 + 400)] });
+    h.sync();
+    expect(h.ids()).toEqual(["edge"]);
+  });
+
   test("no repeat sends within the overlap, including a late message", () => {
     const messages = [
       message("newer", now - 1000),
       message("older", now - 2000),
       message("too-old", now - 25 * 60 * 60 * 1000),
+      message("handled", now - 12 * 60 * 60 * 1000),
     ];
     const h = harness({ messages });
-    h.properties.set("FUD_SENT_IDS", JSON.stringify({ expired: now - 25 * 60 * 60 * 1000 }));
+    h.properties.set(
+      "FUD_SENT_IDS",
+      JSON.stringify({ expired: now - 25 * 60 * 60 * 1000, handled: now - 12 * 60 * 60 * 1000 }),
+    );
     h.sync();
     expect(h.ids()).toEqual(["older", "newer"]);
     expect(h.list).toHaveBeenCalledWith("me", {
       q:
         "(from:example.com) after:" +
-        Math.floor((now - 24 * 60 * 60 * 1000 - 10 * 60 * 1000) / 1000),
+        (Math.floor((now - 24 * 60 * 60 * 1000 - 10 * 60 * 1000) / 1000) - 1) +
+        " before:" +
+        (Math.floor(now / 1000) + 1),
       maxResults: 100,
       pageToken: undefined,
     });
@@ -146,7 +259,7 @@ describe("Gmail Sync in Apps Script V8", () => {
     h.sync();
     h.sync();
     expect(h.ids()).toEqual(["late"]);
-    expect(h.properties.get("SYNC_CURSOR")).toBe(String(now - 1000));
+    expect(h.properties.get("SYNC_CURSOR")).toBe(String(now));
     expect(h.fetch.mock.calls[0][1]).toMatchObject({
       headers: { Authorization: "Bearer test-placeholder" },
       muteHttpExceptions: true,
@@ -154,6 +267,10 @@ describe("Gmail Sync in Apps Script V8", () => {
     });
     messages.push(message("future", now + 10 * 60 * 1000));
     h.sync();
+    expect(h.ids()).toEqual(["late"]);
+    h.clock.now += 10 * 60 * 1000 + 1000;
+    h.sync();
+    expect(h.ids()).toEqual(["late", "future"]);
     expect(JSON.parse(h.properties.get("FUD_SENT_IDS")!)).toEqual({ future: now + 10 * 60 * 1000 });
   });
 
@@ -172,14 +289,14 @@ describe("Gmail Sync in Apps Script V8", () => {
       h.fetch.mockClear();
       h.sync();
       expect(h.ids()).toEqual(["second", "third"]);
-      expect(h.properties.get("SYNC_CURSOR")).toBe(String(now - 1000));
+      expect(h.properties.get("SYNC_CURSOR")).toBe(String(now));
     }
     for (const status of [413, 400]) {
       const h = harness({ messages, statuses: [202, status, 202] });
       h.sync();
       expect(h.ids()).toEqual(["first", "second", "third"]);
       expect(h.warn).toHaveBeenCalledWith("Skipping email", "second", "HTTP", status);
-      expect(h.properties.get("SYNC_CURSOR")).toBe(String(now - 1000));
+      expect(h.properties.get("SYNC_CURSOR")).toBe(String(now));
       expect(JSON.parse(h.properties.get("FUD_SENT_IDS")!)).toHaveProperty("second", now - 2000);
       h.fetch.mockClear();
       h.sync();

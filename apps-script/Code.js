@@ -6,6 +6,8 @@ function installTrigger() {
 }
 
 function syncEmails() {
+  const startedAt = Date.now();
+  const deadline = startedAt + 270 * 1000;
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(0)) return;
   let properties;
@@ -20,49 +22,78 @@ function syncEmails() {
       throw new Error("Set FUD_ENDPOINT, FUD_SECRET, and GMAIL_QUERY");
 
     const savedCursor = properties.getProperty("SYNC_CURSOR");
-    cursor = savedCursor === null ? Date.now() - 24 * 60 * 60 * 1000 : Number(savedCursor);
+    cursor = savedCursor === null ? startedAt - 24 * 60 * 60 * 1000 : Number(savedCursor);
     if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error("Invalid Sync Cursor");
     sentIds = JSON.parse(properties.getProperty("FUD_SENT_IDS") || "{}");
-    const overlapBound = Math.max(0, cursor - 10 * 60 * 1000);
-    const query = "(" + filter + ") after:" + Math.floor(overlapBound / 1000);
-    const messages = [];
-    let pageToken;
-    do {
-      const page = Gmail.Users.Messages.list("me", {
-        q: query,
-        maxResults: 100,
-        pageToken: pageToken,
-      });
-      (page.messages || []).forEach(function (entry) {
-        if (Object.prototype.hasOwnProperty.call(sentIds, entry.id)) return;
+    let windowStart = Math.max(0, cursor - 10 * 60 * 1000);
+    let windowSize = (24 * 60 + 10) * 60 * 1000;
+    while (windowStart < startedAt) {
+      const windowEnd = Math.min(startedAt, windowStart + windowSize);
+      // Gmail bounds are whole seconds; widen both ends and filter by millisecond below.
+      const query =
+        "(" +
+        filter +
+        ") after:" +
+        Math.max(0, Math.floor(windowStart / 1000) - 1) +
+        " before:" +
+        (Math.floor(windowEnd / 1000) + 1);
+      const ids = [];
+      const canShrink = windowEnd - windowStart > 1000;
+      let pageToken;
+      do {
+        if (Date.now() >= deadline) return;
+        const page = Gmail.Users.Messages.list("me", {
+          q: query,
+          maxResults: 100,
+          pageToken: pageToken,
+        });
+        ids.push.apply(ids, page.messages || []);
+        pageToken = page.nextPageToken;
+        if (ids.length > 100 && canShrink) break;
+      } while (pageToken);
+      // Gmail cannot split messages that share the same search second.
+      if (ids.length > 100 && canShrink) {
+        windowSize = Math.max(1000, Math.floor((windowEnd - windowStart) / 2));
+        continue;
+      }
+      const messages = [];
+      for (const entry of ids) {
+        if (Object.prototype.hasOwnProperty.call(sentIds, entry.id)) continue;
+        if (Date.now() >= deadline) return;
         const message = Gmail.Users.Messages.get("me", entry.id, { format: "full" });
         const receivedAt = Number(message.internalDate);
-        if (receivedAt > overlapBound) messages.push({ message: message, receivedAt: receivedAt });
+        if (receivedAt > windowStart && receivedAt <= windowEnd)
+          messages.push({ message: message, receivedAt: receivedAt });
+      }
+      messages.sort(function (a, b) {
+        return a.receivedAt - b.receivedAt;
       });
-      pageToken = page.nextPageToken;
-    } while (pageToken);
-    messages.sort(function (a, b) {
-      return a.receivedAt - b.receivedAt;
-    });
-    for (const entry of messages) {
-      const message = entry.message;
-      if (Object.prototype.hasOwnProperty.call(sentIds, message.id)) continue;
-      const response = UrlFetchApp.fetch(endpoint, {
-        method: "post",
-        contentType: "application/json",
-        headers: { Authorization: "Bearer " + secret },
-        payload: postBody(message),
-        muteHttpExceptions: true,
-        followRedirects: false,
-      });
-      const status = response.getResponseCode();
-      if (status !== 202 && status !== 400 && status !== 413) return;
-      if (status !== 202) console.warn("Skipping email", message.id, "HTTP", status);
-      // Save handled ids before the cursor so a later error cannot cause repeat sends.
-      sentIds[message.id] = entry.receivedAt;
-      cursor = Math.max(cursor, entry.receivedAt);
+      for (const entry of messages) {
+        const message = entry.message;
+        if (Object.prototype.hasOwnProperty.call(sentIds, message.id)) continue;
+        if (Date.now() >= deadline) return;
+        const response = UrlFetchApp.fetch(endpoint, {
+          method: "post",
+          contentType: "application/json",
+          headers: { Authorization: "Bearer " + secret },
+          payload: postBody(message),
+          muteHttpExceptions: true,
+          followRedirects: false,
+        });
+        const status = response.getResponseCode();
+        if (status !== 202 && status !== 400 && status !== 413) return;
+        if (status !== 202) console.warn("Skipping email", message.id, "HTTP", status);
+        // Save handled ids before the cursor so a later error cannot cause repeat sends.
+        sentIds[message.id] = entry.receivedAt;
+        cursor = Math.max(cursor, entry.receivedAt);
+        saveSentIds(properties, sentIds, cursor);
+        properties.setProperty("SYNC_CURSOR", String(cursor));
+      }
+      cursor = Math.max(cursor, windowEnd);
       saveSentIds(properties, sentIds, cursor);
       properties.setProperty("SYNC_CURSOR", String(cursor));
+      windowStart = windowEnd;
+      if (ids.length < 50) windowSize *= 2;
     }
   } finally {
     try {
