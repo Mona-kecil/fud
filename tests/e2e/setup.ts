@@ -112,8 +112,14 @@ export default async function setup(project: TestProject) {
       if (!output.includes("Convex functions ready")) return false;
       try {
         return (
-          (await fetch(endpoint, { method: "POST", body: "{}", signal: AbortSignal.timeout(1000) }))
-            .status === 401
+          (
+            await fetch(endpoint, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${testKey}` },
+              body: "{}",
+              signal: AbortSignal.timeout(1000),
+            })
+          ).status === 400
         );
       } catch {
         return false;
