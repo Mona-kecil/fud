@@ -1,0 +1,29 @@
+# Domain terms
+
+**Owner**:
+The one person allowed to read fud data, identified by the WorkOS user id in Convex's `OWNER_WORKOS_USER_ID` env value.
+_Avoid_: customer, tenant, account holder, member
+
+**Inbound Email**:
+A Gmail message stored by fud with its Gmail message id, sender, subject, received timestamp, optional bodies, and Parse Status.
+_Avoid_: forwarded message, webhook event, notification record
+
+**Gmail Sync**:
+The Apps Script process that reads the Owner's Gmail through the advanced Gmail service with `gmail.readonly` and posts Inbound Emails to Convex. It searches ten minutes before the Sync Cursor, skips ids in the `FUD_SENT_IDS` Script Property, and prunes ids older than the overlap bound. It trims bodies to 250 KiB and records 400/413 rejections as handled so they do not block later emails.
+_Avoid_: email forwarding, relay, ingestion job
+
+**Sync Cursor**:
+The millisecond timestamp reached by Gmail Sync after a 202 response or a permanent 400/413 rejection, kept in the `SYNC_CURSOR` Script Property and never moved backwards. Messages run oldest first; another non-202 response or a fetch exception stops progress for a later retry.
+_Avoid_: watermark, offset, checkpoint
+
+**Parser**:
+A pure function with an id and sender match that turns an Inbound Email into Transaction fields or returns null.
+_Avoid_: extractor, recognizer, adapter
+
+**Parse Status**:
+The stored discriminated union: `parsed` with a Transaction id, `unrecognized`, or `failed` with a reason.
+_Avoid_: processing state, outcome, classification
+
+**Transaction**:
+A debit or credit derived from an Inbound Email, with an integer amount in ISO 4217 minor units, currency, counterparty, timestamp, and Parser id.
+_Avoid_: payment, expense, entry, movement

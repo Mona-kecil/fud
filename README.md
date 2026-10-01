@@ -1,0 +1,107 @@
+# fud
+
+fud (Financial Buddy) tracks one owner's money from bank notification emails. It has one Owner, no user table, and no forwarding addresses. The Parser registry ships empty. Inbound Emails remain `unrecognized` until a Parser is added.
+
+Next.js 16 serves the interface. WorkOS AuthKit signs the Owner in through Google and supplies an access token to Convex. Google Apps Script runs in the Owner's Google account, reads Gmail, and posts Inbound Emails to a Convex HTTP action. Convex deduplicates Gmail message ids and runs the Parser registry within the insertion mutation. Reactive queries update the interface without a reload.
+
+The Owner gate compares `identity.subject` with the Convex env value `OWNER_WORKOS_USER_ID`. WorkOS documents the access token's `sub` as the WorkOS user id; the installed AuthKit `AccessToken` type confirms it. Email and organization claims are not needed. [WorkOS session tokens](https://workos.com/docs/reference/authkit/session-tokens). The two `customJwt` providers follow [Convex's AuthKit configuration](https://docs.convex.dev/auth/authkit/).
+
+## Install and run
+
+Use Node 24 and pnpm 10.28.2. `pnpm store path` must point outside this repo; keep pnpm's global store. Do not set a project `store-dir`.
+
+```sh
+pnpm install --frozen-lockfile
+sed '/^# Convex env/,$d' .env.example > .env.local
+```
+
+`.env.example` groups settings by where they live. Only its first group belongs in Next's `.env.local`. Placeholder values let the signed-out page and build run; they do not enable sign-in.
+
+1. In your WorkOS dashboard, select your AuthKit application. Enable Google under Authentication / Social Login, and disable other sign-in methods for this app. Follow [WorkOS's Google OAuth setup](https://workos.com/docs/integrations/google-oauth) for the Google credentials. Add `http://localhost:3000/callback` as a redirect URI, `http://localhost:3000/sign-in` as the initiate login URI, and `http://localhost:3000` as the default sign-out URI.
+2. Fill the Next group in `.env.local` with the WorkOS Client ID, API key, and a cookie password of at least 32 characters. Keep real credentials out of source files. The "Continue with Google" link enters WorkOS's hosted AuthKit flow; Google is the enabled method.
+3. For an account-free local backend, run `CONVEX_AGENT_MODE=anonymous npx convex dev --once`. On the first attempt, it may request `WORKOS_CLIENT_ID` in the backend. Set the env values below, then rerun it. The CLI writes local backend selection and URLs to `.env.local`. Use the resulting API URL as `NEXT_PUBLIC_CONVEX_URL`.
+4. Set Convex env values on the backend selected by `.env.local`. Replace each angle-bracket placeholder when you run the command:
+
+   ```sh
+   npx convex env set WORKOS_CLIENT_ID '<same-client-id-as-Next>'
+   npx convex env set INBOUND_EMAIL_SECRET '<chosen-inbound-secret>'
+   npx convex env set OWNER_WORKOS_USER_ID '<your-WorkOS-user-id>'
+   CONVEX_AGENT_MODE=anonymous npx convex dev --once
+   ```
+
+5. Run `pnpm dev`. It starts Next and Convex together. Open `http://localhost:3000`, then sign in with Google. The non-owner screen shows your WorkOS user id for setup. Set `OWNER_WORKOS_USER_ID` to that id in Convex; the gate query updates the interface. `pnpm dev` reuses the selected local backend.
+6. A local backend can receive curl requests from your machine. Apps Script runs on Google's servers and needs a reachable `https://<deployment>.convex.site/inbound/email` endpoint from your own Convex free deployment. This scaffold does not publish the app or create a hosted backend. Use `.convex.cloud` for the frontend's Convex API URL and `.convex.site` for the Inbound Email endpoint.
+
+The frontend auth adapter ports the wiring from [WorkOS's reference template](https://github.com/workos/template-convex-nextjs-authkit) to Next 16 `proxy.ts`. It uses the installed `useAuth` and `useAccessToken` hooks. No bridge or extra UI library is needed.
+
+Turbopack's root is set to this repo so a parent lockfile does not change its scope. If a restricted environment reports Watchpack `EMFILE` errors, run `WATCHPACK_POLLING=true pnpm dev` to use polling for Next's file watcher.
+
+## Install Gmail Sync
+
+1. Open [Apps Script](https://script.google.com/) in the Google account that receives your bank emails. Create a standalone project named `fud Gmail Sync`.
+2. Replace the editor's `Code.gs` contents with `apps-script/Code.js`. The filename in the editor can remain `Code.gs`; the code is plain Apps Script V8 JavaScript.
+3. Open **Project Settings** and enable **Show "appsscript.json" manifest file in editor**. Return to the editor, open `appsscript.json`, and paste `apps-script/appsscript.json`. Save. This enables the Gmail advanced service and sets `Asia/Jakarta` and V8. If the editor asks, click **Services → + → Gmail API → Add**, using version `v1` and identifier `Gmail`.
+4. In **Project Settings → Script Properties**, add:
+
+   | Property       | Value                                                          |
+   | -------------- | -------------------------------------------------------------- |
+   | `FUD_ENDPOINT` | Full `https://<deployment>.convex.site/inbound/email` URL      |
+   | `FUD_SECRET`   | Same value as Convex's `INBOUND_EMAIL_SECRET`                  |
+   | `GMAIL_QUERY`  | Your sender filter, such as `from:(bca.co.id OR bankjago.com)` |
+
+5. Select `syncEmails` in the function menu and click **Run**. The consent screen should ask only to read email, not to send or delete it. It also asks to connect to an external service and manage triggers. Approve these permissions in your account. The first run reads the last 24 hours plus the ten-minute overlap. Check **Executions** for errors and the app's **Bank emails** list for receipts.
+6. Select `installTrigger`, click **Run**, then open **Triggers**. Confirm one time-driven trigger for `syncEmails`, at one-minute intervals. Running the installer again replaces that trigger. No web app deployment is needed for this script.
+
+`SYNC_CURSOR` and `FUD_SENT_IDS` are managed by the script; do not seed them for normal setup. The script holds a script lock, follows every Gmail API message page, and processes messages oldest first. It reads headers without regard to case and decodes the first inline plain-text and HTML bodies through nested MIME parts, using each part's charset or UTF-8. It skips attachments.
+
+After each 202, it saves the message id and timestamp in `FUD_SENT_IDS` and advances the cursor without moving it backwards. Later runs search ten minutes before that cursor but skip saved ids, including late messages sent during the overlap. At the end of each run, it drops ids older than the cursor's ten-minute overlap bound to keep the property small; each Script Property value has a 9 KB limit. Convex still deduplicates message ids as a second guard.
+
+Before posting, the script measures the JSON's UTF-8 bytes. Above 250 KiB, it drops HTML, then cuts plain text to fit and logs each change. A 400 or 413 logs the message id and status, records the id as handled, and lets the cursor advance past it. Other non-202 responses stop the run. A network exception releases the lock and retains handled ids and cursor progress. A quiet run leaves the cursor in place.
+
+Google documents `after:` and `before:` bounds in epoch seconds, which avoid PST date interpretation. The script uses `after:` with `Math.floor(overlapBound / 1000)` and filters `internalDate` timestamps in milliseconds. The Gmail API matches individual messages, so another message in the same thread must match the sender query itself. [Google Gmail search and filtering](https://developers.google.com/workspace/gmail/api/guides/filtering).
+
+The manifest has three scopes: `gmail.readonly` for `Gmail.Users.Messages.list/get`, `script.external_request` for `UrlFetchApp.fetch`, and `script.scriptapp` for `ScriptApp.getProjectTriggers`, `deleteTrigger`, and `newTrigger`. It requests no Gmail send, modify, or delete access. [Gmail API message reads](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get), [ScriptApp triggers](https://developers.google.com/apps-script/reference/script/script-app), [URL Fetch](https://developers.google.com/apps-script/reference/url-fetch/url-fetch-app).
+
+## Post a test Inbound Email
+
+Set `FUD_ENDPOINT` and `FUD_SECRET` in your shell to your endpoint and inbound secret, then run:
+
+```sh
+curl -i -X POST "$FUD_ENDPOINT" \
+  -H "Authorization: Bearer $FUD_SECRET" \
+  -H 'Content-Type: application/json' \
+  --data '{"gmailMessageId":"fud-test-email-1","from":"test@example.com","subject":"Test Inbound Email","receivedAt":1790812800000,"text":"A test receipt"}'
+```
+
+For the anonymous local backend, use `http://127.0.0.1:3211/inbound/email`. Expect 202 and one `unrecognized` Inbound Email. Repeat the request: expect 202 and still one row. Missing or wrong authorization returns 401. Malformed JSON or fields return 400; bodies over 256 KiB return 413. The receiver validates fields before running the internal mutation.
+
+## Cost
+
+The target running cost is **$0/year** on the free plans, within their limits, using the supplied hosting subdomain rather than a paid domain.
+
+| Service            | Plan                               | Relevant included limits                                                                     | Yearly cost |
+| ------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------- | ----------- |
+| Vercel             | Hobby, personal/non-commercial use | 100 GB Fast Data Transfer/month; 1M function invocations/month; 4 CPU-hours/month            | $0          |
+| Convex             | Free                               | 1M function calls/month; 0.5 GB database                                                     | $0          |
+| WorkOS             | AuthKit free tier                  | First 1M monthly active users free                                                           | $0          |
+| Google Apps Script | Consumer Google account            | Trigger runtime 90 min/day; URL Fetch 20,000/day; Gmail read/write excluding send 20,000/day | $0          |
+
+Sources: [Vercel Hobby](https://vercel.com/docs/plans/hobby), [Convex pricing](https://www.convex.dev/pricing), [WorkOS pricing](https://workos.com/pricing), [Apps Script consumer quotas](https://developers.google.com/apps-script/guides/services/quotas).
+
+The trigger runs every minute to bring new bank emails into view within about a minute; if the 90-minute daily runtime quota bites, change `.everyMinutes(1)` to `.everyMinutes(5)` and run `installTrigger()` again. At 1,440 executions/day, the runtime budget averages 3.75 seconds per execution. Overlap searches count toward Gmail quotas; saved ids avoid repeat message reads and URL Fetch calls. Stored email bodies accumulate toward Convex's database limit.
+
+## Commands
+
+```sh
+pnpm dev         # Next and Convex
+pnpm build       # Next production build
+pnpm typecheck   # App, tests, and Convex
+pnpm lint
+pnpm test        # Owner gate, Parser outcomes, and four Apps Script VM tests
+pnpm test:e2e    # Three HTTP tests against a disposable anonymous local Convex backend
+pnpm format
+```
+
+`test:e2e` copies the backend into a temporary project, starts `CONVEX_AGENT_MODE=anonymous npx convex dev` on spare local ports, and sets a public test key with `npx convex env set INBOUND_EMAIL_SECRET`. It waits for ready functions, sends real HTTP requests, and reads stored rows with `npx convex data`. Each test uses a unique Gmail message id. Polling file watching avoids `EMFILE`. Teardown stops the backend and removes the temporary project. No login or hosted deployment is needed.
+
+`convex/_generated` is generated by the Convex CLI and kept in the repo. `.env.local`, local backend state, dependencies, and build output are ignored. No bank templates ship here. UI behavior on a physical phone, real Google sign-in, the read-only consent screen, advanced-service body representations and charset decoding, Gmail search results, Google-side trigger execution, and hosted free-tier usage need checks in the Owner's accounts.

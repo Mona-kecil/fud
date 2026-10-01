@@ -1,0 +1,11 @@
+node_modules
+.next
+.convex
+.vercel
+convex/_generated
+.agents
+.claude
+skills-lock.json
+pnpm-lock.yaml
+next-env.d.ts
+.env*
