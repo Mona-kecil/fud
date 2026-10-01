@@ -148,71 +148,15 @@ describe("Parser outcomes", () => {
   });
 });
 
-test("moveBodies removes legacy fields in pages and preserves existing bodies on repeat", async () => {
-  const t = convexTest(schema, modules);
-  const existingBody = await t.run(async (ctx) => {
-    let bodyId;
-    for (let index = 0; index < 26; index++) {
-      const emailId = await ctx.db.insert("inboundEmails", {
-        ...bcaQrisEmail,
-        gmailMessageId: `fictional-bca-move-${index}`,
-        receivedAt: bcaQrisEmail.receivedAt + index,
-        text: email.text,
-        parse: { status: "unrecognized" },
-      });
-      if (index === 25) {
-        bodyId = await ctx.db.insert("emailBodies", {
-          emailId,
-          text: "Body already stored; keep it.",
-          html: slimHtml(bcaQrisEmail.html),
-        });
-      }
-    }
-    return ctx.db.get(bodyId!);
-  });
-  vi.useFakeTimers();
-  await t.mutation(internal.inboundEmails.moveBodies, {});
-  const firstPage = await rows(t);
-  expect(firstPage.emails.filter((row) => row.html === undefined)).toHaveLength(25);
-  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  const moved = await rows(t);
-  for (const row of moved.emails) {
-    expect(row).not.toHaveProperty("text");
-    expect(row).not.toHaveProperty("html");
-  }
-  expect(moved.bodies).toHaveLength(26);
-  expect(moved.bodies.find((body) => body._id === existingBody!._id)).toEqual(existingBody);
-  for (const row of moved.emails) {
-    const bodies = moved.bodies.filter((body) => body.emailId === row._id);
-    expect(bodies).toHaveLength(1);
-    expect(bodies[0]).toMatchObject({
-      html: slimHtml(bcaQrisEmail.html),
-      text: row.gmailMessageId.endsWith("-25") ? existingBody!.text : email.text,
-    });
-  }
-  await t.mutation(internal.inboundEmails.moveBodies, {});
-  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  expect(await rows(t)).toEqual(moved);
-
-  registry.push(bcaParser);
-  await t.mutation(internal.inboundEmails.reparse, {});
-  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  const parsed = await rows(t);
-  expect(parsed.transactions).toHaveLength(26);
-  expect(parsed.emails.every((row) => row.parse.status === "parsed")).toBe(true);
-  expect(
-    parsed.transactions.every((row) => row.amountMinor === bcaQrisTransaction.amountMinor),
-  ).toBe(true);
-});
-
 describe("every public query enforces the Owner gate", () => {
   test.each(["unauthenticated", "non-owner", "owner"])(
     "public queries return only Owner data: %s",
     async (caller) => {
       const t = convexTest(schema, modules);
       const seeded = await t.run(async (ctx) => {
+        const { text: _text, ...row } = email;
         const emailId = await ctx.db.insert("inboundEmails", {
-          ...email,
+          ...row,
           parse: { status: "unrecognized" },
         });
         const transactionId = await ctx.db.insert("transactions", {
@@ -235,8 +179,7 @@ describe("every public query enforces the Owner gate", () => {
       expect(await client.query(api.transactions.recent)).toEqual(
         owner ? [seeded.transaction] : [],
       );
-      const { text: _text, html: _html, ...slimRow } = seeded.email!;
-      expect(await client.query(api.inboundEmails.recent)).toEqual(owner ? [slimRow] : []);
+      expect(await client.query(api.inboundEmails.recent)).toEqual(owner ? [seeded.email] : []);
       expect(await client.query(api.inboundEmails.latestReceivedAt)).toBe(
         owner ? email.receivedAt : null,
       );

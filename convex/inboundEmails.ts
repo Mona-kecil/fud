@@ -69,47 +69,11 @@ export const reparse = internalMutation({
   },
 });
 
-export const moveBodies = internalMutation({
-  args: { cursor: v.optional(v.string()) },
-  handler: async (ctx, { cursor }): Promise<null> => {
-    const page = await ctx.db
-      .query("inboundEmails")
-      .withIndex("by_receivedAt")
-      .paginate({ cursor: cursor ?? null, numItems: 25 });
-    for (const email of page.page) {
-      if (email.text === undefined && email.html === undefined) continue;
-      const existing = await ctx.db
-        .query("emailBodies")
-        .withIndex("by_emailId", (q) => q.eq("emailId", email._id))
-        .unique();
-      if (!existing) {
-        await ctx.db.insert("emailBodies", {
-          emailId: email._id,
-          text: email.text,
-          html: email.html === undefined ? undefined : slimHtml(email.html),
-        });
-      }
-      await ctx.db.patch(email._id, { text: undefined, html: undefined });
-    }
-    if (!page.isDone) {
-      await ctx.scheduler.runAfter(0, internal.inboundEmails.moveBodies, {
-        cursor: page.continueCursor,
-      });
-    }
-    return null;
-  },
-});
-
 export const recent = query({
   args: {},
   handler: async (ctx) => {
     if (!(await isOwner(ctx))) return [];
-    const emails = await ctx.db
-      .query("inboundEmails")
-      .withIndex("by_receivedAt")
-      .order("desc")
-      .take(50);
-    return emails.map(({ text: _text, html: _html, ...row }) => row);
+    return await ctx.db.query("inboundEmails").withIndex("by_receivedAt").order("desc").take(50);
   },
 });
 

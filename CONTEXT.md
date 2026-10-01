@@ -9,7 +9,7 @@ A Gmail message stored by fud with its Gmail message id, sender, subject, receiv
 _Avoid_: forwarded message, webhook event, notification record
 
 **Email Body**:
-The optional plain text and slimmed HTML for one Inbound Email, stored once in `emailBodies` and read by parsing. Plain text stays unchanged. Slimmed HTML keeps tags and text, strips attributes, comments, head, style, script, and images, and collapses whitespace. `moveBodies` moves legacy bodies out of Inbound Emails in pages of 25.
+The optional plain text and slimmed HTML for one Inbound Email, stored once in `emailBodies` and read by parsing. Plain text stays unchanged. Slimmed HTML keeps tags and text, strips attributes, comments, head, style, script, and images, and collapses whitespace.
 
 **Gmail Sync**:
 The Apps Script process that reads the Owner's Gmail through the advanced Gmail service with `gmail.readonly` and posts Inbound Emails to Convex. It searches ten minutes before the Sync Cursor, skips ids in the `FUD_SENT_IDS` Script Property, and prunes ids older than the overlap bound. It trims bodies to 250 KiB and records 400/413 rejections as handled so they do not block later emails.

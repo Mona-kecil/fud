@@ -7,9 +7,6 @@ export default defineSchema({
     from: v.string(),
     subject: v.string(),
     receivedAt: v.number(),
-    // Legacy bodies; remove these fields after moveBodies finishes.
-    text: v.optional(v.string()),
-    html: v.optional(v.string()),
     parse: v.union(
       v.object({ status: v.literal("parsed"), transactionId: v.id("transactions") }),
       v.object({ status: v.literal("unrecognized") }),
