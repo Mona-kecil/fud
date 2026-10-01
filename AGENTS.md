@@ -15,7 +15,7 @@ Commands:
 
 Load the skills in `.agents/skills` (emil-design-eng, mobile-native, animate, review-animations, and others) before UI or animation work.
 
-Use CONTEXT.md terms. Keep one Owner. Every public query and mutation must use the shared Owner gate. Keep Parser functions pure and the scaffold registry empty. Validate Inbound Emails at the HTTP boundary and deduplicate on Gmail message id within the mutation. Keep `convex/_generated` in the repo; regenerate it with the Convex CLI.
+Use CONTEXT.md terms. Keep one Owner. Every public query and mutation must use the shared Owner gate. Keep Parser functions pure. Test each Parser with fixtures that keep the bank's markup and replace every personal value. Validate Inbound Emails at the HTTP boundary and deduplicate on Gmail message id within the mutation. Keep `convex/_generated` in the repo; regenerate it with the Convex CLI.
 
 Never commit secrets. Keep credentials in local env files or the service's settings. Do not change `.agents/`, `.claude/`, or `skills-lock.json` during app work.
 

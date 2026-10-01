@@ -1,8 +1,10 @@
 import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
+import { bcaParser } from "../convex/bca";
 import schema from "../convex/schema";
 import { registry, type Parser } from "../convex/parsers";
+import { bcaQrisEmail, bcaQrisTransaction } from "./fixtures/bca";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
 const email = {
@@ -31,15 +33,67 @@ const rows = (t: TestConvex<typeof schema>) =>
   }));
 
 beforeEach(() => {
+  registry.splice(0);
   vi.stubEnv("INBOUND_EMAIL_SECRET", "test-placeholder");
   vi.stubEnv("OWNER_WORKOS_USER_ID", "user_owner");
 });
 afterEach(() => {
-  registry.splice(0);
+  registry.splice(0, registry.length, bcaParser);
+  vi.useRealTimers();
   vi.unstubAllEnvs();
 });
 
 describe("Parser outcomes", () => {
+  test("reparse reads a stored email once after a Parser is added", async () => {
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.inboundEmails.receive, { email: bcaQrisEmail });
+    const stored = await rows(t);
+    expect(stored.emails[0].parse).toEqual({ status: "unrecognized" });
+    expect(stored.transactions).toEqual([]);
+
+    registry.push(bcaParser);
+    await t.mutation(internal.inboundEmails.reparse, {});
+    const parsed = await rows(t);
+    expect(parsed.transactions).toHaveLength(1);
+    expect(parsed.transactions[0]).toMatchObject({
+      ...bcaQrisTransaction,
+      emailId: stored.emails[0]._id,
+      parserId: bcaParser.id,
+    });
+    expect(parsed.emails[0].parse).toEqual({
+      status: "parsed",
+      transactionId: parsed.transactions[0]._id,
+    });
+    await t.mutation(internal.inboundEmails.reparse, {});
+    expect(await rows(t)).toEqual(parsed);
+  });
+
+  test("reparse schedules the next page and retries failed emails", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      for (let index = 0; index < 26; index++) {
+        await ctx.db.insert("inboundEmails", {
+          ...bcaQrisEmail,
+          gmailMessageId: `fictional-bca-page-${index}`,
+          receivedAt: bcaQrisEmail.receivedAt + index,
+          parse:
+            index === 25 ? { status: "failed", reason: "Old Parser" } : { status: "unrecognized" },
+        });
+      }
+    });
+    registry.push(bcaParser);
+    vi.useFakeTimers();
+    await t.mutation(internal.inboundEmails.reparse, {});
+    expect((await rows(t)).transactions).toHaveLength(25);
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+    const parsed = await rows(t);
+    expect(parsed.transactions).toHaveLength(26);
+    expect(parsed.emails.every((email) => email.parse.status === "parsed")).toBe(true);
+    await t.mutation(internal.inboundEmails.reparse, {});
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+    expect(await rows(t)).toEqual(parsed);
+  });
+
   test("a matching parser links one Transaction to its Inbound Email", async () => {
     const parser: Parser = {
       id: "test-parser",

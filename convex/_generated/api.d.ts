@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as bca from "../bca.js";
 import type * as emailPayload from "../emailPayload.js";
 import type * as http from "../http.js";
 import type * as inboundEmails from "../inboundEmails.js";
@@ -22,6 +23,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  bca: typeof bca;
   emailPayload: typeof emailPayload;
   http: typeof http;
   inboundEmails: typeof inboundEmails;

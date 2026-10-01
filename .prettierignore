@@ -9,3 +9,4 @@ skills-lock.json
 pnpm-lock.yaml
 next-env.d.ts
 .env*
+tests/fixtures/*.html
