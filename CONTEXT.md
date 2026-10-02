@@ -12,7 +12,7 @@ _Avoid_: forwarded message, webhook event, notification record
 The optional plain text and slimmed HTML for one Inbound Email, stored once in `emailBodies` and read by parsing. Plain text stays unchanged. Slimmed HTML keeps tags and text, strips attributes, comments, head, style, script, and images, and collapses whitespace.
 
 **Gmail Sync**:
-The Apps Script process that reads the Owner's Gmail through the advanced Gmail service with `gmail.readonly` and posts Inbound Emails to Convex. It searches ten minutes before the Sync Cursor, skips ids in the `FUD_SENT_IDS` Script Property, and prunes ids older than the overlap bound. It trims bodies to 250 KiB and records 400/413 rejections as handled so they do not block later emails.
+The Apps Script process that reads the Owner's Gmail through the advanced Gmail service with `gmail.readonly` and posts Inbound Emails to Convex. Its `GMAIL_QUERY` Script Property admits Apple receipts and invoices forwarded from Mail only when the Owner sent them, through `from:me`. It searches ten minutes before the Sync Cursor, skips ids in the `FUD_SENT_IDS` Script Property, and prunes ids older than the overlap bound. It trims bodies to 250 KiB and records 400/413 rejections as handled so they do not block later emails.
 _Avoid_: email forwarding, relay, ingestion job
 
 **Sync Cursor**:
@@ -20,7 +20,7 @@ The millisecond timestamp reached by Gmail Sync after a 202 response or a perman
 _Avoid_: watermark, offset, checkpoint
 
 **Parser**:
-A pure function with an id and sender match that turns an Inbound Email into Transaction fields or returns null. The registry reads BCA transaction journals, BCA cash emails, and KlikBCA debit card purchases and refunds. An unreadable email of a known layout throws a reason for a failed Parse Status.
+A pure function with an id and sender match that turns an Inbound Email into Transaction fields or returns null. The registry reads BCA transaction journals, BCA cash emails, KlikBCA debit card purchases and refunds, and Apple receipts and invoices forwarded by the Owner. The Apple Parser accepts any outer sender and checks Apple's sender in Mail's forwarded header. Its timestamp comes from the forwarded Date line with its GMT offset. An unreadable email of a known layout throws a reason for a failed Parse Status.
 _Avoid_: extractor, recognizer, adapter
 
 **Parse Status**:
@@ -28,7 +28,7 @@ The stored discriminated union: `parsed` with a Transaction id, `unrecognized`, 
 _Avoid_: processing state, outcome, classification
 
 **Transaction**:
-A debit or credit derived from an Inbound Email, with an integer amount in hundredths of the currency unit, currency, counterparty, timestamp, and Parser id.
+A debit or credit derived from an Inbound Email, with an integer amount in hundredths of the currency unit, currency, counterparty, timestamp, Parser id, and an optional reference. Inbound Emails with the same reference share one Transaction. Apple references use `apple:<ORDER ID>`. The Transaction's email id points to the first Inbound Email that created it; each copy's Parse Status points to that Transaction. Inbound Emails without a reference create separate Transactions.
 _Avoid_: payment, expense, entry, movement
 
 **Payee**:

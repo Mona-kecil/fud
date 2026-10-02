@@ -30,5 +30,8 @@ export default defineSchema({
     counterparty: v.string(),
     occurredAt: v.number(),
     parserId: v.string(),
-  }).index("by_occurredAt", ["occurredAt"]),
+    reference: v.optional(v.string()),
+  })
+    .index("by_occurredAt", ["occurredAt"])
+    .index("by_reference", ["reference"]),
 });

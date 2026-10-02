@@ -1,6 +1,7 @@
 import type { EmailPayload } from "./emailPayload";
 import { bcaCashParser, bcaParser } from "./bca";
 import { klikbcaParser } from "./klikbca";
+import { appleParser } from "./apple";
 
 export type ParsedTransaction = {
   amountMinor: number;
@@ -8,6 +9,7 @@ export type ParsedTransaction = {
   direction: "debit" | "credit";
   counterparty: string;
   occurredAt: number;
+  reference?: string;
 };
 
 export type Parser = {
@@ -16,7 +18,7 @@ export type Parser = {
   parse: (email: Readonly<EmailPayload>) => ParsedTransaction | null;
 };
 
-export const registry: Parser[] = [bcaParser, bcaCashParser, klikbcaParser];
+export const registry: Parser[] = [bcaParser, bcaCashParser, klikbcaParser, appleParser];
 
 export function parseEmail(email: EmailPayload) {
   try {
@@ -32,7 +34,9 @@ export function parseEmail(email: EmailPayload) {
         transaction.occurredAt < 0 ||
         transaction.occurredAt > 8.64e15 ||
         !["debit", "credit"].includes(transaction.direction) ||
-        typeof transaction.counterparty !== "string"
+        typeof transaction.counterparty !== "string" ||
+        (transaction.reference !== undefined &&
+          (typeof transaction.reference !== "string" || transaction.reference.trim() === ""))
       ) {
         throw new Error("Parser returned an invalid Transaction");
       }

@@ -2,13 +2,16 @@ import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { bcaParser } from "../convex/bca";
+import { appleParser } from "../convex/apple";
 import { slimHtml } from "../convex/emailBody";
 import schema from "../convex/schema";
-import { registry, type Parser } from "../convex/parsers";
+import { parseEmail, registry, type Parser } from "../convex/parsers";
 import { daysInMonth } from "../convex/spendingRules";
 import { bcaQrisEmail, bcaQrisTransaction } from "./fixtures/bca";
+import { appleFixtures } from "./fixtures/apple";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
+const originalRegistry = [...registry];
 const email = {
   gmailMessageId: "gmail-test-1",
   from: "Bank <notification@example.com>",
@@ -41,12 +44,88 @@ beforeEach(() => {
   vi.stubEnv("OWNER_WORKOS_USER_ID", "user_owner");
 });
 afterEach(() => {
-  registry.splice(0, registry.length, bcaParser);
+  registry.splice(0, registry.length, ...originalRegistry);
   vi.useRealTimers();
   vi.unstubAllEnvs();
 });
 
 describe("Parser outcomes", () => {
+  test.each(["receive", "reparse"])(
+    "%s links copies of one Apple order to one Transaction",
+    async (path) => {
+      const t = convexTest(schema, modules);
+      const fixture = appleFixtures[0];
+      if (path === "receive") registry.push(appleParser);
+      await t.mutation(internal.inboundEmails.receive, { email: fixture.email });
+      await t.mutation(internal.inboundEmails.receive, {
+        email: {
+          ...fixture.email,
+          gmailMessageId: "fictional-apple-second-copy",
+          receivedAt: fixture.email.receivedAt + 60_000,
+        },
+      });
+      if (path === "reparse") {
+        expect((await rows(t)).transactions).toEqual([]);
+        registry.push(appleParser);
+        await t.mutation(internal.inboundEmails.reparse, {});
+      }
+      const parsed = await rows(t);
+      expect(parsed.emails).toHaveLength(2);
+      expect(parsed.bodies).toHaveLength(2);
+      expect(parsed.transactions).toHaveLength(1);
+      expect(parsed.transactions[0]).toMatchObject({
+        ...fixture.transaction,
+        emailId: parsed.emails[0]._id,
+        parserId: "apple-receipt",
+      });
+      for (const email of parsed.emails) {
+        expect(email.parse).toEqual({
+          status: "parsed",
+          transactionId: parsed.transactions[0]._id,
+        });
+      }
+      await t.mutation(internal.inboundEmails.reparse, {});
+      expect(await rows(t)).toEqual(parsed);
+      // Retry a stored copy through applyParse as well as the parsed-status fast path.
+      await t.run((ctx) =>
+        ctx.db.patch(parsed.emails[1]._id, { parse: { status: "unrecognized" } }),
+      );
+      await t.mutation(internal.inboundEmails.reparse, {});
+      expect(await rows(t)).toEqual(parsed);
+    },
+  );
+
+  test("emails without a reference each create their own Transaction", async () => {
+    registry.push({ id: "no-reference", matchesSender: () => true, parse: () => transaction });
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.inboundEmails.receive, { email });
+    await t.mutation(internal.inboundEmails.receive, {
+      email: { ...email, gmailMessageId: "gmail-test-2" },
+    });
+    const result = await rows(t);
+    expect(result.transactions).toHaveLength(2);
+    for (const inbound of result.emails) {
+      const own = result.transactions.find((transaction) => transaction.emailId === inbound._id)!;
+      expect(own).not.toHaveProperty("reference");
+      expect(inbound.parse).toEqual({ status: "parsed", transactionId: own._id });
+    }
+  });
+
+  test.each(["", "  ", 123, null])(
+    "an invalid reference %s fails Parser validation",
+    (reference) => {
+      registry.push({
+        id: "invalid-reference",
+        matchesSender: () => true,
+        parse: () => ({ ...transaction, reference: reference as string }),
+      });
+      expect(parseEmail(email)).toEqual({
+        status: "failed",
+        reason: "Parser returned an invalid Transaction",
+      });
+    },
+  );
+
   test("reparse reads a stored email once after a Parser is added", async () => {
     const t = convexTest(schema, modules);
     await t.mutation(internal.inboundEmails.receive, { email: bcaQrisEmail });

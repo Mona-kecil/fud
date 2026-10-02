@@ -15,11 +15,21 @@ async function applyParse(ctx: MutationCtx, emailId: Id<"inboundEmails">, email:
     .unique();
   const parsed = parseEmail({ ...email, text: body?.text, html: body?.html });
   if (parsed.status === "parsed") {
-    const transactionId = await ctx.db.insert("transactions", {
-      ...parsed.transaction,
-      emailId,
-      parserId: parsed.parserId,
-    });
+    const reference = parsed.transaction.reference;
+    const existing =
+      reference === undefined
+        ? null
+        : await ctx.db
+            .query("transactions")
+            .withIndex("by_reference", (q) => q.eq("reference", reference))
+            .unique();
+    const transactionId =
+      existing?._id ??
+      (await ctx.db.insert("transactions", {
+        ...parsed.transaction,
+        emailId,
+        parserId: parsed.parserId,
+      }));
     await ctx.db.patch(emailId, { parse: { status: "parsed", transactionId } });
   } else {
     await ctx.db.patch(emailId, { parse: parsed });
