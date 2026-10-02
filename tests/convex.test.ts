@@ -5,6 +5,7 @@ import { bcaParser } from "../convex/bca";
 import { slimHtml } from "../convex/emailBody";
 import schema from "../convex/schema";
 import { registry, type Parser } from "../convex/parsers";
+import { daysInMonth } from "../convex/spendingRules";
 import { bcaQrisEmail, bcaQrisTransaction } from "./fixtures/bca";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
@@ -195,6 +196,11 @@ describe("every public query and mutation enforces the Owner gate", () => {
           ? {
               spentMinor: 0,
               normalMinor: null,
+              pace: {
+                spentMinor: Array(daysInMonth(month)).fill(0),
+                normalMinor: null,
+              },
+              repeating: [],
               groups: [{ group: null, amountMinor: 0, count: 1 }],
               transactions: [{ ...seeded.transaction, group: null }],
               ungroupedPayees: 1,

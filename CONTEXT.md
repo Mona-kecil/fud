@@ -38,4 +38,10 @@ A counterparty whose merchant name trims leading and trailing whitespace and col
 One of the ordered spending groups in `convex/groups.ts`. A Payee has at most one Group. My accounts appears apart from spending.
 
 **Spent**:
-IDR debits minus IDR credits, excluding Payees in My accounts. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta. A normal amount is the median Spent for the six preceding months with Transactions, with at least three such months.
+IDR debits minus IDR credits, excluding Payees in My accounts. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta. A normal amount is the median Spent through the same day for the six preceding months with Transactions, with at least three such months. On the month's last day, it uses each prior month in full.
+
+**Pace**:
+Cumulative Spent through each shown Jakarta day, beside the normal amount for every day of the month. The normal amount uses the same counted months and median as Spent. Its value on the last shown day is the summary's normal amount.
+
+**Repeating Payment**:
+A Payee and currency whose latest debit before the cutoff is at most 45 elapsed days old and matches the amount of the preceding debit, 25 to 38 elapsed days apart, inclusive. Credits do not count. Payees in My accounts, Food & drink, Groceries, Transport, Shopping, and Cash & e-wallets do not count. Not grouped Payees count. The next date is one Jakarta calendar month after the latest debit, capped at that month's last day. Only IDR amounts count toward the monthly total.

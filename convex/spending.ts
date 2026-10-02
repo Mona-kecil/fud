@@ -8,6 +8,7 @@ import {
   jakartaDate,
   monthEnd,
   monthStart,
+  repeatingPayments,
   shiftMonth,
   summarizeMonth,
 } from "./spendingRules";
@@ -32,18 +33,15 @@ export const month = query({
       )
       .collect();
     const payees = await ctx.db.query("payees").collect();
+    const payeeMap = new Map(payees.map((payee) => [payee.name, payee.group]));
     const oldest = await ctx.db
       .query("transactions")
       .withIndex("by_occurredAt")
       .order("asc")
       .first();
     return {
-      ...summarizeMonth(
-        transactions,
-        new Map(payees.map((payee) => [payee.name, payee.group])),
-        args.month,
-        args.throughDay,
-      ),
+      ...summarizeMonth(transactions, payeeMap, args.month, args.throughDay),
+      repeating: repeatingPayments(transactions, payeeMap, monthEnd(args.month, args.throughDay)),
       earliestMonth: oldest === null ? null : jakartaDate(oldest.occurredAt).slice(0, 7),
     };
   },

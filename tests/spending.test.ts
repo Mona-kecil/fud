@@ -51,10 +51,64 @@ async function seed(t: ReturnType<typeof setup>, transactions: Transaction[]) {
 beforeEach(() => vi.stubEnv("OWNER_WORKOS_USER_ID", "user_owner"));
 afterEach(() => vi.unstubAllEnvs());
 
+test("month returns Repeating Payments at throughDay and matching Pace summaries for current and past months", async () => {
+  const t = setup();
+  await seed(t, [
+    ...["06", "07", "08", "09"].map((month) =>
+      transaction("Fictional rent", 100, `2026-${month}-07T12:00:00+07:00`),
+    ),
+    transaction("Fictional rent", 200, "2026-10-10T12:00:00+07:00"),
+  ]);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional rent", group: "rent" });
+  const current = (await t.query(api.spending.month, { month: "2026-10", throughDay: 2 }))!;
+  expect(current.repeating).toEqual([
+    {
+      name: "FICTIONAL RENT",
+      counterparty: "Fictional rent",
+      group: "rent",
+      currency: "IDR",
+      amountMinor: 100,
+      lastPaidAt: at("2026-09-07T12:00:00+07:00"),
+      nextDate: "2026-10-07",
+    },
+  ]);
+  expect(current.pace.spentMinor).toEqual([0, 0]);
+  expect(current.normalMinor).toBe(0);
+  expect(current.normalMinor).toBe(current.pace.normalMinor?.[1]);
+  expect(
+    (await t.query(api.spending.month, { month: "2026-10", throughDay: 10 }))!.repeating,
+  ).toEqual([]);
+
+  const past = (await t.query(api.spending.month, { month: "2026-09" }))!;
+  expect(past.pace.spentMinor).toHaveLength(30);
+  expect(past.spentMinor).toBe(past.pace.spentMinor[29]);
+  expect(past.normalMinor).toBe(100);
+  expect(past.normalMinor).toBe(past.pace.normalMinor?.[29]);
+});
+
+test("the existing Owner gate protects Pace and a nonempty Repeating Payment list", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "user_owner" });
+  await seed(t, [
+    transaction("Fictional service", 100, "2026-08-07T12:00:00+07:00"),
+    transaction("Fictional service", 100, "2026-09-07T12:00:00+07:00"),
+  ]);
+  const args = { month: "2026-10", throughDay: 2 };
+  expect((await owner.query(api.spending.month, args))!.repeating).toHaveLength(1);
+  expect((await owner.query(api.spending.month, args))!.pace.spentMinor).toEqual([0, 0]);
+  for (const client of [t.withIdentity({ subject: "user_intruder" }), t]) {
+    expect(await client.query(api.spending.month, args)).toBeNull();
+  }
+  vi.stubEnv("OWNER_WORKOS_USER_ID", "");
+  expect(await owner.query(api.spending.month, args)).toBeNull();
+});
+
 test("an empty record has no earliest month, groups, or normal amount", async () => {
   expect(await setup().query(api.spending.month, { month: "2026-10" })).toEqual({
     spentMinor: 0,
     normalMinor: null,
+    pace: { spentMinor: Array(31).fill(0), normalMinor: null },
+    repeating: [],
     groups: [],
     transactions: [],
     ungroupedPayees: 0,
@@ -74,14 +128,23 @@ test("Jakarta boundaries include local midnight and exclude the next month's mid
   expect(await t.query(api.spending.month, { month: "2026-10" })).toEqual({
     spentMinor: 90,
     normalMinor: null,
+    pace: { spentMinor: [...Array(30).fill(50), 90], normalMinor: null },
+    repeating: [],
     groups: [{ group: null, amountMinor: 90, count: 3 }],
     transactions: [rows[3], rows[2], rows[1]].map((row) => ({ ...row, group: null })),
     ungroupedPayees: 1,
     earliestMonth: "2026-09",
   });
-  expect(await t.query(api.spending.month, { month: "2026-10", throughDay: 1 })).toEqual(
-    await t.query(api.spending.month, { month: "2026-10" }),
-  );
+  expect(await t.query(api.spending.month, { month: "2026-10", throughDay: 1 })).toEqual({
+    spentMinor: 50,
+    normalMinor: null,
+    pace: { spentMinor: [50], normalMinor: null },
+    repeating: [],
+    groups: [{ group: null, amountMinor: 50, count: 2 }],
+    transactions: [rows[2], rows[1]].map((row) => ({ ...row, group: null })),
+    ungroupedPayees: 1,
+    earliestMonth: "2026-09",
+  });
 });
 
 test("Spent nets refunds, excludes own, keeps foreign rows and counts distinct ungrouped Payees", async () => {
@@ -122,6 +185,8 @@ test("Spent nets refunds, excludes own, keeps foreign rows and counts distinct u
   expect(await t.query(api.spending.month, { month: "2026-10", throughDay: 1 })).toEqual({
     spentMinor: 10600,
     normalMinor: null,
+    pace: { spentMinor: [10600], normalMinor: null },
+    repeating: [],
     groups: [
       { group: "own", amountMinor: 4000, count: 2 },
       { group: "food", amountMinor: 700, count: 2 },
@@ -213,6 +278,8 @@ test("setting a Group upserts one key, changes all matching Transactions, and nu
   expect(own).toEqual({
     spentMinor: 0,
     normalMinor: null,
+    pace: { spentMinor: Array(31).fill(0), normalMinor: null },
+    repeating: [],
     groups: [{ group: "own", amountMinor: 300, count: 2 }],
     transactions: rows.map((row) => ({ ...row, group: "own" })),
     ungroupedPayees: 0,
@@ -223,6 +290,7 @@ test("setting a Group upserts one key, changes all matching Transactions, and nu
   expect(await t.query(api.spending.month, { month: "2026-10" })).toEqual({
     ...own,
     spentMinor: 300,
+    pace: { spentMinor: [0, ...Array(30).fill(300)], normalMinor: null },
     groups: [{ group: null, amountMinor: 300, count: 2 }],
     transactions: own!.transactions.map((row) => ({ ...row, group: null })),
     ungroupedPayees: 1,

@@ -29,6 +29,10 @@ export function monthEnd(month: string, throughDay?: number) {
   return throughDay === undefined ? end : Math.min(end, monthStart(month) + throughDay * dayLength);
 }
 
+export function daysInMonth(month: string) {
+  return (monthEnd(month) - monthStart(month)) / dayLength;
+}
+
 type Amount = {
   amountMinor: number;
   currency: string;
@@ -45,6 +49,86 @@ export function spentMinor(transaction: Amount & { group: GroupId | null }) {
   return transaction.group === "own" ? 0 : netMinor(transaction);
 }
 
+export type RepeatingPayment = {
+  name: string;
+  counterparty: string;
+  group: GroupId | null;
+  currency: string;
+  amountMinor: number;
+  lastPaidAt: number;
+  nextDate: string;
+};
+
+const repeatingExcludedGroups: GroupId[] = [
+  "own",
+  "food",
+  "groceries",
+  "transport",
+  "shopping",
+  "wallets",
+];
+
+export function repeatingPayments(
+  transactions: Transaction[],
+  payees: ReadonlyMap<string, GroupId>,
+  asOf: number,
+): RepeatingPayment[] {
+  const debits = new Map<string, Transaction[]>();
+  for (const transaction of transactions) {
+    if (transaction.direction !== "debit" || transaction.occurredAt >= asOf) continue;
+    const key = JSON.stringify([payeeKey(transaction.counterparty), transaction.currency]);
+    const pair = debits.get(key) ?? [];
+    pair.push(transaction);
+    debits.set(key, pair);
+  }
+  const repeating: RepeatingPayment[] = [];
+  for (const payments of debits.values()) {
+    payments.sort((a, b) => b.occurredAt - a.occurredAt);
+    const [latest, previous] = payments;
+    if (!previous || asOf - latest.occurredAt > 45 * dayLength) continue;
+    const interval = latest.occurredAt - previous.occurredAt;
+    if (
+      latest.amountMinor !== previous.amountMinor ||
+      interval < 25 * dayLength ||
+      interval > 38 * dayLength
+    )
+      continue;
+    const name = payeeKey(latest.counterparty);
+    const group = payees.get(name) ?? null;
+    if (group !== null && repeatingExcludedGroups.includes(group)) continue;
+    const lastDate = jakartaDate(latest.occurredAt);
+    const nextMonth = shiftMonth(lastDate.slice(0, 7), 1);
+    const nextDay = Math.min(Number(lastDate.slice(8, 10)), daysInMonth(nextMonth));
+    repeating.push({
+      name,
+      counterparty: latest.counterparty,
+      group,
+      currency: latest.currency,
+      amountMinor: latest.amountMinor,
+      lastPaidAt: latest.occurredAt,
+      nextDate: `${nextMonth}-${String(nextDay).padStart(2, "0")}`,
+    });
+  }
+  return repeating.sort(
+    (a, b) => a.nextDate.localeCompare(b.nextDate) || a.name.localeCompare(b.name),
+  );
+}
+
+function cumulativeSpent(
+  transactions: (Transaction & { group: GroupId | null })[],
+  month: string,
+  days: number,
+) {
+  const start = monthStart(month);
+  const amounts = Array<number>(days).fill(0);
+  for (const transaction of transactions) {
+    const index = Math.floor((transaction.occurredAt - start) / dayLength);
+    if (index >= 0 && index < days) amounts[index] += spentMinor(transaction);
+  }
+  let total = 0;
+  return amounts.map((amount) => (total += amount));
+}
+
 export function summarizeMonth<T extends Transaction>(
   transactions: T[],
   payees: ReadonlyMap<string, GroupId>,
@@ -52,7 +136,9 @@ export function summarizeMonth<T extends Transaction>(
   throughDay?: number,
 ) {
   const start = monthStart(month);
-  const end = monthEnd(month);
+  const days = daysInMonth(month);
+  const lastShownDay = Math.min(throughDay ?? days, days);
+  const end = monthEnd(month, lastShownDay);
   const grouped = transactions.map((transaction) => ({
     ...transaction,
     group: payees.get(payeeKey(transaction.counterparty)) ?? null,
@@ -76,7 +162,7 @@ export function summarizeMonth<T extends Transaction>(
     totals.set(transaction.group, total);
     if (transaction.group === null) ungrouped.add(payeeKey(transaction.counterparty));
   }
-  const history: number[] = [];
+  const history: number[][] = [];
   for (let offset = -6; offset < 0; offset++) {
     const previous = shiftMonth(month, offset);
     const previousStart = monthStart(previous);
@@ -86,22 +172,30 @@ export function summarizeMonth<T extends Transaction>(
         transaction.occurredAt >= previousStart && transaction.occurredAt < previousEnd,
     );
     if (all.length === 0) continue;
-    const cutoff = monthEnd(previous, throughDay);
-    history.push(
-      all.reduce(
-        (sum, transaction) => sum + (transaction.occurredAt < cutoff ? spentMinor(transaction) : 0),
-        0,
-      ),
-    );
+    history.push(cumulativeSpent(all, previous, daysInMonth(previous)));
   }
-  history.sort((a, b) => a - b);
-  const middle = Math.floor(history.length / 2);
+  const normalPace =
+    history.length < 3
+      ? null
+      : Array.from({ length: days }, (_, index) => {
+          // The last day compares whole months, including prior months with more days.
+          const amounts = history
+            .map(
+              (pace) =>
+                pace[index === days - 1 ? pace.length - 1 : Math.min(index, pace.length - 1)],
+            )
+            .sort((a, b) => a - b);
+          return Math.round(
+            (amounts[Math.floor(amounts.length / 2)] +
+              amounts[Math.floor((amounts.length - 1) / 2)]) /
+              2,
+          );
+        });
+  const currentPace = cumulativeSpent(current, month, lastShownDay);
   return {
-    spentMinor: current.reduce((sum, transaction) => sum + spentMinor(transaction), 0),
-    normalMinor:
-      history.length < 3
-        ? null
-        : Math.round((history[middle] + history[Math.floor((history.length - 1) / 2)]) / 2),
+    spentMinor: currentPace[lastShownDay - 1],
+    normalMinor: normalPace?.[lastShownDay - 1] ?? null,
+    pace: { spentMinor: currentPace, normalMinor: normalPace },
     groups: [...totals.values()].sort((a, b) =>
       a.group === null ? 1 : b.group === null ? -1 : b.amountMinor - a.amountMinor,
     ),
