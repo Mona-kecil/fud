@@ -16,3 +16,7 @@ export function formatAmount(transaction: Amount) {
     formatUnsignedAmount(transaction.amountMinor, transaction.currency)
   );
 }
+
+export function netAmount(amountMinor: number, currency = "IDR") {
+  return (amountMinor < 0 ? "−" : "") + formatUnsignedAmount(amountMinor, currency);
+}

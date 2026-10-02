@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useId, useReducer, useRef, useState, type CSSProperties } from "react";
-import { formatAmount, formatUnsignedAmount } from "./money";
+import { formatAmount, formatUnsignedAmount, netAmount } from "./money";
 import {
+  dayLabel,
   daysFor,
   displayName,
   emptySheet,
@@ -16,6 +17,7 @@ import {
   type Payee,
   type SheetState,
 } from "./month";
+import { PaceChart } from "./pace-chart";
 
 type Props = {
   data: MonthData | null | undefined;
@@ -26,28 +28,12 @@ type Props = {
   onSetPayeeGroup: (counterparty: string, group: GroupId | null) => Promise<unknown>;
 };
 
-function netAmount(amountMinor: number, currency = "IDR") {
-  return (amountMinor < 0 ? "−" : "") + formatUnsignedAmount(amountMinor, currency);
-}
-
 const monthLabel = (month: string, year = true) =>
   new Intl.DateTimeFormat("en", {
     month: "long",
     ...(year ? { year: "numeric" } : {}),
     timeZone: "Asia/Jakarta",
   }).format(new Date(`${month}-01T00:00:00+07:00`));
-const dayLabel = (date: string) => {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    timeZone: "Asia/Jakarta",
-  }).formatToParts(new Date(`${date}T00:00:00+07:00`));
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value;
-  return `${part("weekday")}, ${part("day")} ${part("month")}`;
-};
-
 const groupColor = (group: GroupId | null): CSSProperties =>
   ({ "--group-color": `var(--group-${group ?? "ungrouped"})` }) as CSSProperties;
 
@@ -322,12 +308,11 @@ export function MonthView({
               <p className="spent-amount">{formatUnsignedAmount(data.spentMinor)}</p>
               {data.normalMinor !== null && (
                 <p className="normal-amount">
-                  {current
-                    ? `Normal by ${Number(today.slice(8, 10))} ${new Intl.DateTimeFormat("en", { month: "short", timeZone: "Asia/Jakarta" }).format(new Date(`${today}T00:00:00+07:00`))}`
-                    : "A normal month"}
-                  : {netAmount(data.normalMinor)}
+                  {current ? `Normal by ${dayLabel(today, false)}` : "A normal month"}:{" "}
+                  {netAmount(data.normalMinor)}
                 </p>
               )}
+              <PaceChart key={month} pace={data.pace} month={month} today={today} />
             </section>
             <section className="group-summary" aria-label="Spending by group">
               <div className="spending-bar" aria-hidden="true">
@@ -405,6 +390,50 @@ export function MonthView({
                 {data.ungroupedPayees === 1 ? "payee this month has" : "payees this month have"} no
                 group<span aria-hidden="true">→</span>
               </button>
+            )}
+            {current && data.repeating.length > 0 && (
+              <section className="repeating-payments" aria-labelledby={`${id}-repeating`}>
+                <div className="repeating-heading">
+                  <h2 id={`${id}-repeating`}>Repeating payments</h2>
+                  <span className="muted">
+                    {formatUnsignedAmount(
+                      data.repeating.reduce(
+                        (sum, payment) =>
+                          sum + (payment.currency === "IDR" ? payment.amountMinor : 0),
+                        0,
+                      ),
+                    )}{" "}
+                    a month
+                  </span>
+                </div>
+                <ul className="repeating-rows">
+                  {data.repeating.map((payment) => (
+                    <li className="repeating-row" key={`${payment.name}-${payment.currency}`}>
+                      <span
+                        className="group-dot"
+                        data-group={payment.group ?? "ungrouped"}
+                        style={groupColor(payment.group)}
+                        aria-hidden="true"
+                      />
+                      <span className="record-copy">
+                        <span className="payee-name">
+                          {displayName(payment.counterparty) || "No name provided"}
+                        </span>
+                        <span className="muted">
+                          {payment.nextDate < today ? "Expected" : "Next"}{" "}
+                          <time dateTime={payment.nextDate}>
+                            {dayLabel(payment.nextDate, false)}
+                          </time>
+                        </span>
+                      </span>
+                      <span className="amount">
+                        {formatUnsignedAmount(payment.amountMinor, payment.currency)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted">Same payee and amount about a month apart.</p>
+              </section>
             )}
             {!sheet.open && <SaveErrors errors={sheet.errors} onSave={save} />}
           </div>

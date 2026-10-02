@@ -1,8 +1,16 @@
 import type { GroupId } from "../convex/groups";
 import { merchantName, payeeKey } from "../convex/payee";
-import { isMonth, jakartaDate, netMinor, shiftMonth, spentMinor } from "../convex/spendingRules";
+import {
+  daysInMonth,
+  isMonth,
+  jakartaDate,
+  netMinor,
+  shiftMonth,
+  spentMinor,
+  type RepeatingPayment,
+} from "../convex/spendingRules";
 
-export { payeeKey, jakartaDate, shiftMonth };
+export { payeeKey, jakartaDate, shiftMonth, daysInMonth };
 export type { GroupId };
 
 const uppercaseNameWords = [
@@ -51,11 +59,25 @@ export type MonthTransaction = {
 export type MonthData = {
   spentMinor: number;
   normalMinor: number | null;
+  pace: { spentMinor: number[]; normalMinor: number[] | null };
+  repeating: RepeatingPayment[];
   groups: { group: GroupId | null; amountMinor: number; count: number }[];
   transactions: MonthTransaction[];
   ungroupedPayees: number;
   earliestMonth: string | null;
 };
+
+export function dayLabel(date: string, weekday = true) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    ...(weekday ? { weekday: "short" } : {}),
+    day: "numeric",
+    month: "short",
+    timeZone: "Asia/Jakarta",
+  }).formatToParts(new Date(`${date}T00:00:00+07:00`));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value;
+  return `${weekday ? `${part("weekday")}, ` : ""}${part("day")} ${part("month")}`;
+}
 
 export function shownMonth(value: string | null, currentMonth: string) {
   return value !== null && isMonth(value) && value <= currentMonth ? value : currentMonth;
