@@ -563,6 +563,12 @@ button:active:not(:disabled),
   font-size: 0.8rem;
   margin-bottom: 2px;
 }
+.end-repeating-payment {
+  min-width: 44px;
+  flex-shrink: 0;
+  padding: 8px;
+  border-radius: 6px;
+}
 .spending-bar {
   display: flex;
   height: 12px;

@@ -4,6 +4,11 @@ import { groupValidator } from "./groups";
 
 export default defineSchema({
   payees: defineTable({ name: v.string(), group: groupValidator }).index("by_name", ["name"]),
+  repeatingPaymentEnds: defineTable({
+    name: v.string(),
+    currency: v.string(),
+    lastPaidAt: v.number(),
+  }).index("by_name_currency", ["name", "currency"]),
   inboundEmails: defineTable({
     gmailMessageId: v.string(),
     from: v.string(),

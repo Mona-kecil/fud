@@ -289,8 +289,18 @@ describe("every public query and mutation enforces the Owner gate", () => {
       );
       const change = () =>
         client.mutation(api.spending.setPayeeGroup, { counterparty: "Test shop", group: "food" });
+      const end = () =>
+        client.mutation(api.spending.endRepeatingPayment, {
+          counterparty: transaction.counterparty,
+          currency: transaction.currency,
+          lastPaidAt: transaction.occurredAt,
+        });
       if (owner) {
         await change();
+        await end();
+        expect(await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect())).toMatchObject([
+          { name: "TEST SHOP", currency: transaction.currency, lastPaidAt: transaction.occurredAt },
+        ]);
         expect(
           await t.run(async (ctx) =>
             (await ctx.db.query("payees").collect()).map(({ name, group }) => ({ name, group })),
@@ -298,7 +308,9 @@ describe("every public query and mutation enforces the Owner gate", () => {
         ).toEqual([{ name: "TEST SHOP", group: "food" }]);
       } else {
         await expect(change()).rejects.toThrow("Only the Owner");
+        await expect(end()).rejects.toThrow("Only the Owner");
         expect(await t.run((ctx) => ctx.db.query("payees").collect())).toEqual([]);
+        expect(await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect())).toEqual([]);
       }
       expect(await client.query(api.inboundEmails.recent)).toEqual(owner ? [seeded.email] : []);
       expect(await client.query(api.inboundEmails.latestReceivedAt)).toBe(

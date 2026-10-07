@@ -34,6 +34,10 @@ export const month = query({
       .collect();
     const payees = await ctx.db.query("payees").collect();
     const payeeMap = new Map(payees.map((payee) => [payee.name, payee.group]));
+    const ends = await ctx.db.query("repeatingPaymentEnds").collect();
+    const endMap = new Map(
+      ends.map((end) => [JSON.stringify([end.name, end.currency]), end.lastPaidAt]),
+    );
     const oldest = await ctx.db
       .query("transactions")
       .withIndex("by_occurredAt")
@@ -41,9 +45,35 @@ export const month = query({
       .first();
     return {
       ...summarizeMonth(transactions, payeeMap, args.month, args.throughDay),
-      repeating: repeatingPayments(transactions, payeeMap, monthEnd(args.month, args.throughDay)),
+      repeating: repeatingPayments(
+        transactions,
+        payeeMap,
+        monthEnd(args.month, args.throughDay),
+        endMap,
+      ),
       earliestMonth: oldest === null ? null : jakartaDate(oldest.occurredAt).slice(0, 7),
     };
+  },
+});
+
+export const endRepeatingPayment = mutation({
+  args: { counterparty: v.string(), currency: v.string(), lastPaidAt: v.number() },
+  handler: async (ctx, { counterparty, currency, lastPaidAt }) => {
+    if (!(await isOwner(ctx))) throw new Error("Only the Owner can end a Repeating Payment.");
+    const name = payeeKey(counterparty);
+    if (!/^[A-Z]{3}$/.test(currency)) throw new Error("Use a three-letter currency code.");
+    if (!Number.isSafeInteger(lastPaidAt) || lastPaidAt < 0 || lastPaidAt > 8.64e15) {
+      throw new Error("Use a valid lastPaidAt timestamp.");
+    }
+    const end = await ctx.db
+      .query("repeatingPaymentEnds")
+      .withIndex("by_name_currency", (q) => q.eq("name", name).eq("currency", currency))
+      .unique();
+    if (end === null) {
+      await ctx.db.insert("repeatingPaymentEnds", { name, currency, lastPaidAt });
+    } else if (lastPaidAt > end.lastPaidAt) {
+      await ctx.db.patch(end._id, { lastPaidAt });
+    }
   },
 });
 

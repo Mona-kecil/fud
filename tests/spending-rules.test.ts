@@ -23,6 +23,62 @@ const pair = (interval = 30, age = 2) => [
   transaction(asOf - (age + interval) * day),
 ];
 
+test.each([0, 1])("an end %i ms after the latest debit hides a Repeating Payment", (offset) => {
+  const transactions = pair();
+  const ends = new Map([
+    [JSON.stringify(["FICTIONAL SERVICE", "IDR"]), transactions[0].occurredAt + offset],
+  ]);
+  expect(repeatingPayments(transactions, payees, asOf)).toHaveLength(1);
+  expect(repeatingPayments(transactions, payees, asOf, ends)).toEqual([]);
+});
+
+test("an end before the latest debit leaves the Repeating Payment visible", () => {
+  const transactions = pair();
+  const key = JSON.stringify(["FICTIONAL SERVICE", "IDR"]);
+  expect(
+    repeatingPayments(transactions, payees, asOf, new Map([[key, transactions[0].occurredAt]])),
+  ).toEqual([]);
+  expect(
+    repeatingPayments(transactions, payees, asOf, new Map([[key, transactions[0].occurredAt - 1]])),
+  ).toEqual(repeatingPayments(transactions, payees, asOf));
+});
+
+test("a new matching debit after an end brings the Repeating Payment back", () => {
+  const transactions = pair();
+  const latest = transactions[0];
+  const ends = new Map([[JSON.stringify(["FICTIONAL SERVICE", "IDR"]), latest.occurredAt]]);
+  expect(repeatingPayments(transactions, payees, asOf, ends)).toEqual([]);
+  const next = { ...latest, occurredAt: latest.occurredAt + 30 * day };
+  const nextCutoff = next.occurredAt + day;
+  expect(
+    repeatingPayments([...transactions, { ...next, amountMinor: 101 }], payees, nextCutoff, ends),
+  ).toEqual([]);
+  expect(repeatingPayments([...transactions, next], payees, nextCutoff, ends)).toMatchObject([
+    { name: "FICTIONAL SERVICE", currency: "IDR", lastPaidAt: next.occurredAt },
+  ]);
+});
+
+test("ends apply only to the same Payee key and currency", () => {
+  const transactions = [
+    ...pair(),
+    ...pair().map((row) => ({ ...row, currency: "USD" })),
+    ...pair().map((row) => ({ ...row, counterparty: "Fictional other" })),
+  ];
+  const ends = new Map([[JSON.stringify(["FICTIONAL SERVICE", "IDR"]), pair()[0].occurredAt]]);
+  expect(
+    repeatingPayments(transactions, payees, asOf, ends).map(({ name, currency }) => ({
+      name,
+      currency,
+    })),
+  ).toEqual([
+    { name: "FICTIONAL OTHER", currency: "IDR" },
+    { name: "FICTIONAL SERVICE", currency: "USD" },
+  ]);
+  expect(ends).toEqual(
+    new Map([[JSON.stringify(["FICTIONAL SERVICE", "IDR"]), pair()[0].occurredAt]]),
+  );
+});
+
 test("Pace accumulates Jakarta days, excludes own and foreign rows, and falls after a refund", () => {
   const summary = summarizeMonth(
     [

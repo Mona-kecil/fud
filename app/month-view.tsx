@@ -15,6 +15,7 @@ import {
   type GroupSave,
   type MonthData,
   type Payee,
+  type RepeatingPaymentEnd,
   type SheetState,
 } from "./month";
 import { PaceChart } from "./pace-chart";
@@ -26,7 +27,9 @@ type Props = {
   groupChoices: readonly { id: GroupId; label: string }[];
   onChangeMonth: (month: string) => void;
   onSetPayeeGroup: (counterparty: string, group: GroupId | null) => Promise<unknown>;
+  onEndRepeatingPayment: (payment: RepeatingPaymentEnd) => Promise<unknown>;
 };
+type EndSave = RepeatingPaymentEnd & { name: string; request: number };
 
 const monthLabel = (month: string, year = true) =>
   new Intl.DateTimeFormat("en", {
@@ -96,19 +99,21 @@ function GroupSheet({
   );
 }
 
-function SaveErrors({
+function SaveErrors<T extends { counterparty: string; request: number }>({
   errors,
-  onSave,
+  onRetry,
+  action = "save",
 }: {
-  errors: GroupSave[];
-  onSave: (name: string, group: GroupId | null, advance: boolean) => void;
+  errors: T[];
+  onRetry: (error: T) => void;
+  action?: string;
 }) {
   return (
     <div className="save-errors">
       {errors.map((error) => (
         <p className="failure" role="alert" key={error.request}>
-          Couldn&apos;t save {displayName(error.counterparty) || "No name provided"}.{" "}
-          <button type="button" onClick={() => onSave(error.name, error.group, false)}>
+          Couldn&apos;t {action} {displayName(error.counterparty) || "No name provided"}.{" "}
+          <button type="button" onClick={() => onRetry(error)}>
             Try again
           </button>
         </p>
@@ -212,7 +217,7 @@ export function PayeeGroupSheet({
           Saving groups…
         </p>
       )}
-      <SaveErrors errors={errors} onSave={onSave} />
+      <SaveErrors errors={errors} onRetry={(error) => onSave(error.name, error.group, false)} />
       {!payee && (
         <button type="button" className="sheet-done" onClick={onClose}>
           Done
@@ -229,10 +234,13 @@ export function MonthView({
   groupChoices,
   onChangeMonth,
   onSetPayeeGroup,
+  onEndRepeatingPayment,
 }: Props) {
   const [filter, setFilter] = useState<GroupId | null | undefined>();
   const [viewMonth, setViewMonth] = useState(month);
   const [sheet, dispatch] = useReducer(sheetReducer, emptySheet);
+  const [pendingEnds, setPendingEnds] = useState<EndSave[]>([]);
+  const [endErrors, setEndErrors] = useState<EndSave[]>([]);
   const request = useRef(0);
   const id = useId();
   if (viewMonth !== month) {
@@ -262,6 +270,32 @@ export function MonthView({
       .then(
         () => dispatch({ type: "settled", request: attempt.request, failed: false }),
         () => dispatch({ type: "settled", request: attempt.request, failed: true }),
+      );
+  }
+  function endPayment(payment: RepeatingPaymentEnd) {
+    const { counterparty, currency, lastPaidAt } = payment;
+    const name = payeeKey(counterparty);
+    const matches = (save: EndSave) =>
+      save.name === name && save.currency === currency && save.lastPaidAt === lastPaidAt;
+    if (pendingEnds.some(matches)) return;
+    const attempt: EndSave = {
+      name,
+      counterparty,
+      currency,
+      lastPaidAt,
+      request: ++request.current,
+    };
+    setPendingEnds((pending) => [...pending, attempt]);
+    setEndErrors((errors) => errors.filter((error) => !matches(error)));
+    void Promise.resolve()
+      .then(() => onEndRepeatingPayment({ counterparty, currency, lastPaidAt }))
+      .then(
+        () =>
+          setPendingEnds((pending) => pending.filter(({ request }) => request !== attempt.request)),
+        () => {
+          setPendingEnds((pending) => pending.filter(({ request }) => request !== attempt.request));
+          setEndErrors((errors) => [...errors, attempt]);
+        },
       );
   }
   const counted = data?.groups.filter(({ group }) => group !== "own") ?? [];
@@ -429,13 +463,33 @@ export function MonthView({
                       <span className="amount">
                         {formatUnsignedAmount(payment.amountMinor, payment.currency)}
                       </span>
+                      <button
+                        type="button"
+                        className="text-button end-repeating-payment"
+                        aria-label={`End repeating payment to ${displayName(payment.counterparty) || "No name provided"} in ${payment.currency}`}
+                        disabled={pendingEnds.some(
+                          (save) =>
+                            save.name === payment.name &&
+                            save.currency === payment.currency &&
+                            save.lastPaidAt === payment.lastPaidAt,
+                        )}
+                        onClick={() => endPayment(payment)}
+                      >
+                        End
+                      </button>
                     </li>
                   ))}
                 </ul>
                 <p className="muted">Same payee and amount about a month apart.</p>
               </section>
             )}
-            {!sheet.open && <SaveErrors errors={sheet.errors} onSave={save} />}
+            <SaveErrors errors={endErrors} onRetry={endPayment} action="end repeating payment to" />
+            {!sheet.open && (
+              <SaveErrors
+                errors={sheet.errors}
+                onRetry={(error) => save(error.name, error.group, false)}
+              />
+            )}
           </div>
           <section className="day-list" aria-label="Transactions">
             {filter !== undefined && (

@@ -44,6 +44,7 @@ function OwnerView() {
   const month = shownMonth(params.get("month"), today.slice(0, 7));
   const spending = useQuery(api.spending.month, monthQueryArgs(month, today));
   const setPayeeGroup = useMutation(api.spending.setPayeeGroup);
+  const endRepeatingPayment = useMutation(api.spending.endRepeatingPayment);
   const emails = useQuery(api.inboundEmails.recent);
   const latest = useQuery(api.inboundEmails.latestReceivedAt);
   useEffect(() => {
@@ -65,6 +66,7 @@ function OwnerView() {
           window.history.pushState(null, "", url);
         }}
         onSetPayeeGroup={(counterparty, group) => setPayeeGroup({ counterparty, group })}
+        onEndRepeatingPayment={(payment) => endRepeatingPayment(payment)}
       />
       <details className="panel bank-emails">
         <summary>

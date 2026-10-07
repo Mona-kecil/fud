@@ -81,6 +81,7 @@ const render = (month = "2026-10", value: MonthData | null | undefined = data) =
       groupChoices: groups,
       onChangeMonth: () => {},
       onSetPayeeGroup: async () => {},
+      onEndRepeatingPayment: async () => {},
     }),
   );
 const renderSheet = (sheet: SheetState) =>
@@ -122,6 +123,18 @@ const repeating: MonthData["repeating"] = [
     nextDate: "2026-10-02",
   },
 ];
+
+test("each Repeating Payment row has an End button naming its Payee and currency", () => {
+  const html = render("2026-10", { ...data, repeating });
+  const buttons = html.match(
+    /<button[^>]*class="text-button end-repeating-payment"[^>]*>End<\/button>/g,
+  );
+  expect(buttons).toHaveLength(3);
+  expect(buttons?.[0]).toContain('aria-label="End repeating payment to Fictional Rent in IDR"');
+  expect(buttons?.[1]).toContain('aria-label="End repeating payment to Fictional Stream in IDR"');
+  expect(buttons?.[2]).toContain('aria-label="End repeating payment to Fictional Cloud in USD"');
+  expect(buttons?.every((button) => button.includes('type="button"'))).toBe(true);
+});
 
 test("Repeating payments show the IDR total, display names, dates, Groups, and each row's currency", () => {
   const html = render("2026-10", { ...data, repeating });

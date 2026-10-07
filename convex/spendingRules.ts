@@ -72,6 +72,7 @@ export function repeatingPayments(
   transactions: Transaction[],
   payees: ReadonlyMap<string, GroupId>,
   asOf: number,
+  ends: ReadonlyMap<string, number> = new Map(),
 ): RepeatingPayment[] {
   const debits = new Map<string, Transaction[]>();
   for (const transaction of transactions) {
@@ -82,10 +83,12 @@ export function repeatingPayments(
     debits.set(key, pair);
   }
   const repeating: RepeatingPayment[] = [];
-  for (const payments of debits.values()) {
+  for (const [key, payments] of debits) {
     payments.sort((a, b) => b.occurredAt - a.occurredAt);
     const [latest, previous] = payments;
     if (!previous || asOf - latest.occurredAt > 45 * dayLength) continue;
+    const endedAt = ends.get(key);
+    if (endedAt !== undefined && latest.occurredAt <= endedAt) continue;
     const interval = latest.occurredAt - previous.occurredAt;
     if (
       latest.amountMinor !== previous.amountMinor ||

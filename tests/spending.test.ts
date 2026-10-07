@@ -51,6 +51,143 @@ async function seed(t: ReturnType<typeof setup>, transactions: Transaction[]) {
 beforeEach(() => vi.stubEnv("OWNER_WORKOS_USER_ID", "user_owner"));
 afterEach(() => vi.unstubAllEnvs());
 
+test("ending a Repeating Payment hides it from month and a later matching debit brings it back", async () => {
+  const t = setup();
+  await seed(t, [
+    transaction("Fictional rent", 100, "2026-08-07T12:00:00+07:00"),
+    transaction("Fictional rent", 100, "2026-09-07T12:00:00+07:00"),
+  ]);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional rent", group: "rent" });
+  const args = { month: "2026-10", throughDay: 2 };
+  const before = (await t.query(api.spending.month, args))!;
+  expect(before.repeating).toHaveLength(1);
+  const { counterparty, currency, lastPaidAt } = before.repeating[0];
+  await t.mutation(api.spending.endRepeatingPayment, { counterparty, currency, lastPaidAt });
+  expect(await t.query(api.spending.month, args)).toEqual({ ...before, repeating: [] });
+
+  await seed(t, [transaction("Fictional rent", 100, "2026-10-07T12:00:00+07:00")]);
+  expect((await t.query(api.spending.month, { ...args, throughDay: 7 }))!.repeating).toMatchObject([
+    { name: "FICTIONAL RENT", lastPaidAt: at("2026-10-07T12:00:00+07:00") },
+  ]);
+});
+
+test("ending twice keeps one row and retains the greatest lastPaidAt", async () => {
+  const t = setup();
+  const earlier = at("2026-09-07T12:00:00+07:00");
+  const later = at("2026-10-07T12:00:00+07:00");
+  const end = (lastPaidAt: number) =>
+    t.mutation(api.spending.endRepeatingPayment, {
+      counterparty: "Fictional rent",
+      currency: "IDR",
+      lastPaidAt,
+    });
+  await end(earlier);
+  const first = await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect());
+  expect(first).toHaveLength(1);
+  await end(earlier);
+  expect(await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect())).toEqual(first);
+  await end(later);
+  await end(earlier);
+  expect(await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect())).toEqual([
+    { ...first[0], lastPaidAt: later },
+  ]);
+});
+
+test.each([
+  [" \tFictional\n  rent\r\n ", "FICTIONAL RENT", "Fictional rent"],
+  [" gRaB* A-FAKE1234CODE ", "GRAB", "Grab* FAKE5678"],
+])("ending normalizes counterparty %j with payeeKey", async (counterparty, name, debitName) => {
+  const t = setup();
+  const lastPaidAt = at("2026-09-07T12:00:00+07:00");
+  await seed(t, [
+    transaction(debitName, 100, "2026-08-07T12:00:00+07:00"),
+    transaction(debitName, 100, "2026-09-07T12:00:00+07:00"),
+  ]);
+  const args = { month: "2026-10", throughDay: 2 };
+  expect((await t.query(api.spending.month, args))!.repeating).toHaveLength(1);
+  await t.mutation(api.spending.endRepeatingPayment, { counterparty, currency: "IDR", lastPaidAt });
+  expect(
+    await t.run(async (ctx) =>
+      (await ctx.db.query("repeatingPaymentEnds").collect()).map(
+        ({ name, currency, lastPaidAt }) => ({
+          name,
+          currency,
+          lastPaidAt,
+        }),
+      ),
+    ),
+  ).toEqual([{ name, currency: "IDR", lastPaidAt }]);
+  expect((await t.query(api.spending.month, args))!.repeating).toEqual([]);
+});
+
+test("ending one currency leaves another currency's Repeating Payment visible", async () => {
+  const t = setup();
+  await seed(
+    t,
+    ["IDR", "USD"].flatMap((currency) => [
+      transaction("Fictional rent", 100, "2026-08-07T12:00:00+07:00", { currency }),
+      transaction("Fictional rent", 100, "2026-09-07T12:00:00+07:00", { currency }),
+    ]),
+  );
+  const args = { month: "2026-10", throughDay: 2 };
+  expect((await t.query(api.spending.month, args))!.repeating).toHaveLength(2);
+  await t.mutation(api.spending.endRepeatingPayment, {
+    counterparty: "Fictional rent",
+    currency: "IDR",
+    lastPaidAt: at("2026-09-07T12:00:00+07:00"),
+  });
+  expect((await t.query(api.spending.month, args))!.repeating).toMatchObject([{ currency: "USD" }]);
+});
+
+test("only the Owner can end a Repeating Payment", async () => {
+  const t = convexTest(schema, modules);
+  const args = { counterparty: "Fictional rent", currency: "IDR", lastPaidAt: 1 };
+  for (const client of [t, t.withIdentity({ subject: "user_intruder" })]) {
+    await expect(client.mutation(api.spending.endRepeatingPayment, args)).rejects.toThrow(
+      "Only the Owner",
+    );
+  }
+  expect(await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect())).toEqual([]);
+  const owner = t.withIdentity({ subject: "user_owner" });
+  await owner.mutation(api.spending.endRepeatingPayment, args);
+  const rows = await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect());
+  vi.stubEnv("OWNER_WORKOS_USER_ID", "");
+  await expect(
+    owner.mutation(api.spending.endRepeatingPayment, { ...args, lastPaidAt: 2 }),
+  ).rejects.toThrow("Only the Owner");
+  expect(await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect())).toEqual(rows);
+});
+
+test.each(["", "idr", "US", "USDD", " IDR", "IDR\n"])(
+  "ending rejects malformed currency %j",
+  async (currency) => {
+    const t = setup();
+    await expect(
+      t.mutation(api.spending.endRepeatingPayment, {
+        counterparty: "Fictional rent",
+        currency,
+        lastPaidAt: 1,
+      }),
+    ).rejects.toThrow("three-letter currency code");
+    expect(await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect())).toEqual([]);
+  },
+);
+
+test.each([-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER, 8.64e15 + 1])(
+  "ending rejects malformed lastPaidAt %s",
+  async (lastPaidAt) => {
+    const t = setup();
+    await expect(
+      t.mutation(api.spending.endRepeatingPayment, {
+        counterparty: "Fictional rent",
+        currency: "IDR",
+        lastPaidAt,
+      }),
+    ).rejects.toThrow("valid lastPaidAt timestamp");
+    expect(await t.run((ctx) => ctx.db.query("repeatingPaymentEnds").collect())).toEqual([]);
+  },
+);
+
 test("month returns Repeating Payments at throughDay and matching Pace summaries for current and past months", async () => {
   const t = setup();
   await seed(t, [

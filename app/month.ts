@@ -66,6 +66,10 @@ export type MonthData = {
   ungroupedPayees: number;
   earliestMonth: string | null;
 };
+export type RepeatingPaymentEnd = Pick<
+  RepeatingPayment,
+  "counterparty" | "currency" | "lastPaidAt"
+>;
 
 export function dayLabel(date: string, weekday = true) {
   const parts = new Intl.DateTimeFormat("en-GB", {

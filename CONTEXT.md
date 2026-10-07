@@ -45,3 +45,4 @@ Cumulative Spent through each shown Jakarta day, beside the normal amount for ev
 
 **Repeating Payment**:
 A Payee and currency whose latest debit before the cutoff is at most 45 elapsed days old and matches the amount of the preceding debit, 25 to 38 elapsed days apart, inclusive. Credits do not count. Payees in My accounts, Food & drink, Groceries, Transport, Shopping, and Cash & e-wallets do not count. Not grouped Payees count. The next date is one Jakarta calendar month after the latest debit, capped at that month's last day. Only IDR amounts count toward the monthly total.
+Ending stores its Payee key, currency, and latest debit timestamp (`lastPaidAt`). A latest debit at or before an end for that Payee key and currency does not appear. A later debit that forms a new match brings it back. Ending twice keeps one row with the greatest `lastPaidAt`.
