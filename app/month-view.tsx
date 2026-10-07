@@ -11,6 +11,7 @@ import {
   payeesFor,
   sheetReducer,
   shiftMonth,
+  transactionName,
   type GroupId,
   type GroupSave,
   type MonthData,
@@ -529,9 +530,7 @@ export function MonthView({
                           }
                         >
                           <span className="record-copy">
-                            <span className="payee-name">
-                              {displayName(transaction.counterparty) || "No name provided"}
-                            </span>
+                            <span className="payee-name">{transactionName(transaction)}</span>
                             <span className="muted">
                               <time dateTime={new Date(transaction.occurredAt).toISOString()}>
                                 {new Intl.DateTimeFormat("en-GB", {

@@ -31,6 +31,13 @@ async function applyParse(ctx: MutationCtx, emailId: Id<"inboundEmails">, email:
         parserId: parsed.parserId,
       }));
     await ctx.db.patch(emailId, { parse: { status: "parsed", transactionId } });
+  } else if (parsed.status === "grabReceipt") {
+    const existing = await ctx.db.get(emailId);
+    const grabReceiptId =
+      existing?.parse.status === "grabReceipt"
+        ? existing.parse.grabReceiptId
+        : await ctx.db.insert("grabReceipts", { ...parsed.grabReceipt, emailId });
+    await ctx.db.patch(emailId, { parse: { status: "grabReceipt", grabReceiptId } });
   } else {
     await ctx.db.patch(emailId, { parse: parsed });
   }
@@ -68,7 +75,9 @@ export const reparse = internalMutation({
       .withIndex("by_receivedAt")
       .paginate({ cursor: cursor ?? null, numItems: 25 });
     for (const email of page.page) {
-      if (email.parse.status !== "parsed") await applyParse(ctx, email._id, email);
+      if (email.parse.status !== "parsed" && email.parse.status !== "grabReceipt") {
+        await applyParse(ctx, email._id, email);
+      }
     }
     if (!page.isDone) {
       await ctx.scheduler.runAfter(0, internal.inboundEmails.reparse, {

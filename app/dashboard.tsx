@@ -106,9 +106,12 @@ function OwnerView() {
                   <h3>{email.subject || "(No subject)"}</h3>
                   <span className={`status ${email.parse.status}`}>
                     {
-                      { parsed: "Read", unrecognized: "Not read yet", failed: "Couldn't read" }[
-                        email.parse.status
-                      ]
+                      {
+                        parsed: "Read",
+                        grabReceipt: "Read",
+                        unrecognized: "Not read yet",
+                        failed: "Couldn't read",
+                      }[email.parse.status]
                     }
                   </span>
                 </div>

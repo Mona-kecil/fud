@@ -1,4 +1,5 @@
 import type { GroupId } from "../convex/groups";
+import type { GrabTrip } from "../convex/grab";
 import { merchantName, payeeKey } from "../convex/payee";
 import {
   daysInMonth,
@@ -55,7 +56,14 @@ export type MonthTransaction = {
   currency: string;
   direction: "debit" | "credit";
   group: GroupId | null;
+  trip?: GrabTrip;
 };
+
+export function transactionName(transaction: MonthTransaction): string {
+  if (!transaction.trip) return displayName(transaction.counterparty) || "No name provided";
+  const { kind, from, to } = transaction.trip;
+  return `${kind === "tip" ? "Tip · " : ""}${from} → ${to}`;
+}
 export type MonthData = {
   spentMinor: number;
   normalMinor: number | null;

@@ -20,16 +20,22 @@ The millisecond timestamp reached by Gmail Sync after a 202 response or a perman
 _Avoid_: watermark, offset, checkpoint
 
 **Parser**:
-A pure function with an id and sender match that turns an Inbound Email into Transaction fields or returns null. The registry reads BCA transaction journals, BCA cash emails, KlikBCA debit card purchases and refunds, and Apple receipts and invoices forwarded by the Owner. The Apple Parser accepts any outer sender and checks Apple's sender in Mail's forwarded header. Its timestamp comes from the forwarded Date line with its GMT offset. An unreadable email of a known layout throws a reason for a failed Parse Status.
+A pure function with an id and sender match that turns an Inbound Email into Transaction fields or a Grab Receipt, or returns null. The registry reads BCA transaction journals, BCA cash emails, KlikBCA debit card purchases and refunds, Grab ride and tip receipts, and Apple receipts and invoices forwarded by the Owner. The Apple Parser accepts any outer sender and checks Apple's sender in Mail's forwarded header. Its timestamp comes from the forwarded Date line with its GMT offset. An unreadable email of a known layout throws a reason for a failed Parse Status.
 _Avoid_: extractor, recognizer, adapter
 
 **Parse Status**:
-The stored discriminated union: `parsed` with a Transaction id, `unrecognized`, or `failed` with a reason.
+The stored discriminated union: `parsed` with a Transaction id, `grabReceipt` with a Grab Receipt id, `unrecognized`, or `failed` with a reason.
 _Avoid_: processing state, outcome, classification
 
 **Transaction**:
 A debit or credit derived from an Inbound Email, with an integer amount in hundredths of the currency unit, currency, counterparty, timestamp, Parser id, and an optional reference. Inbound Emails with the same reference share one Transaction. Apple references use `apple:<ORDER ID>`. The Transaction's email id points to the first Inbound Email that created it; each copy's Parse Status points to that Transaction. Inbound Emails without a reference create separate Transactions.
 _Avoid_: payment, expense, entry, movement
+
+**Grab Receipt**:
+A Grab E-Receipt read from an Inbound Email: booking code, kind (ride or tip), IDR amount in hundredths, and places. A ride's places are its pickup and drop-off names; a tip's are its pickup and destination addresses. A Grab Receipt is not a Transaction: the card charge already counts the money.
+
+**Grab Trip label**:
+The month row for `GRAB* <booking code>` shows `From → To`, prefixed with `Tip · ` for tips. Matching amount and currency decide kind, with ride preferred on a tie; otherwise a ride receipt wins, then a tip receipt. Places use the ride's names, or the tip's addresses through the first comma. Credits use the same rule. No receipt keeps the Payee name. The Payee stays Grab.
 
 **Payee**:
 A counterparty whose merchant name trims leading and trailing whitespace and collapses whitespace. Names starting with `GRAB*` in any letter case become Grab because each charge has a booking code. Other names keep their spelling. The key uses the merchant name in uppercase. One row in `payees` assigns its Group to every Transaction with that key. No row means Not grouped.

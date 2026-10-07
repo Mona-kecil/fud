@@ -276,6 +276,10 @@ h3 {
   flex: 1;
   overflow-wrap: anywhere;
 }
+.transaction-row > .amount {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .amount {
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
@@ -306,7 +310,8 @@ h3 {
   color: var(--muted);
   flex-shrink: 0;
 }
-.status.parsed {
+.status.parsed,
+.status.grabReceipt {
   background: var(--accent-soft);
   color: var(--accent);
 }

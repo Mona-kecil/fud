@@ -3,6 +3,7 @@ import { mutation, query } from "./_generated/server";
 import { groupValidator } from "./groups";
 import { isOwner } from "./owner";
 import { payeeKey } from "./payee";
+import { grabBookingCode, grabTrip } from "./grab";
 import {
   isMonth,
   jakartaDate,
@@ -43,8 +44,34 @@ export const month = query({
       .withIndex("by_occurredAt")
       .order("asc")
       .first();
+    const summary = summarizeMonth(transactions, payeeMap, args.month, args.throughDay);
+    const bookingCodes = new Set(
+      summary.transactions.flatMap((transaction) => {
+        const code = grabBookingCode(transaction.counterparty);
+        return code ? [code] : [];
+      }),
+    );
+    const receipts = new Map(
+      await Promise.all(
+        [...bookingCodes].map(
+          async (code) =>
+            [
+              code,
+              await ctx.db
+                .query("grabReceipts")
+                .withIndex("by_bookingCode", (q) => q.eq("bookingCode", code))
+                .collect(),
+            ] as const,
+        ),
+      ),
+    );
     return {
-      ...summarizeMonth(transactions, payeeMap, args.month, args.throughDay),
+      ...summary,
+      transactions: summary.transactions.map((transaction) => {
+        const code = grabBookingCode(transaction.counterparty);
+        const trip = grabTrip(transaction, code ? (receipts.get(code) ?? []) : []);
+        return trip ? { ...transaction, trip } : transaction;
+      }),
       repeating: repeatingPayments(
         transactions,
         payeeMap,

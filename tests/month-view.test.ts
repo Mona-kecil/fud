@@ -94,6 +94,37 @@ const renderSheet = (sheet: SheetState) =>
     }),
   );
 
+test("Grab ride and tip rows show trips while Payee labels and other rows keep their names", () => {
+  const grabRows: MonthTransaction[] = (["ride", "tip"] as const).map((kind, index) => ({
+    ...rows[0],
+    _id: `grab-${kind}`,
+    counterparty: `Grab* A-FICT26BOOK000${index + 1}`,
+    group: "transport",
+    trip: { kind, from: "North Gate Lantern Mall", to: "Fable House" },
+  }));
+  const html = render("2026-10", { ...data, transactions: [...grabRows, ...rows] });
+  expect(html).toContain('<span class="payee-name">North Gate Lantern Mall → Fable House</span>');
+  expect(html).toContain(
+    '<span class="payee-name">Tip · North Gate Lantern Mall → Fable House</span>',
+  );
+  expect(html).toContain('<span class="payee-name">Fictional cafe</span>');
+  expect(html).toContain('<span class="payee-name">Fictional foreign</span>');
+  expect(html).toContain("· Transport");
+  expect(payeesFor(grabRows)).toMatchObject([
+    { name: "GRAB", counterparty: grabRows[0].counterparty },
+  ]);
+  const sheet = renderSheet(
+    sheetReducer(emptySheet, { type: "open", payees: payeesFor(grabRows), remove: true }),
+  );
+  expect(sheet).toContain("Grab");
+  expect(sheet).not.toContain("North Gate Lantern Mall");
+  const fallback = render("2026-10", {
+    ...data,
+    transactions: [{ ...grabRows[0], trip: undefined }],
+  });
+  expect(fallback).toContain('<span class="payee-name">Grab</span>');
+});
+
 const repeating: MonthData["repeating"] = [
   {
     name: "FICTIONAL RENT",

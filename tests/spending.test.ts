@@ -1,10 +1,12 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
 import type { Doc } from "../convex/_generated/dataModel";
 import { groups } from "../convex/groups";
 import { merchantName, payeeKey } from "../convex/payee";
 import schema from "../convex/schema";
+import { grabFixtures } from "./fixtures/grab";
+import { klikbcaPurchaseEmail, klikbcaPurchaseTransaction } from "./fixtures/klikbca";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
 const setup = () => convexTest(schema, modules).withIdentity({ subject: "user_owner" });
@@ -50,6 +52,97 @@ async function seed(t: ReturnType<typeof setup>, transactions: Transaction[]) {
 
 beforeEach(() => vi.stubEnv("OWNER_WORKOS_USER_ID", "user_owner"));
 afterEach(() => vi.unstubAllEnvs());
+
+test.each(["receipt first", "card first"])(
+  "month adds Grab trips when the %s arrives",
+  async (order) => {
+    const t = setup();
+    const ride = grabFixtures[0];
+    const tip = grabFixtures[2];
+    const tipEmail = {
+      ...tip.email,
+      html: tip.email.html.replace(tip.receipt.bookingCode, ride.receipt.bookingCode),
+    };
+    const cardEmail = (amount: string, suffix: string) => ({
+      ...klikbcaPurchaseEmail,
+      gmailMessageId: `fictional-grab-card-${suffix}`,
+      html: klikbcaPurchaseEmail.html
+        .replace(
+          klikbcaPurchaseTransaction.counterparty.replace("&", "&amp;"),
+          `gRaB* ${ride.receipt.bookingCode}`,
+        )
+        .replace("03-09-2025 08:09:10", `02-10-2026 12:${suffix === "ride" ? "30" : "45"}:00`)
+        .replace(/42\.750/g, amount),
+    });
+    const cardEmails = [cardEmail("12.000", "ride"), cardEmail("10.000", "tip")];
+    const receive = async (emails: (typeof ride.email)[]) => {
+      for (const email of emails) await t.mutation(internal.inboundEmails.receive, { email });
+    };
+    const args = { month: "2026-10", throughDay: 2 };
+    await t.mutation(api.spending.setPayeeGroup, {
+      counterparty: `Grab* ${ride.receipt.bookingCode}`,
+      group: "transport",
+    });
+    if (order === "receipt first") {
+      await receive([ride.email, tipEmail]);
+      expect((await t.query(api.spending.month, args))!.transactions).toEqual([]);
+      await receive(cardEmails);
+    } else {
+      await receive(cardEmails);
+      const before = (await t.query(api.spending.month, args))!;
+      expect(before.transactions).toHaveLength(2);
+      expect(before.transactions.every((row) => !("trip" in row))).toBe(true);
+      await receive([ride.email, tipEmail]);
+      const after = (await t.query(api.spending.month, args))!;
+      expect({ ...after, transactions: [] }).toEqual({ ...before, transactions: [] });
+    }
+    const month = (await t.query(api.spending.month, args))!;
+    expect(month.transactions).toHaveLength(2);
+    expect(month.spentMinor).toBe(2_200_000);
+    expect(month.groups).toEqual([{ group: "transport", amountMinor: 2_200_000, count: 2 }]);
+    for (const row of month.transactions) {
+      expect(row).toMatchObject({
+        counterparty: `gRaB* ${ride.receipt.bookingCode}`,
+        group: "transport",
+        trip: {
+          kind: row.amountMinor === ride.receipt.amountMinor ? "ride" : "tip",
+          from: ride.receipt.from,
+          to: ride.receipt.to,
+        },
+      });
+    }
+    expect(await t.run((ctx) => ctx.db.query("transactions").collect())).toHaveLength(2);
+    expect(await t.run((ctx) => ctx.db.query("payees").collect())).toMatchObject([
+      { name: "GRAB", group: "transport" },
+    ]);
+  },
+);
+
+test("month gives Grab credits a trip and keeps unmatched and non-Grab rows unchanged", async () => {
+  const t = setup();
+  const ride = grabFixtures[0];
+  await t.mutation(internal.inboundEmails.receive, { email: ride.email });
+  const seeded = await seed(t, [
+    transaction(`Grab* ${ride.receipt.bookingCode}`, ride.receipt.amountMinor, undefined, {
+      direction: "credit",
+    }),
+    transaction("Grab* A-FICT26NOEMAIL0", 123_000),
+    transaction("Fictional shop", 456_000),
+  ]);
+  const month = (await t.query(api.spending.month, { month: "2026-10", throughDay: 2 }))!;
+  expect(month.transactions.find((row) => row._id === seeded[0]._id)).toMatchObject({
+    direction: "credit",
+    trip: { kind: "ride", from: ride.receipt.from, to: ride.receipt.to },
+  });
+  for (const { _id } of seeded.slice(1))
+    expect(month.transactions.find((row) => row._id === _id)).not.toHaveProperty("trip");
+  for (const client of [
+    convexTest(schema, modules),
+    t.withIdentity({ subject: "user_intruder" }),
+  ]) {
+    expect(await client.query(api.spending.month, { month: "2026-10" })).toBeNull();
+  }
+});
 
 test("ending a Repeating Payment hides it from month and a later matching debit brings it back", async () => {
   const t = setup();

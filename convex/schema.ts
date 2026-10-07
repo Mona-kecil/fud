@@ -16,6 +16,7 @@ export default defineSchema({
     receivedAt: v.number(),
     parse: v.union(
       v.object({ status: v.literal("parsed"), transactionId: v.id("transactions") }),
+      v.object({ status: v.literal("grabReceipt"), grabReceiptId: v.id("grabReceipts") }),
       v.object({ status: v.literal("unrecognized") }),
       v.object({ status: v.literal("failed"), reason: v.string() }),
     ),
@@ -27,6 +28,15 @@ export default defineSchema({
     text: v.optional(v.string()),
     html: v.optional(v.string()),
   }).index("by_emailId", ["emailId"]),
+  grabReceipts: defineTable({
+    emailId: v.id("inboundEmails"),
+    bookingCode: v.string(),
+    kind: v.union(v.literal("ride"), v.literal("tip")),
+    amountMinor: v.number(),
+    currency: v.string(),
+    from: v.string(),
+    to: v.string(),
+  }).index("by_bookingCode", ["bookingCode"]),
   transactions: defineTable({
     emailId: v.id("inboundEmails"),
     amountMinor: v.number(),

@@ -2,6 +2,7 @@ import type { EmailPayload } from "./emailPayload";
 import { bcaCashParser, bcaParser } from "./bca";
 import { klikbcaParser } from "./klikbca";
 import { appleParser } from "./apple";
+import { grabParser } from "./grab";
 
 export type ParsedTransaction = {
   amountMinor: number;
@@ -15,17 +16,58 @@ export type ParsedTransaction = {
 export type Parser = {
   id: string;
   matchesSender: (sender: string) => boolean;
-  parse: (email: Readonly<EmailPayload>) => ParsedTransaction | null;
+  parse: (email: Readonly<EmailPayload>) => ParserOutput | null;
 };
 
-export const registry: Parser[] = [bcaParser, bcaCashParser, klikbcaParser, appleParser];
+export type ParsedGrabReceipt = {
+  bookingCode: string;
+  kind: "ride" | "tip";
+  amountMinor: number;
+  currency: string;
+  from: string;
+  to: string;
+};
+
+// Existing Transaction Parsers omit the discriminator.
+export type ParserOutput =
+  | (ParsedTransaction & { type?: "transaction" })
+  | { type: "grabReceipt"; grabReceipt: ParsedGrabReceipt };
+
+export const registry: Parser[] = [
+  bcaParser,
+  bcaCashParser,
+  klikbcaParser,
+  grabParser,
+  appleParser,
+];
 
 export function parseEmail(email: EmailPayload) {
   try {
     for (const parser of registry) {
       if (!parser.matchesSender(email.from)) continue;
-      const transaction = parser.parse(email);
-      if (!transaction) continue;
+      const output = parser.parse(email);
+      if (!output) continue;
+      if (output.type === "grabReceipt") {
+        const receipt = output.grabReceipt;
+        if (
+          !receipt ||
+          typeof receipt.bookingCode !== "string" ||
+          !/^A-[A-Z0-9]+$/.test(receipt.bookingCode) ||
+          !["ride", "tip"].includes(receipt.kind) ||
+          !Number.isSafeInteger(receipt.amountMinor) ||
+          receipt.amountMinor < 0 ||
+          receipt.currency !== "IDR" ||
+          typeof receipt.from !== "string" ||
+          receipt.from.trim() === "" ||
+          typeof receipt.to !== "string" ||
+          receipt.to.trim() === ""
+        ) {
+          throw new Error("Parser returned an invalid Grab Receipt");
+        }
+        return { status: "grabReceipt" as const, grabReceipt: receipt };
+      }
+      const transaction = { ...output };
+      delete transaction.type;
       if (
         !Number.isSafeInteger(transaction.amountMinor) ||
         transaction.amountMinor < 0 ||

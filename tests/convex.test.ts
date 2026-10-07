@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { bcaParser } from "../convex/bca";
 import { appleParser } from "../convex/apple";
+import { grabParser } from "../convex/grab";
 import { slimHtml } from "../convex/emailBody";
 import schema from "../convex/schema";
 import { parseEmail, registry, type Parser } from "../convex/parsers";
 import { daysInMonth } from "../convex/spendingRules";
 import { bcaQrisEmail, bcaQrisTransaction } from "./fixtures/bca";
 import { appleFixtures } from "./fixtures/apple";
+import { grabFixtures } from "./fixtures/grab";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
 const originalRegistry = [...registry];
@@ -50,6 +52,79 @@ afterEach(() => {
 });
 
 describe("Parser outcomes", () => {
+  test("a Transaction output discriminator stays outside stored fields", async () => {
+    registry.push({
+      id: "transaction-output",
+      matchesSender: () => true,
+      parse: () => ({ type: "transaction", ...transaction }),
+    });
+    const t = convexTest(schema, modules);
+    await t.mutation(internal.inboundEmails.receive, { email });
+    const stored = await rows(t);
+    expect(stored.transactions).toHaveLength(1);
+    expect(stored.transactions[0]).toMatchObject(transaction);
+    expect(stored.transactions[0]).not.toHaveProperty("type");
+  });
+
+  test.each(["receive", "reparse"])(
+    "%s stores one Grab Receipt per Inbound Email and skips completed receipts",
+    async (path) => {
+      const t = convexTest(schema, modules);
+      const fixture = grabFixtures[0];
+      if (path === "receive") registry.push(grabParser);
+      await t.mutation(internal.inboundEmails.receive, { email: fixture.email });
+      // Gmail retries must not create another email, body, or receipt.
+      await t.mutation(internal.inboundEmails.receive, { email: fixture.email });
+      if (path === "reparse") {
+        expect((await rows(t)).emails[0].parse).toEqual({ status: "unrecognized" });
+        registry.push(grabParser);
+        await t.mutation(internal.inboundEmails.reparse, {});
+      }
+      const stored = await rows(t);
+      const receipts = await t.run((ctx) => ctx.db.query("grabReceipts").collect());
+      expect(stored.emails).toHaveLength(1);
+      expect(stored.bodies).toHaveLength(1);
+      expect(stored.transactions).toEqual([]);
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]).toMatchObject({ ...fixture.receipt, emailId: stored.emails[0]._id });
+      expect(stored.emails[0].parse).toEqual({
+        status: "grabReceipt",
+        grabReceiptId: receipts[0]._id,
+      });
+      const parse = vi.spyOn(grabParser, "parse");
+      try {
+        await t.mutation(internal.inboundEmails.reparse, {});
+        expect(parse).not.toHaveBeenCalled();
+      } finally {
+        parse.mockRestore();
+      }
+      expect(await rows(t)).toEqual(stored);
+      expect(await t.run((ctx) => ctx.db.query("grabReceipts").collect())).toEqual(receipts);
+    },
+  );
+
+  test("copies of a Grab receipt keep one receipt per email and create no Transactions", async () => {
+    registry.push(grabParser);
+    const t = convexTest(schema, modules);
+    const fixture = grabFixtures[0];
+    for (const gmailMessageId of ["fictional-grab-copy-1", "fictional-grab-copy-2"]) {
+      await t.mutation(internal.inboundEmails.receive, {
+        email: { ...fixture.email, gmailMessageId },
+      });
+    }
+    const stored = await rows(t);
+    const receipts = await t.run((ctx) => ctx.db.query("grabReceipts").collect());
+    expect(stored.emails).toHaveLength(2);
+    expect(receipts).toHaveLength(2);
+    expect(stored.transactions).toEqual([]);
+    for (const email of stored.emails) {
+      expect(email.parse).toEqual({
+        status: "grabReceipt",
+        grabReceiptId: receipts.find((receipt) => receipt.emailId === email._id)!._id,
+      });
+    }
+  });
+
   test.each(["receive", "reparse"])(
     "%s links copies of one Apple order to one Transaction",
     async (path) => {
