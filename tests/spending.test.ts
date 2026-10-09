@@ -51,7 +51,164 @@ async function seed(t: ReturnType<typeof setup>, transactions: Transaction[]) {
 }
 
 beforeEach(() => vi.stubEnv("OWNER_WORKOS_USER_ID", "user_owner"));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+test("month returns the Everyday and Big split, Big flags, and Everyday normal and Pace", async () => {
+  const t = setup();
+  await seed(t, [
+    ...["07", "08", "09"].flatMap((month, index) => [
+      transaction("Fictional cafe", (index + 1) * 100, `2026-${month}-01T00:00:00+07:00`),
+      transaction("Fictional rent", (index + 1) * 200_000_000, `2026-${month}-01T00:00:00+07:00`),
+    ]),
+    transaction("Fictional cafe", 300),
+    transaction("Fictional threshold", 100_000_000),
+    transaction("Fictional large", 100_000_001),
+    transaction("Fictional rent", 100),
+    transaction("Fictional rent", 50, undefined, { direction: "credit" }),
+    transaction("Fictional own", 500_000_000),
+    transaction("Fictional rent", 500_000_000, undefined, { currency: "USD" }),
+  ]);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional rent", group: "rent" });
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional own", group: "own" });
+  const month = (await t.query(api.spending.month, { month: "2026-10", throughDay: 2 }))!;
+  expect(month).toMatchObject({
+    spentMinor: 200_000_351,
+    everydayMinor: 100_000_300,
+    bigMinor: 100_000_051,
+    normalMinor: 200,
+  });
+  expect(month.pace.everydayMinor).toEqual([0, 100_000_300]);
+  expect(month.transactions.map(({ big }) => big)).toEqual([
+    false,
+    false,
+    true,
+    true,
+    true,
+    false,
+    false,
+  ]);
+  expect(month.everydayMinor + month.bigMinor).toBe(month.spentMinor);
+});
+
+test("trends reads its twelve-month Jakarta window and returns the split, Group usual, and partial current month", async () => {
+  const t = setup();
+  await seed(t, [
+    transaction("Fictional cafe", 999, "2024-01-01T00:00:00+07:00"),
+    transaction("Fictional old group", 999, "2025-10-31T16:59:59.999Z"),
+    ...["07-31", "08-31", "09-30"].map((date, index) =>
+      transaction("Fictional cafe", (index + 1) * 100, `2026-${date}T00:00:00+07:00`),
+    ),
+    transaction("Fictional cafe", 400, "2026-10-09T23:59:59.999+07:00"),
+    transaction("Fictional rent", 500, "2026-10-01T00:00:00+07:00"),
+    transaction("Fictional rent", 200, "2026-10-02T00:00:00+07:00", { direction: "credit" }),
+    transaction("Fictional own", 9000, "2026-10-01T00:00:00+07:00"),
+    transaction("Fictional foreign", 9000, "2026-10-01T00:00:00+07:00", { currency: "USD" }),
+    transaction("Fictional future", 999, "2026-10-10T00:00:00+07:00"),
+  ]);
+  for (const [counterparty, group] of [
+    ["Fictional cafe", "food"],
+    ["Fictional rent", "rent"],
+    ["Fictional own", "own"],
+    ["Fictional old group", "education"],
+    ["Fictional future", "travel"],
+  ] as const)
+    await t.mutation(api.spending.setPayeeGroup, { counterparty, group });
+  const trends = (await t.query(api.spending.trends, { today: "2026-10-09" }))!;
+  expect(trends.today).toBe("2026-10-09");
+  expect(trends.months).toHaveLength(12);
+  expect(trends.months[0].month).toBe("2025-11");
+  expect(trends.months.at(-1)).toEqual({
+    month: "2026-10",
+    spentMinor: 700,
+    everydayMinor: 400,
+    bigMinor: 300,
+    partial: true,
+  });
+  expect(trends.groups.map(({ group }) => group)).toEqual(["food", "rent"]);
+  expect(trends.groups[0]).toMatchObject({ amountMinor: 400, usualMinor: 200 });
+  expect(trends.groups[0].months.slice(-4)).toEqual([100, 200, 300, 400]);
+});
+
+test("trends clamps to the earliest Transaction and returns null for signed-out and non-Owner users", async () => {
+  const t = convexTest(schema, modules);
+  const owner = t.withIdentity({ subject: "user_owner" });
+  const args = { today: "2026-10-09" };
+  expect(await owner.query(api.spending.trends, args)).toEqual({
+    today: "2026-10-09",
+    months: [],
+    groups: [],
+  });
+  await seed(t, [transaction("Fictional cafe", 100, "2026-08-01T00:00:00+07:00")]);
+  expect((await owner.query(api.spending.trends, args))!.months.map(({ month }) => month)).toEqual([
+    "2026-08",
+    "2026-09",
+    "2026-10",
+  ]);
+  for (const client of [t, t.withIdentity({ subject: "user_intruder" })])
+    expect(await client.query(api.spending.trends, args)).toBeNull();
+  vi.stubEnv("OWNER_WORKOS_USER_ID", "");
+  expect(await owner.query(api.spending.trends, args)).toBeNull();
+});
+
+test.each([
+  ["2026-09-30", "2025-10", 500, 100],
+  ["2026-10-01", "2025-11", 0, 200],
+  ["2026-10-02", "2025-11", 0, 500],
+] as const)(
+  "trends follows the passed date %s for its window and cutoff",
+  async (today, firstMonth, firstAmount, currentAmount) => {
+    const t = setup();
+    await seed(t, [
+      transaction("Fictional cafe", 999, "2024-01-01T00:00:00+07:00"),
+      transaction("Fictional cafe", 500, "2025-10-01T00:00:00+07:00"),
+      transaction("Fictional cafe", 100, "2026-09-30T23:59:59.999+07:00"),
+      transaction("Fictional cafe", 200, "2026-10-01T23:59:59.999+07:00"),
+      transaction("Fictional cafe", 300, "2026-10-02T00:00:00+07:00"),
+      transaction("Fictional cafe", 400, "2026-10-03T00:00:00+07:00"),
+    ]);
+    const trends = (await t.query(api.spending.trends, { today }))!;
+    expect(trends.today).toBe(today);
+    expect(trends.months).toHaveLength(12);
+    expect(trends.months[0]).toMatchObject({ month: firstMonth, spentMinor: firstAmount });
+    expect(trends.months.at(-1)).toMatchObject({
+      month: today.slice(0, 7),
+      spentMinor: currentAmount,
+      everydayMinor: currentAmount,
+      bigMinor: 0,
+      partial: true,
+    });
+    expect(trends.groups[0].amountMinor).toBe(currentAmount);
+  },
+);
+
+test.each([
+  "not-a-date",
+  "2026-1-09",
+  "2026-10-9",
+  "2026-10-09T00:00:00+07:00",
+  "2026-10-09\n",
+  "2026-00-09",
+  "2026-13-09",
+  "2026-10-00",
+  "2026-10-32",
+  "2026-04-31",
+  "2026-02-29",
+])("trends rejects an invalid today: %j", async (today) => {
+  await expect(setup().query(api.spending.trends, { today })).rejects.toThrow(
+    "Use a valid date in YYYY-MM-DD form.",
+  );
+});
+
+test("trends accepts a leap day", async () => {
+  expect(await setup().query(api.spending.trends, { today: "2024-02-29" })).toEqual({
+    today: "2024-02-29",
+    months: [],
+    groups: [],
+  });
+});
 
 test.each(["receipt first", "card first"])(
   "month adds Grab trips when the %s arrives",
@@ -302,7 +459,7 @@ test("month returns Repeating Payments at throughDay and matching Pace summaries
       nextDate: "2026-10-07",
     },
   ]);
-  expect(current.pace.spentMinor).toEqual([0, 0]);
+  expect(current.pace.everydayMinor).toEqual([0, 0]);
   expect(current.normalMinor).toBe(0);
   expect(current.normalMinor).toBe(current.pace.normalMinor?.[1]);
   expect(
@@ -310,9 +467,11 @@ test("month returns Repeating Payments at throughDay and matching Pace summaries
   ).toEqual([]);
 
   const past = (await t.query(api.spending.month, { month: "2026-09" }))!;
-  expect(past.pace.spentMinor).toHaveLength(30);
-  expect(past.spentMinor).toBe(past.pace.spentMinor[29]);
-  expect(past.normalMinor).toBe(100);
+  expect(past.pace.everydayMinor).toHaveLength(30);
+  expect(past.spentMinor).toBe(100);
+  expect(past.everydayMinor).toBe(past.pace.everydayMinor[29]);
+  expect(past.bigMinor).toBe(100);
+  expect(past.normalMinor).toBe(0);
   expect(past.normalMinor).toBe(past.pace.normalMinor?.[29]);
 });
 
@@ -325,7 +484,7 @@ test("the existing Owner gate protects Pace and a nonempty Repeating Payment lis
   ]);
   const args = { month: "2026-10", throughDay: 2 };
   expect((await owner.query(api.spending.month, args))!.repeating).toHaveLength(1);
-  expect((await owner.query(api.spending.month, args))!.pace.spentMinor).toEqual([0, 0]);
+  expect((await owner.query(api.spending.month, args))!.pace.everydayMinor).toEqual([0, 0]);
   for (const client of [t.withIdentity({ subject: "user_intruder" }), t]) {
     expect(await client.query(api.spending.month, args)).toBeNull();
   }
@@ -336,8 +495,10 @@ test("the existing Owner gate protects Pace and a nonempty Repeating Payment lis
 test("an empty record has no earliest month, groups, or normal amount", async () => {
   expect(await setup().query(api.spending.month, { month: "2026-10" })).toEqual({
     spentMinor: 0,
+    everydayMinor: 0,
+    bigMinor: 0,
     normalMinor: null,
-    pace: { spentMinor: Array(31).fill(0), normalMinor: null },
+    pace: { everydayMinor: Array(31).fill(0), normalMinor: null },
     repeating: [],
     groups: [],
     transactions: [],
@@ -357,21 +518,25 @@ test("Jakarta boundaries include local midnight and exclude the next month's mid
   ]);
   expect(await t.query(api.spending.month, { month: "2026-10" })).toEqual({
     spentMinor: 90,
+    everydayMinor: 90,
+    bigMinor: 0,
     normalMinor: null,
-    pace: { spentMinor: [...Array(30).fill(50), 90], normalMinor: null },
+    pace: { everydayMinor: [...Array(30).fill(50), 90], normalMinor: null },
     repeating: [],
     groups: [{ group: null, amountMinor: 90, count: 3 }],
-    transactions: [rows[3], rows[2], rows[1]].map((row) => ({ ...row, group: null })),
+    transactions: [rows[3], rows[2], rows[1]].map((row) => ({ ...row, big: false, group: null })),
     ungroupedPayees: 1,
     earliestMonth: "2026-09",
   });
   expect(await t.query(api.spending.month, { month: "2026-10", throughDay: 1 })).toEqual({
     spentMinor: 50,
+    everydayMinor: 50,
+    bigMinor: 0,
     normalMinor: null,
-    pace: { spentMinor: [50], normalMinor: null },
+    pace: { everydayMinor: [50], normalMinor: null },
     repeating: [],
     groups: [{ group: null, amountMinor: 50, count: 2 }],
-    transactions: [rows[2], rows[1]].map((row) => ({ ...row, group: null })),
+    transactions: [rows[2], rows[1]].map((row) => ({ ...row, big: false, group: null })),
     ungroupedPayees: 1,
     earliestMonth: "2026-09",
   });
@@ -414,8 +579,10 @@ test("Spent nets refunds, excludes own, keeps foreign rows and counts distinct u
   ] as const;
   expect(await t.query(api.spending.month, { month: "2026-10", throughDay: 1 })).toEqual({
     spentMinor: 10600,
+    everydayMinor: 10600,
+    bigMinor: 0,
     normalMinor: null,
-    pace: { spentMinor: [10600], normalMinor: null },
+    pace: { everydayMinor: [10600], normalMinor: null },
     repeating: [],
     groups: [
       { group: "own", amountMinor: 4000, count: 2 },
@@ -423,7 +590,9 @@ test("Spent nets refunds, excludes own, keeps foreign rows and counts distinct u
       { group: "groceries", amountMinor: 200, count: 2 },
       { group: null, amountMinor: 9700, count: 3 },
     ],
-    transactions: rows.map((row, index) => ({ ...row, group: assigned[index] })).reverse(),
+    transactions: rows
+      .map((row, index) => ({ ...row, big: false, group: assigned[index] }))
+      .reverse(),
     ungroupedPayees: 2,
     earliestMonth: "2026-10",
   });
@@ -470,7 +639,7 @@ test.each(["Grab* A-FAKE1234CODE", "GRAB* FAKE5678"])(
     ]);
     expect(await t.query(api.spending.month, { month: "2026-10" })).toMatchObject({
       ungroupedPayees: 1,
-      transactions: rows.map((row) => ({ ...row, group: null })),
+      transactions: rows.map((row) => ({ ...row, big: false, group: null })),
     });
 
     await t.mutation(api.spending.setPayeeGroup, { counterparty, group: "food" });
@@ -507,11 +676,13 @@ test("setting a Group upserts one key, changes all matching Transactions, and nu
   const own = await t.query(api.spending.month, { month: "2026-10" });
   expect(own).toEqual({
     spentMinor: 0,
+    everydayMinor: 0,
+    bigMinor: 0,
     normalMinor: null,
-    pace: { spentMinor: Array(31).fill(0), normalMinor: null },
+    pace: { everydayMinor: Array(31).fill(0), normalMinor: null },
     repeating: [],
     groups: [{ group: "own", amountMinor: 300, count: 2 }],
-    transactions: rows.map((row) => ({ ...row, group: "own" })),
+    transactions: rows.map((row) => ({ ...row, big: false, group: "own" })),
     ungroupedPayees: 0,
     earliestMonth: "2026-10",
   });
@@ -520,9 +691,11 @@ test("setting a Group upserts one key, changes all matching Transactions, and nu
   expect(await t.query(api.spending.month, { month: "2026-10" })).toEqual({
     ...own,
     spentMinor: 300,
-    pace: { spentMinor: [0, ...Array(30).fill(300)], normalMinor: null },
+    everydayMinor: 300,
+    bigMinor: 0,
+    pace: { everydayMinor: [0, ...Array(30).fill(300)], normalMinor: null },
     groups: [{ group: null, amountMinor: 300, count: 2 }],
-    transactions: own!.transactions.map((row) => ({ ...row, group: null })),
+    transactions: own!.transactions.map((row) => ({ ...row, big: false, group: null })),
     ungroupedPayees: 1,
   });
   await t.mutation(api.spending.setPayeeGroup, { counterparty: "GRAB", group: null });

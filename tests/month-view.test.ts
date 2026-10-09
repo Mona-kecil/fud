@@ -18,6 +18,8 @@ import {
   type SheetState,
 } from "../app/month";
 import { MonthView, PayeeGroupSheet } from "../app/month-view";
+import { TrendsView } from "../app/trends-view";
+import { summarizeTrends } from "../convex/spendingRules";
 import { PaceReadout, paceDayAt, paceDayForKey, paceScale } from "../app/pace-chart";
 
 const rows: MonthTransaction[] = [
@@ -28,6 +30,7 @@ const rows: MonthTransaction[] = [
     currency: "IDR",
     direction: "debit",
     occurredAt: Date.parse("2026-10-02T00:30:00+07:00"),
+    big: false,
     group: null,
   },
   {
@@ -37,6 +40,7 @@ const rows: MonthTransaction[] = [
     currency: "IDR",
     direction: "credit",
     occurredAt: Date.parse("2026-10-01T23:30:00+07:00"),
+    big: false,
     group: null,
   },
   {
@@ -46,6 +50,7 @@ const rows: MonthTransaction[] = [
     currency: "IDR",
     direction: "debit",
     occurredAt: Date.parse("2026-10-01T12:30:00+07:00"),
+    big: false,
     group: "own",
   },
   {
@@ -55,13 +60,16 @@ const rows: MonthTransaction[] = [
     currency: "USD",
     direction: "debit",
     occurredAt: Date.parse("2026-10-01T01:30:00+07:00"),
+    big: false,
     group: "food",
   },
 ];
 const data: MonthData = {
   spentMinor: 8000,
+  everydayMinor: 8000,
+  bigMinor: 0,
   normalMinor: 5000,
-  pace: { spentMinor: [-2000, 8000], normalMinor: [4000, ...Array(30).fill(5000)] },
+  pace: { everydayMinor: [-2000, 8000], normalMinor: [4000, ...Array(30).fill(5000)] },
   repeating: [],
   groups: [
     { group: "own", amountMinor: 90000, count: 1 },
@@ -93,6 +101,158 @@ const renderSheet = (sheet: SheetState) =>
       onSave: () => {},
     }),
   );
+
+test("the month headline stays total Spent and the split and normal line name Everyday", () => {
+  const html = render("2026-10", {
+    ...data,
+    spentMinor: 108000,
+    everydayMinor: 8000,
+    bigMinor: 100000,
+  });
+  expect(html).toContain(`class="spent-amount">${formatUnsignedAmount(108000)}`);
+  expect(html).toContain(`<dt>Everyday</dt><dd>${formatUnsignedAmount(8000)}</dd>`);
+  expect(html).toContain(`<dt>Big payments</dt><dd>${formatUnsignedAmount(100000)}</dd>`);
+  expect(html).toContain(`Normal everyday by 2 Oct: ${formatUnsignedAmount(5000)}`);
+  expect(html).toContain('href="/trends?month=2026-10"');
+});
+
+test.each(["2026-10", "2026-09"])(
+  "Big payments lists names, dates, Groups and signed amounts in %s",
+  (month) => {
+    const big = [
+      {
+        ...rows[0],
+        _id: "rent",
+        counterparty: "FICTIONAL RENT",
+        group: "rent" as const,
+        big: true,
+        amountMinor: 200_000_000,
+        occurredAt: Date.parse(`${month}-01T12:00:00+07:00`),
+      },
+      {
+        ...rows[1],
+        _id: "refund",
+        counterparty: "FICTIONAL FLIGHT",
+        group: "travel" as const,
+        big: true,
+        amountMinor: 200_000_001,
+        occurredAt: Date.parse(`${month}-02T12:00:00+07:00`),
+      },
+      {
+        ...rows[0],
+        _id: "grab",
+        counterparty: "GRAB* FAKE",
+        group: "transport" as const,
+        big: true,
+        trip: { kind: "ride" as const, from: "North Gate", to: "Fable House" },
+      },
+    ];
+    const html = render(month, { ...data, transactions: [...big, ...rows] });
+    const section = html.match(/<section class="big-payments".*?<\/section>/)?.[0] ?? "";
+    expect(section).toContain("Big payments");
+    expect(section.match(/<button type="button" class="transaction-row"/g)).toHaveLength(3);
+    expect(section).toContain("Fictional Rent");
+    expect(section).toContain("Fictional Flight");
+    expect(section).toContain("North Gate → Fable House");
+    expect(section).toContain(`dateTime="${month}-01"`);
+    expect(section).toContain("· Rent");
+    expect(section).toContain("· Travel");
+    expect(section).toContain(`−${formatUnsignedAmount(200_000_000)}`);
+    expect(section).toContain(`+${formatUnsignedAmount(200_000_001)}`);
+    expect(section).not.toContain("Fictional cafe");
+  },
+);
+
+test("the Big payments section stays hidden with no Big Payments", () => {
+  expect(render()).not.toContain('class="big-payments"');
+  expect(render("2026-09")).not.toContain('class="big-payments"');
+});
+
+test("Trends renders linked bars with amount names, marks this month so far, and shows Group rows with current and usual amounts", () => {
+  const transactions = ["07", "08", "09", "10"].flatMap((month, index) => [
+    {
+      ...rows[0],
+      counterparty: "Fictional cafe",
+      amountMinor: (index + 1) * 10000,
+      occurredAt: Date.parse(`2026-${month}-01T00:00:00+07:00`),
+    },
+    {
+      ...rows[0],
+      counterparty: "Fictional rent",
+      amountMinor: 100000,
+      occurredAt: Date.parse(`2026-${month}-01T00:00:00+07:00`),
+    },
+    {
+      ...rows[0],
+      counterparty: "Fictional unknown",
+      amountMinor: 2000,
+      occurredAt: Date.parse(`2026-${month}-01T00:00:00+07:00`),
+    },
+  ]);
+  const trends = summarizeTrends(
+    transactions,
+    new Map([
+      ["FICTIONAL CAFE", "food"],
+      ["FICTIONAL RENT", "rent"],
+    ]),
+    "2026-10-09",
+    "2025-01",
+  );
+  const html = renderToStaticMarkup(
+    createElement(TrendsView, { data: trends, returnMonth: "2026-08" }),
+  );
+  expect(html.match(/class="trend-month"/g)).toHaveLength(12);
+  expect(html).toContain('href="/?month=2026-08"');
+  expect(html).toContain(
+    'aria-label="October 2026 so far: Everyday Rp 420, Big payments Rp 1.000"',
+  );
+  expect(html).toContain('aria-label="September 2026: Everyday Rp 320, Big payments Rp 1.000"');
+  expect(html).toContain('href="/?month=2026-09"');
+  expect(html).toContain('class="trend-partial">so far</span>');
+  expect(html.match(/class="trend-group-row"/g)).toHaveLength(3);
+  const groupRows = html.match(/<li class="trend-group-row".*?<\/li>/g) ?? [];
+  for (const [index, label, amount] of [
+    [0, "Food &amp; drink", "Rp 400"],
+    [1, "Rent", "Rp 1.000"],
+    [2, "Not grouped", "Rp 20"],
+  ] as const) {
+    expect(groupRows[index]).toContain(`<h3>${label}</h3>`);
+    expect(groupRows[index]).toContain(
+      `<p><span class="sr-only">This month so far: </span>${amount}</p>`,
+    );
+  }
+  expect(html.match(/class="trend-spark"/g)).toHaveLength(3);
+  expect(html.match(/<rect /g)).toHaveLength(60);
+  expect(html).toContain('data-group="food"');
+  expect(html).toContain('data-group="rent"');
+  expect(html).toContain("Usual Rp 200");
+  expect(html).toContain("Food &amp; drink monthly Spent:");
+  expect(html.indexOf("Not grouped</h3>")).toBeGreaterThan(html.indexOf("Rent</h3>"));
+  expect(html).not.toContain("My accounts");
+});
+
+test("Trends hides missing usual amounts and renders loading, unavailable, and empty records", () => {
+  const trends = summarizeTrends(rows, new Map(), "2026-10-02");
+  const html = renderToStaticMarkup(
+    createElement(TrendsView, { data: trends, returnMonth: "2026-10" }),
+  );
+  expect(html).not.toContain("Usual Rp");
+  expect(html.match(/class="trend-month"/g)).toHaveLength(1);
+  expect(
+    renderToStaticMarkup(createElement(TrendsView, { data: undefined, returnMonth: "2026-10" })),
+  ).toContain('role="status">Loading trends…');
+  expect(
+    renderToStaticMarkup(createElement(TrendsView, { data: null, returnMonth: "2026-10" })),
+  ).toContain("This record is unavailable.");
+  expect(
+    renderToStaticMarkup(
+      createElement(TrendsView, {
+        data: summarizeTrends([], new Map(), "2026-10-02"),
+        returnMonth: "2026-10",
+      }),
+    ),
+  ).toContain("No transactions yet.");
+});
 
 test("Grab ride and tip rows show trips while Payee labels and other rows keep their names", () => {
   const grabRows: MonthTransaction[] = (["ride", "tip"] as const).map((kind, index) => ({
@@ -216,24 +376,26 @@ test("Pace draws two round 2px lines, a line-key legend, a fixed-size today dot,
     chart.match(/stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/g),
   ).toHaveLength(2);
   const readout = chart.match(/<div class="pace-readout"[^>]*>.*?<\/div>/)?.[0] ?? "";
-  expect(readout).toContain('<span class="pace-key"></span>This month');
-  expect(readout).toContain('<span class="pace-key pace-normal"></span>Normal');
+  expect(readout).toContain('<span class="pace-key"></span>Everyday');
+  expect(readout).toContain('<span class="pace-key pace-normal"></span>Normal everyday');
   expect(chart.indexOf(readout)).toBeLessThan(chart.indexOf("<svg"));
   expect(html.indexOf('class="normal-amount"')).toBeLessThan(html.indexOf(readout));
   expect(chart).not.toContain('class="pace-legend"');
   expect(chart.slice(chart.indexOf('<div class="pace-axis"'))).not.toContain('class="pace-key');
-  expect(chart).toContain('<span class="pace-key"></span>This month');
-  expect(chart).toContain('<span class="pace-key pace-normal"></span>Normal');
+  expect(chart).toContain('<span class="pace-key"></span>Everyday');
+  expect(chart).toContain('<span class="pace-key pace-normal"></span>Normal everyday');
   expect(chart).toContain('<circle class="pace-today" r="4" fill="var(--accent)"');
   expect(chart).toContain('<circle class="pace-today-ring" r="6" fill="var(--surface)"');
   expect(chart).toContain(
     '<div class="pace-axis" aria-hidden="true"><span>1 Oct</span><span>31 Oct</span></div>',
   );
-  expect(chart).toContain('aria-label="Pace through 2 Oct. This month Rp 80. Normal Rp 50."');
+  expect(chart).toContain(
+    'aria-label="Everyday pace through 2 Oct. Everyday Rp 80. Normal everyday Rp 50."',
+  );
   expect(chart).toContain('role="slider" tabindex="0"');
   expect(chart).toContain('aria-valuemin="1" aria-valuemax="31" aria-valuenow="2"');
   expect(chart).toContain('style="touch-action:pan-y"');
-  expect(chart).toContain('class="sr-only"><caption>Daily Pace');
+  expect(chart).toContain('class="sr-only"><caption>Daily Everyday pace');
   expect(chart).toContain("−Rp 20");
 });
 
@@ -249,26 +411,30 @@ test("Pace draws one line without a legend when normal is null, and names the mi
   const readout = '<div class="pace-readout" aria-hidden="true"></div>';
   expect(html).toContain(readout);
   expect(html.indexOf(readout)).toBeLessThan(html.indexOf("<svg"));
-  expect(html).toContain('aria-label="Pace through 2 Oct. This month Rp 80. Normal unavailable."');
+  expect(html).toContain(
+    'aria-label="Everyday pace through 2 Oct. Everyday Rp 80. Normal everyday unavailable."',
+  );
 });
 
 test("a past Pace chart names its last day's two values and has no today dot", () => {
   const html = render("2026-09", {
     ...data,
-    pace: { spentMinor: Array(30).fill(8000), normalMinor: Array(30).fill(5000) },
+    pace: { everydayMinor: Array(30).fill(8000), normalMinor: Array(30).fill(5000) },
   });
-  expect(html).toContain('aria-label="Pace through 30 Sept. This month Rp 80. Normal Rp 50."');
+  expect(html).toContain(
+    'aria-label="Everyday pace through 30 Sept. Everyday Rp 80. Normal everyday Rp 50."',
+  );
   expect(html).not.toContain('class="pace-today"');
 });
 
 test("Pace uses one y scale for both series, includes negatives, and handles an all-zero month", () => {
-  const y = paceScale({ spentMinor: [100, -100], normalMinor: [200, 400] });
+  const y = paceScale({ everydayMinor: [100, -100], normalMinor: [200, 400] });
   expect(y(-100)).toBeGreaterThan(y(0));
   expect(y(100)).toBeLessThan(y(0));
   expect(y(400)).toBeLessThan(y(200));
   expect(y(-100)).toBeLessThan(144);
   expect(y(400)).toBeGreaterThan(0);
-  expect(Number.isFinite(paceScale({ spentMinor: [0, 0], normalMinor: null })(0))).toBe(true);
+  expect(Number.isFinite(paceScale({ everydayMinor: [0, 0], normalMinor: null })(0))).toBe(true);
 });
 
 test("pointer scrubbing snaps and clamps days across chart sizes, including future normal days", () => {
@@ -299,7 +465,7 @@ test("the scrub readout shows the selected date and both values with line keys",
   const html = renderToStaticMarkup(
     createElement(PaceReadout, {
       date: "2026-09-09",
-      spentMinor: -2000,
+      everydayMinor: -2000,
       normalMinor: 4000,
     }),
   );
@@ -314,7 +480,7 @@ test("the scrub readout keeps both large negative values intact", () => {
   const html = renderToStaticMarkup(
     createElement(PaceReadout, {
       date: "2026-09-09",
-      spentMinor: -9999999900,
+      everydayMinor: -9999999900,
       normalMinor: -9999999900,
     }),
   );
@@ -332,7 +498,7 @@ test("future scrub days show normal without a this-month value", () => {
   const future = renderToStaticMarkup(
     createElement(PaceReadout, {
       date: "2026-10-07",
-      spentMinor: undefined,
+      everydayMinor: undefined,
       normalMinor: 5000,
     }),
   );
@@ -347,7 +513,7 @@ test("the scrub readout omits missing normal and keeps a zero this-month value",
   const withoutNormal = renderToStaticMarkup(
     createElement(PaceReadout, {
       date: "2026-10-01",
-      spentMinor: 0,
+      everydayMinor: 0,
       normalMinor: null,
     }),
   );
@@ -743,7 +909,7 @@ test("the screen shows the full unsigned summary, Group counts, day labels, time
   expect(html).toContain("October 2026");
   expect(html).toContain("Spent so far in October");
   expect(html).toContain(`class="spent-amount">${formatUnsignedAmount(8000)}`);
-  expect(html).toContain("Normal by 2 Oct:");
+  expect(html).toContain("Normal everyday by 2 Oct:");
   expect(html).toContain("Not counted · My accounts");
   expect(html).toContain("2 payments");
   expect(html).toContain("1 payee this month has no group");
@@ -760,7 +926,7 @@ test("a past month has its own label and stops at the oldest month; a null norma
   const html = render("2026-09", {
     ...data,
     normalMinor: null,
-    pace: { spentMinor: Array(30).fill(8000), normalMinor: null },
+    pace: { everydayMinor: Array(30).fill(8000), normalMinor: null },
     ungroupedPayees: 0,
   });
   expect(html).toContain("Spent in September 2026");
@@ -768,7 +934,7 @@ test("a past month has its own label and stops at the oldest month; a null norma
   expect(html).not.toContain("group-prompt");
   expect(html).toMatch(/aria-label="Previous month" disabled=""/);
   expect(html).not.toMatch(/aria-label="Next month" disabled=""/);
-  expect(render("2026-09")).toContain("A normal month:");
+  expect(render("2026-09")).toContain("Normal everyday in a month:");
 });
 
 test("unsigned formatting reads hundredths and omits a sign for negative Spent", () => {

@@ -1,4 +1,4 @@
-import type { GroupId } from "./groups";
+import { groups, type GroupId } from "./groups";
 import { payeeKey } from "./payee";
 
 const jakartaOffset = 7 * 60 * 60 * 1000;
@@ -47,6 +47,39 @@ export function netMinor(transaction: Amount) {
 
 export function spentMinor(transaction: Amount & { group: GroupId | null }) {
   return transaction.group === "own" ? 0 : netMinor(transaction);
+}
+
+const bigGroups: readonly GroupId[] = ["rent", "education", "travel"];
+const bigThresholdMinor = 100_000_000;
+
+export function isBigPayment(transaction: Amount & { group: GroupId | null }) {
+  return (
+    transaction.currency === "IDR" &&
+    transaction.group !== "own" &&
+    ((transaction.group !== null && bigGroups.includes(transaction.group)) ||
+      transaction.amountMinor > bigThresholdMinor)
+  );
+}
+
+function everydayMinor(transaction: Amount & { group: GroupId | null }) {
+  return isBigPayment(transaction) ? 0 : spentMinor(transaction);
+}
+
+function groupTransactions<T extends Transaction>(
+  transactions: readonly T[],
+  payees: ReadonlyMap<string, GroupId>,
+) {
+  return transactions.map((transaction) => {
+    const group = payees.get(payeeKey(transaction.counterparty)) ?? null;
+    return { ...transaction, group, big: isBigPayment({ ...transaction, group }) };
+  });
+}
+
+function median(amounts: readonly number[]) {
+  const sorted = [...amounts].sort((a, b) => a - b);
+  return Math.round(
+    (sorted[Math.floor(sorted.length / 2)] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2,
+  );
 }
 
 export type RepeatingPayment = {
@@ -117,7 +150,7 @@ export function repeatingPayments(
   );
 }
 
-function cumulativeSpent(
+function cumulativeEveryday(
   transactions: (Transaction & { group: GroupId | null })[],
   month: string,
   days: number,
@@ -126,7 +159,7 @@ function cumulativeSpent(
   const amounts = Array<number>(days).fill(0);
   for (const transaction of transactions) {
     const index = Math.floor((transaction.occurredAt - start) / dayLength);
-    if (index >= 0 && index < days) amounts[index] += spentMinor(transaction);
+    if (index >= 0 && index < days) amounts[index] += everydayMinor(transaction);
   }
   let total = 0;
   return amounts.map((amount) => (total += amount));
@@ -142,10 +175,7 @@ export function summarizeMonth<T extends Transaction>(
   const days = daysInMonth(month);
   const lastShownDay = Math.min(throughDay ?? days, days);
   const end = monthEnd(month, lastShownDay);
-  const grouped = transactions.map((transaction) => ({
-    ...transaction,
-    group: payees.get(payeeKey(transaction.counterparty)) ?? null,
-  }));
+  const grouped = groupTransactions(transactions, payees);
   const current = grouped
     .filter((transaction) => transaction.occurredAt >= start && transaction.occurredAt < end)
     .sort((a, b) => b.occurredAt - a.occurredAt);
@@ -175,34 +205,93 @@ export function summarizeMonth<T extends Transaction>(
         transaction.occurredAt >= previousStart && transaction.occurredAt < previousEnd,
     );
     if (all.length === 0) continue;
-    history.push(cumulativeSpent(all, previous, daysInMonth(previous)));
+    history.push(cumulativeEveryday(all, previous, daysInMonth(previous)));
   }
   const normalPace =
     history.length < 3
       ? null
       : Array.from({ length: days }, (_, index) => {
           // The last day compares whole months, including prior months with more days.
-          const amounts = history
-            .map(
+          return median(
+            history.map(
               (pace) =>
                 pace[index === days - 1 ? pace.length - 1 : Math.min(index, pace.length - 1)],
-            )
-            .sort((a, b) => a - b);
-          return Math.round(
-            (amounts[Math.floor(amounts.length / 2)] +
-              amounts[Math.floor((amounts.length - 1) / 2)]) /
-              2,
+            ),
           );
         });
-  const currentPace = cumulativeSpent(current, month, lastShownDay);
+  const currentPace = cumulativeEveryday(current, month, lastShownDay);
+  const spent = current.reduce((sum, transaction) => sum + spentMinor(transaction), 0);
+  const everyday = currentPace[lastShownDay - 1];
   return {
-    spentMinor: currentPace[lastShownDay - 1],
+    spentMinor: spent,
+    everydayMinor: everyday,
+    bigMinor: spent - everyday,
     normalMinor: normalPace?.[lastShownDay - 1] ?? null,
-    pace: { spentMinor: currentPace, normalMinor: normalPace },
+    pace: { everydayMinor: currentPace, normalMinor: normalPace },
     groups: [...totals.values()].sort((a, b) =>
       a.group === null ? 1 : b.group === null ? -1 : b.amountMinor - a.amountMinor,
     ),
     transactions: current,
     ungroupedPayees: ungrouped.size,
+  };
+}
+
+export function summarizeTrends(
+  transactions: readonly Transaction[],
+  payees: ReadonlyMap<string, GroupId>,
+  today: string,
+  earliestMonth: string | null = transactions.reduce<string | null>((earliest, transaction) => {
+    const month = jakartaDate(transaction.occurredAt).slice(0, 7);
+    return earliest === null || month < earliest ? month : earliest;
+  }, null),
+) {
+  const currentMonth = today.slice(0, 7);
+  const windowStart = shiftMonth(currentMonth, -11);
+  const startMonth =
+    earliestMonth === null ? null : earliestMonth > windowStart ? earliestMonth : windowStart;
+  const months = Array.from({ length: 12 }, (_, index) => shiftMonth(windowStart, index))
+    .filter((month) => startMonth !== null && month >= startMonth)
+    .map((month) => ({
+      month,
+      spentMinor: 0,
+      everydayMinor: 0,
+      bigMinor: 0,
+      partial: month === currentMonth,
+    }));
+  const monthIndexes = new Map(months.map(({ month }, index) => [month, index]));
+  const groupAmounts = new Map<GroupId | null, number[]>();
+  const qualifyingMonths = new Set<string>();
+  const historyStart = shiftMonth(currentMonth, -6);
+  const cutoff = monthEnd(currentMonth, Number(today.slice(8, 10)));
+  for (const transaction of groupTransactions(transactions, payees)) {
+    if (transaction.occurredAt >= cutoff) continue;
+    const month = jakartaDate(transaction.occurredAt).slice(0, 7);
+    const index = monthIndexes.get(month);
+    if (index === undefined) continue;
+    if (month >= historyStart && month < currentMonth) qualifyingMonths.add(month);
+    if (transaction.currency !== "IDR" || transaction.group === "own") continue;
+    const amount = spentMinor(transaction);
+    months[index].spentMinor += amount;
+    months[index][transaction.big ? "bigMinor" : "everydayMinor"] += amount;
+    const amounts = groupAmounts.get(transaction.group) ?? Array<number>(months.length).fill(0);
+    amounts[index] += amount;
+    groupAmounts.set(transaction.group, amounts);
+  }
+  const usualMonths = [...qualifyingMonths].map((month) => monthIndexes.get(month)!);
+  return {
+    today,
+    months,
+    groups: [...groups.map(({ id }) => id), null]
+      .filter((group) => groupAmounts.has(group))
+      .map((group) => {
+        const amounts = groupAmounts.get(group)!;
+        return {
+          group,
+          amountMinor: amounts.at(-1) ?? 0,
+          usualMinor:
+            usualMonths.length < 3 ? null : median(usualMonths.map((index) => amounts[index])),
+          months: amounts,
+        };
+      }),
   };
 }

@@ -6,6 +6,7 @@ import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
 import { groups } from "../convex/groups";
 import { MonthView } from "./month-view";
+import { TrendsView } from "./trends-view";
 import { jakartaDate, monthQueryArgs, shownMonth } from "./month";
 
 function RelativeTime({ timestamp }: { timestamp: number }) {
@@ -129,7 +130,26 @@ function OwnerView() {
   );
 }
 
-export function Dashboard({ workosUserId }: { workosUserId: string }) {
+function OwnerTrendsView() {
+  const params = useSearchParams();
+  const [today, setToday] = useState(() => jakartaDate(Date.now()));
+  useEffect(() => {
+    const timer = setInterval(() => setToday(jakartaDate(Date.now())), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const trends = useQuery(api.spending.trends, { today });
+  return (
+    <TrendsView data={trends} returnMonth={shownMonth(params.get("month"), today.slice(0, 7))} />
+  );
+}
+
+export function Dashboard({
+  workosUserId,
+  view = "month",
+}: {
+  workosUserId: string;
+  view?: "month" | "trends";
+}) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const owner = useQuery(api.owner.get, isAuthenticated ? {} : "skip");
   return (
@@ -161,11 +181,11 @@ export function Dashboard({ workosUserId }: { workosUserId: string }) {
         <Suspense
           fallback={
             <p className="empty" role="status">
-              Opening this month…
+              {view === "trends" ? "Opening trends…" : "Opening this month…"}
             </p>
           }
         >
-          <OwnerView />
+          {view === "trends" ? <OwnerTrendsView /> : <OwnerView />}
         </Suspense>
       )}
     </main>

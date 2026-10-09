@@ -5,6 +5,7 @@ import { isOwner } from "./owner";
 import { payeeKey } from "./payee";
 import { grabBookingCode, grabTrip } from "./grab";
 import {
+  daysInMonth,
   isMonth,
   jakartaDate,
   monthEnd,
@@ -12,6 +13,7 @@ import {
   repeatingPayments,
   shiftMonth,
   summarizeMonth,
+  summarizeTrends,
 } from "./spendingRules";
 
 export const month = query({
@@ -80,6 +82,41 @@ export const month = query({
       ),
       earliestMonth: oldest === null ? null : jakartaDate(oldest.occurredAt).slice(0, 7),
     };
+  },
+});
+
+export const trends = query({
+  args: { today: v.string() },
+  handler: async (ctx, { today }) => {
+    if (
+      today.length !== 10 ||
+      !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(today) ||
+      Number(today.slice(8, 10)) > daysInMonth(today.slice(0, 7))
+    ) {
+      throw new Error("Use a valid date in YYYY-MM-DD form.");
+    }
+    if (!(await isOwner(ctx))) return null;
+    const currentMonth = today.slice(0, 7);
+    const oldest = await ctx.db
+      .query("transactions")
+      .withIndex("by_occurredAt")
+      .order("asc")
+      .first();
+    const transactions = await ctx.db
+      .query("transactions")
+      .withIndex("by_occurredAt", (q) =>
+        q
+          .gte("occurredAt", monthStart(shiftMonth(currentMonth, -11)))
+          .lt("occurredAt", monthEnd(currentMonth, Number(today.slice(8, 10)))),
+      )
+      .collect();
+    const payees = await ctx.db.query("payees").collect();
+    return summarizeTrends(
+      transactions,
+      new Map(payees.map((payee) => [payee.name, payee.group])),
+      today,
+      oldest === null ? null : jakartaDate(oldest.occurredAt).slice(0, 7),
+    );
   },
 });
 

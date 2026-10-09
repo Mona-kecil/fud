@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useId, useReducer, useRef, useState, type CSSProperties } from "react";
+import Link from "next/link";
 import { formatAmount, formatUnsignedAmount, netAmount } from "./money";
 import {
   dayLabel,
   daysFor,
   displayName,
   emptySheet,
+  jakartaDate,
+  monthLabel,
   payeeKey,
   payeesFor,
   sheetReducer,
@@ -32,12 +35,6 @@ type Props = {
 };
 type EndSave = RepeatingPaymentEnd & { name: string; request: number };
 
-const monthLabel = (month: string, year = true) =>
-  new Intl.DateTimeFormat("en", {
-    month: "long",
-    ...(year ? { year: "numeric" } : {}),
-    timeZone: "Asia/Jakarta",
-  }).format(new Date(`${month}-01T00:00:00+07:00`));
 const groupColor = (group: GroupId | null): CSSProperties =>
   ({ "--group-color": `var(--group-${group ?? "ungrouped"})` }) as CSSProperties;
 
@@ -303,6 +300,7 @@ export function MonthView({
   const own = data?.groups.find(({ group }) => group === "own");
   const barTotal = counted.reduce((sum, { amountMinor }) => sum + Math.max(0, amountMinor), 0);
   const days = daysFor(data?.transactions ?? [], filter);
+  const bigPayments = data?.transactions.filter(({ big }) => big) ?? [];
 
   return (
     <>
@@ -325,6 +323,9 @@ export function MonthView({
           ›
         </button>
       </nav>
+      <Link className="text-button trends-link" href={`/trends?month=${month}`}>
+        Trends across months <span aria-hidden="true">↗</span>
+      </Link>
       {data === undefined ? (
         <p className="empty" role="status">
           Loading this month…
@@ -341,10 +342,22 @@ export function MonthView({
                   : `Spent in ${monthLabel(month)}`}
               </h2>
               <p className="spent-amount">{formatUnsignedAmount(data.spentMinor)}</p>
+              <dl className="spending-split">
+                <div>
+                  <dt>Everyday</dt>
+                  <dd>{netAmount(data.everydayMinor)}</dd>
+                </div>
+                <div>
+                  <dt>Big payments</dt>
+                  <dd>{netAmount(data.bigMinor)}</dd>
+                </div>
+              </dl>
               {data.normalMinor !== null && (
                 <p className="normal-amount">
-                  {current ? `Normal by ${dayLabel(today, false)}` : "A normal month"}:{" "}
-                  {netAmount(data.normalMinor)}
+                  {current
+                    ? `Normal everyday by ${dayLabel(today, false)}`
+                    : "Normal everyday in a month"}
+                  : {netAmount(data.normalMinor)}
                 </p>
               )}
               <PaceChart key={month} pace={data.pace} month={month} today={today} />
@@ -410,6 +423,42 @@ export function MonthView({
                 </button>
               )}
             </section>
+            {bigPayments.length > 0 && (
+              <section className="big-payments" aria-labelledby={`${id}-big`}>
+                <h2 id={`${id}-big`}>Big payments</h2>
+                <ul className="records">
+                  {bigPayments.map((transaction) => (
+                    <li key={transaction._id}>
+                      <button
+                        type="button"
+                        className="transaction-row"
+                        onClick={() =>
+                          start(
+                            payees.filter(
+                              ({ name }) => name === payeeKey(transaction.counterparty),
+                            ),
+                            true,
+                          )
+                        }
+                      >
+                        <span className="record-copy">
+                          <span className="payee-name">{transactionName(transaction)}</span>
+                          <span className="muted">
+                            <time dateTime={jakartaDate(transaction.occurredAt)}>
+                              {dayLabel(jakartaDate(transaction.occurredAt), false)}
+                            </time>{" "}
+                            · {groupLabel(transaction.group)}
+                          </span>
+                        </span>
+                        <span className={`amount ${transaction.direction}`}>
+                          {formatAmount(transaction)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {data.ungroupedPayees > 0 && (
               <button
                 type="button"

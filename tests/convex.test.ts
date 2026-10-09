@@ -349,19 +349,24 @@ describe("every public query and mutation enforces the Owner gate", () => {
         owner
           ? {
               spentMinor: 0,
+              everydayMinor: 0,
+              bigMinor: 0,
               normalMinor: null,
               pace: {
-                spentMinor: Array(daysInMonth(month)).fill(0),
+                everydayMinor: Array(daysInMonth(month)).fill(0),
                 normalMinor: null,
               },
               repeating: [],
               groups: [{ group: null, amountMinor: 0, count: 1 }],
-              transactions: [{ ...seeded.transaction, group: null }],
+              transactions: [{ ...seeded.transaction, group: null, big: false }],
               ungroupedPayees: 1,
               earliestMonth: month,
             }
           : null,
       );
+      const trends = await client.query(api.spending.trends, { today: `${month}-01` });
+      if (owner) expect(trends).not.toBeNull();
+      else expect(trends).toBeNull();
       const change = () =>
         client.mutation(api.spending.setPayeeGroup, { counterparty: "Test shop", group: "food" });
       const end = () =>

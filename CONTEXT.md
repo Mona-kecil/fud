@@ -44,10 +44,19 @@ A counterparty whose merchant name trims leading and trailing whitespace and col
 One of the ordered spending groups in `convex/groups.ts`. A Payee has at most one Group. My accounts appears apart from spending.
 
 **Spent**:
-IDR debits minus IDR credits, excluding Payees in My accounts. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta. A normal amount is the median Spent through the same day for the six preceding months with Transactions, with at least three such months. On the month's last day, it uses each prior month in full.
+IDR debits minus IDR credits, excluding Payees in My accounts. Everyday plus Big Payments equals Spent. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta.
+
+**Big Payment**:
+An IDR Transaction counted in Spent whose Payee's Group is Rent, Education, or Travel, or whose amount is more than Rp 1,000,000 (`amountMinor > 100_000_000`). Debits and credits use the same rule. A Big Payment credit reduces Big. My accounts and other currencies count toward neither Big nor Everyday.
+
+**Everyday**:
+IDR Spent that is not a Big Payment. The normal amount is the median Everyday through the same day for the six preceding months with Transactions, with at least three such months. On the month's last day, it uses each prior month in full.
 
 **Pace**:
-Cumulative Spent through each shown Jakarta day, beside the normal amount for every day of the month. The normal amount uses the same counted months and median as Spent. Its value on the last shown day is the summary's normal amount.
+Cumulative Everyday through each shown Jakarta day, beside the normal Everyday amount for every day of the month. The normal amount uses the same counted months and median as Everyday. Its value on the last shown day is the summary's normal amount.
+
+**Trends**:
+Everyday and Big Payments for the twelve calendar months ending at the current Jakarta month, with no month before the earliest Transaction. The current month shows Spent through today. Each Group with IDR Spent in the window shows its monthly amounts, excluding My accounts, with Not grouped last. Its usual amount is the median full-month Spent for the six months before the current month that have Transactions, with at least three such months. A counted month without that Group contributes zero.
 
 **Repeating Payment**:
 A Payee and currency whose latest debit before the cutoff is at most 45 elapsed days old and matches the amount of the preceding debit, 25 to 38 elapsed days apart, inclusive. Credits do not count. Payees in My accounts, Food & drink, Groceries, Transport, Shopping, and Cash & e-wallets do not count. Not grouped Payees count. The next date is one Jakarta calendar month after the latest debit, capped at that month's last day. Only IDR amounts count toward the monthly total.

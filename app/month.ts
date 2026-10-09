@@ -9,6 +9,7 @@ import {
   shiftMonth,
   spentMinor,
   type RepeatingPayment,
+  type summarizeTrends,
 } from "../convex/spendingRules";
 
 export { payeeKey, jakartaDate, shiftMonth, daysInMonth };
@@ -56,6 +57,7 @@ export type MonthTransaction = {
   currency: string;
   direction: "debit" | "credit";
   group: GroupId | null;
+  big: boolean;
   trip?: GrabTrip;
 };
 
@@ -66,14 +68,24 @@ export function transactionName(transaction: MonthTransaction): string {
 }
 export type MonthData = {
   spentMinor: number;
+  everydayMinor: number;
+  bigMinor: number;
   normalMinor: number | null;
-  pace: { spentMinor: number[]; normalMinor: number[] | null };
+  pace: { everydayMinor: number[]; normalMinor: number[] | null };
   repeating: RepeatingPayment[];
   groups: { group: GroupId | null; amountMinor: number; count: number }[];
   transactions: MonthTransaction[];
   ungroupedPayees: number;
   earliestMonth: string | null;
 };
+export type TrendsData = ReturnType<typeof summarizeTrends>;
+
+export const monthLabel = (month: string, year = true) =>
+  new Intl.DateTimeFormat("en", {
+    month: "long",
+    ...(year ? { year: "numeric" } : {}),
+    timeZone: "Asia/Jakarta",
+  }).format(new Date(`${month}-01T00:00:00+07:00`));
 export type RepeatingPaymentEnd = Pick<
   RepeatingPayment,
   "counterparty" | "currency" | "lastPaidAt"

@@ -98,7 +98,7 @@ export function paceSelectionReducer(
 }
 
 export function paceScale(pace: MonthData["pace"]) {
-  const values = [...pace.spentMinor, ...(pace.normalMinor ?? []), 0];
+  const values = [...pace.everydayMinor, ...(pace.normalMinor ?? []), 0];
   const min = Math.min(...values);
   const max = Math.max(...values);
   return (amount: number) =>
@@ -109,11 +109,11 @@ export function paceScale(pace: MonthData["pace"]) {
 
 export function PaceReadout({
   date,
-  spentMinor,
+  everydayMinor,
   normalMinor,
 }: {
   date: string | null;
-  spentMinor: number | undefined;
+  everydayMinor: number | undefined;
   normalMinor: number | null;
 }) {
   return (
@@ -123,21 +123,21 @@ export function PaceReadout({
           <>
             <span>
               <span className="pace-key" />
-              This month
+              Everyday
             </span>
             <span>
               <span className="pace-key pace-normal" />
-              Normal
+              Normal everyday
             </span>
           </>
         )
       ) : (
         <>
           <time dateTime={date}>{dayLabel(date, false)}</time>
-          {spentMinor !== undefined && (
+          {everydayMinor !== undefined && (
             <span>
               <span className="pace-key" />
-              <strong>{netAmount(spentMinor)}</strong>
+              <strong>{netAmount(everydayMinor)}</strong>
             </span>
           )}
           {normalMinor !== null && (
@@ -167,7 +167,7 @@ export function PaceChart({
   const selected = selection.selectedDay;
   const id = useId();
   const days = daysInMonth(month);
-  const lastShownDay = pace.spentMinor.length;
+  const lastShownDay = pace.everydayMinor.length;
   const day = selected ?? lastShownDay;
   const date = (day: number) => `${month}-${String(day).padStart(2, "0")}`;
   const x = (day: number) => inset + ((day - 1) / (days - 1)) * (width - 2 * inset);
@@ -176,9 +176,9 @@ export function PaceChart({
   const points = (amounts: number[]) =>
     amounts.map((amount, index) => `${x(index + 1)},${y(amount)}`).join(" ");
   const valueText = (day: number) => {
-    const spent = pace.spentMinor[day - 1];
+    const everyday = pace.everydayMinor[day - 1];
     const normal = pace.normalMinor?.[day - 1];
-    return `${dayLabel(date(day), false)}.${spent === undefined ? "" : ` This month ${netAmount(spent)}.`} ${normal === undefined ? "Normal unavailable." : `Normal ${netAmount(normal)}.`}`;
+    return `${dayLabel(date(day), false)}.${everyday === undefined ? "" : ` Everyday ${netAmount(everyday)}.`} ${normal === undefined ? "Normal everyday unavailable." : `Normal everyday ${netAmount(normal)}.`}`;
   };
   const todayDay = month === today.slice(0, 7) ? Number(today.slice(8, 10)) : null;
 
@@ -212,14 +212,14 @@ export function PaceChart({
       </p>
       <PaceReadout
         date={selected === null ? null : date(day)}
-        spentMinor={pace.spentMinor[day - 1]}
+        everydayMinor={pace.everydayMinor[day - 1]}
         normalMinor={pace.normalMinor?.[day - 1] ?? null}
       />
       <div
         className="pace-chart"
         role="slider"
         tabIndex={0}
-        aria-label={`Pace through ${valueText(lastShownDay)}`}
+        aria-label={`Everyday pace through ${valueText(lastShownDay)}`}
         aria-describedby={`${id}-instructions`}
         aria-valuemin={1}
         aria-valuemax={days}
@@ -294,7 +294,7 @@ export function PaceChart({
             )}
             <polyline
               className="pace-line pace-spent"
-              points={points(pace.spentMinor)}
+              points={points(pace.everydayMinor)}
               fill="none"
               stroke="var(--accent)"
               strokeWidth={2}
@@ -312,10 +312,10 @@ export function PaceChart({
               y2={height - inset}
             />
           )}
-          {todayDay !== null && pace.spentMinor[todayDay - 1] !== undefined && (
+          {todayDay !== null && pace.everydayMinor[todayDay - 1] !== undefined && (
             <svg
               x={percentX(todayDay)}
-              y={y(pace.spentMinor[todayDay - 1])}
+              y={y(pace.everydayMinor[todayDay - 1])}
               width={1}
               height={1}
               overflow="visible"
@@ -331,12 +331,12 @@ export function PaceChart({
         </div>
       </div>
       <table className="sr-only">
-        <caption>Daily Pace for {month}</caption>
+        <caption>Daily Everyday pace for {month}</caption>
         <thead>
           <tr>
             <th scope="col">Date</th>
-            <th scope="col">This month</th>
-            <th scope="col">Normal</th>
+            <th scope="col">Everyday</th>
+            <th scope="col">Normal everyday</th>
           </tr>
         </thead>
         <tbody>
@@ -344,7 +344,9 @@ export function PaceChart({
             <tr key={index}>
               <th scope="row">{dayLabel(date(index + 1), false)}</th>
               <td>
-                {pace.spentMinor[index] === undefined ? "" : netAmount(pace.spentMinor[index])}
+                {pace.everydayMinor[index] === undefined
+                  ? ""
+                  : netAmount(pace.everydayMinor[index])}
               </td>
               <td>
                 {pace.normalMinor === null ? "Unavailable" : netAmount(pace.normalMinor[index])}
