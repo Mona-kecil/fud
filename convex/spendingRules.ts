@@ -60,14 +60,14 @@ export function spentMinor(transaction: Amount & { group: GroupId | null }) {
 }
 
 const bigGroups: readonly GroupId[] = ["rent", "education", "travel"];
-const bigThresholdMinor = 100_000_000;
+const bigThresholdMinor = 80_000_000;
 
 export function isBigPayment(transaction: Amount & { group: GroupId | null }) {
   return (
     transaction.currency === "IDR" &&
     transaction.group !== "own" &&
     ((transaction.group !== null && bigGroups.includes(transaction.group)) ||
-      transaction.amountMinor > bigThresholdMinor)
+      transaction.amountMinor >= bigThresholdMinor)
   );
 }
 

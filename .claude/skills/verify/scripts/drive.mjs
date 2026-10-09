@@ -304,7 +304,7 @@ await main(async () => {
         state,
         "big-payments",
         "big-payments",
-        "Inspect Big payments: Rent, Education, Travel, and > Rp 1,000,000",
+        "Inspect Big payments: Rent, Education, Travel, and Rp 800,000 or more",
       );
       await big.getByRole("link", { name: new RegExp(names.big, "i") }).click();
       await page.getByRole("heading", { name: label(names.big), exact: true }).waitFor();

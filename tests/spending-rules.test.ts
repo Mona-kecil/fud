@@ -131,9 +131,10 @@ test.each(["debit", "credit"] as const)(
       ...groups.map(({ id }) => id).filter((id) => !["rent", "education", "travel"].includes(id)),
     ])
       expect(isBigPayment({ ...row, group })).toBe(false);
-    expect(isBigPayment({ ...row, group: null, amountMinor: 100_000_000 })).toBe(false);
-    expect(isBigPayment({ ...row, group: "shopping", amountMinor: 100_000_001 })).toBe(true);
-    expect(isBigPayment({ ...row, group: null, amountMinor: 100_000_001 })).toBe(true);
+    for (const group of [null, "shopping"] as const) {
+      expect(isBigPayment({ ...row, group, amountMinor: 79_999_999 })).toBe(false);
+      expect(isBigPayment({ ...row, group, amountMinor: 80_000_000 })).toBe(true);
+    }
     expect(isBigPayment({ ...row, group: "own", amountMinor: 900_000_000 })).toBe(false);
     expect(
       isBigPayment({ ...row, group: "travel", currency: "USD", amountMinor: 900_000_000 }),
@@ -141,16 +142,27 @@ test.each(["debit", "credit"] as const)(
   },
 );
 
+test.each([
+  ["Rp 900,000", 90_000_000],
+  ["Rp 1,000,000", 100_000_000],
+] as const)("%s cash withdrawals count as Big", (_, amountMinor) => {
+  expect(isBigPayment({ amountMinor, currency: "IDR", direction: "debit", group: "wallets" })).toBe(
+    true,
+  );
+});
+
 test("Everyday and Big net their refunds, exclude own and foreign amounts, and add up to Spent", () => {
   const rows = [
-    transaction("2026-10-01T00:00:00+07:00", 100_000_000, "Fictional threshold"),
-    transaction("2026-10-01T01:00:00+07:00", 100_000_001, "Fictional large"),
+    transaction("2026-10-01T00:00:00+07:00", 79_999_999, "Fictional below threshold"),
+    transaction("2026-10-01T01:00:00+07:00", 80_000_000, "Fictional threshold"),
     transaction("2026-10-02T00:00:00+07:00", 200, "Fictional rent"),
     transaction("2026-10-02T01:00:00+07:00", 50, "Fictional rent", { direction: "credit" }),
-    transaction("2026-10-02T02:00:00+07:00", 100_000_001, "Fictional large", {
+    transaction("2026-10-02T02:00:00+07:00", 80_000_000, "Fictional threshold", {
       direction: "credit",
     }),
-    transaction("2026-10-02T03:00:00+07:00", 30, "Fictional threshold", { direction: "credit" }),
+    transaction("2026-10-02T03:00:00+07:00", 30, "Fictional below threshold", {
+      direction: "credit",
+    }),
     transaction("2026-10-02T04:00:00+07:00", 900_000_000, "Fictional account"),
     transaction("2026-10-02T05:00:00+07:00", 900_000_000, "Fictional travel", { currency: "EUR" }),
   ];
@@ -165,10 +177,13 @@ test("Everyday and Big net their refunds, exclude own and foreign amounts, and a
     "2026-10",
     2,
   );
-  expect(summary.everydayMinor).toBe(99_999_970);
+  expect(summary.everydayMinor).toBe(79_999_969);
   expect(summary.bigMinor).toBe(150);
+  expect(summary.spentMinor).toBe(80_000_119);
   expect(summary.spentMinor).toBe(summary.everydayMinor + summary.bigMinor);
-  expect(summary.pace.everydayMinor).toEqual([100_000_000, 99_999_970]);
+  expect(summary.normalMinor).toBeNull();
+  expect(summary.pace.everydayMinor).toEqual([79_999_999, 79_999_969]);
+  expect(summary.pace.normalMinor).toBeNull();
   expect(summary.transactions.map(({ big }) => big)).toEqual([
     false,
     false,
@@ -187,7 +202,7 @@ test("Big Payments in prior months leave normal Everyday and Pace unchanged", ()
     transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 10_000),
   );
   const big = ["07", "08", "09"].flatMap((month, index) => [
-    transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 200_000_000),
+    transaction(`2026-${month}-01T00:00:00+07:00`, 80_000_000 + index * 10_000_000),
     transaction(`2026-${month}-02T00:00:00+07:00`, 100, "Fictional tuition"),
   ]);
   const current = [

@@ -5,7 +5,7 @@ The Month screen separates Big Payments from Everyday. The Big payments list ope
 ## Sub-features
 
 - `big-groups` includes Rent, Education, and Travel below the amount threshold.
-- `big-amount` includes a Shopping debit above Rp 1,000,000.
+- `big-amount` includes a Shopping debit of Rp 800,000 or more.
 - `big-exclusions` excludes My accounts and foreign currency.
 - `big-payee` opens a Payee from the Big payments list.
 
@@ -28,7 +28,7 @@ Preconditions:
 
 ## Gotchas
 
-- The amount threshold is more than Rp 1,000,000, not equal to it. Stored IDR amounts use hundredths.
+- The amount threshold is Rp 800,000 or more (`amountMinor >= 80_000_000`). Stored IDR amounts use hundredths.
 - Rent, Education, and Travel count as Big regardless of amount. Credits use the same rule and reduce Big.
 - Big rows also appear in Transactions. Scope selectors to the Big payments region.
 - This seed proves debit inclusion and exclusions. It does not prove a Big Payment credit or the exact-threshold boundary.

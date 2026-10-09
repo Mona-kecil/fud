@@ -53,7 +53,7 @@ A Group fud proposes for a Not grouped Payee. The Owner confirms it; fud never a
 IDR debits minus IDR credits, excluding Payees in My accounts. Everyday plus Big Payments equals Spent. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta.
 
 **Big Payment**:
-An IDR Transaction counted in Spent whose Payee's Group is Rent, Education, or Travel, or whose amount is more than Rp 1,000,000 (`amountMinor > 100_000_000`). Debits and credits use the same rule. A Big Payment credit reduces Big. My accounts and other currencies count toward neither Big nor Everyday.
+An IDR Transaction counted in Spent whose Payee's Group is Rent, Education, or Travel, or whose amount is Rp 800,000 or more (`amountMinor >= 80_000_000`). Debits and credits use the same rule. A Big Payment credit reduces Big. My accounts and other currencies count toward neither Big nor Everyday.
 
 **Everyday**:
 IDR Spent that is not a Big Payment. The normal amount is the median Everyday through the same day for the six preceding months with Transactions, with at least three such months. On the month's last day, it uses each prior month in full.

@@ -198,8 +198,8 @@ test("month returns the Everyday and Big split, Big flags, and Everyday normal a
       transaction("Fictional rent", (index + 1) * 200_000_000, `2026-${month}-01T00:00:00+07:00`),
     ]),
     transaction("Fictional cafe", 300),
-    transaction("Fictional threshold", 100_000_000),
-    transaction("Fictional large", 100_000_001),
+    transaction("Fictional below threshold", 79_999_999),
+    transaction("Fictional threshold", 80_000_000),
     transaction("Fictional rent", 100),
     transaction("Fictional rent", 50, undefined, { direction: "credit" }),
     transaction("Fictional own", 500_000_000),
@@ -209,12 +209,12 @@ test("month returns the Everyday and Big split, Big flags, and Everyday normal a
   await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional own", group: "own" });
   const month = (await t.query(api.spending.month, { month: "2026-10", throughDay: 2 }))!;
   expect(month).toMatchObject({
-    spentMinor: 200_000_351,
-    everydayMinor: 100_000_300,
-    bigMinor: 100_000_051,
+    spentMinor: 160_000_349,
+    everydayMinor: 80_000_299,
+    bigMinor: 80_000_050,
     normalMinor: 200,
   });
-  expect(month.pace.everydayMinor).toEqual([0, 100_000_300]);
+  expect(month.pace.everydayMinor).toEqual([0, 80_000_299]);
   expect(month.transactions.map(({ big }) => big)).toEqual([
     false,
     false,
