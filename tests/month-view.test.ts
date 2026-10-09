@@ -229,7 +229,10 @@ test("Trends renders linked bars with amount names, marks this month so far, and
   expect(html.match(/<rect /g)).toHaveLength(60);
   expect(html).toContain('data-group="food"');
   expect(html).toContain('data-group="rent"');
-  expect(html).toContain("Usual Rp 200");
+  expect(html).toContain("Usual by 9 Oct Rp 200");
+  expect(html).toContain(
+    "Usual is the median for the same days in up to six prior months with transactions.",
+  );
   expect(html).toContain("Food &amp; drink monthly Spent:");
   expect(html.indexOf("Not grouped</h3>")).toBeGreaterThan(html.indexOf("Rent</h3>"));
   expect(html).not.toContain("My accounts");
@@ -240,7 +243,7 @@ test("Trends hides missing usual amounts and renders loading, unavailable, and e
   const html = renderToStaticMarkup(
     createElement(TrendsView, { data: trends, returnMonth: "2026-10" }),
   );
-  expect(html).not.toContain("Usual Rp");
+  expect(html).not.toMatch(/Usual(?: by \d+ \w+)? Rp/);
   expect(html.match(/class="trend-month"/g)).toHaveLength(1);
   expect(
     renderToStaticMarkup(createElement(TrendsView, { data: undefined, returnMonth: "2026-10" })),
@@ -256,6 +259,25 @@ test("Trends hides missing usual amounts and renders loading, unavailable, and e
       }),
     ),
   ).toContain("No transactions yet.");
+});
+
+test("Trends labels the full-month usual without a date on the last day", () => {
+  const transactions = ["07", "08", "09"].map((month) => ({
+    ...rows[0],
+    occurredAt: Date.parse(`2026-${month}-20T00:00:00+07:00`),
+    amountMinor: 20000,
+  }));
+  const html = renderToStaticMarkup(
+    createElement(TrendsView, {
+      data: summarizeTrends(transactions, new Map(), "2026-10-31"),
+      returnMonth: "2026-10",
+    }),
+  );
+  expect(html).toContain("Usual Rp 200");
+  expect(html).not.toContain("Usual by");
+  expect(html).toContain(
+    "This month · Usual is the median of up to six prior months with transactions.",
+  );
 });
 
 test("Grab ride and tip rows show trips while Payee labels and other rows keep their names", () => {

@@ -262,7 +262,7 @@ test("trends reads its twelve-month Jakarta window and returns the split, Group 
     partial: true,
   });
   expect(trends.groups.map(({ group }) => group)).toEqual(["food", "rent"]);
-  expect(trends.groups[0]).toMatchObject({ amountMinor: 400, usualMinor: 200 });
+  expect(trends.groups[0]).toMatchObject({ amountMinor: 400, usualMinor: 0 });
   expect(trends.groups[0].months.slice(-4)).toEqual([100, 200, 300, 400]);
 });
 

@@ -10,6 +10,7 @@ import { emptySheet, payeesFor, sheetReducer, type MonthData } from "../app/mont
 import { formatUnsignedAmount, netAmount } from "../app/money";
 import { groups } from "../convex/groups";
 import { payeeData } from "./fixtures/payee";
+import { summarizePayee } from "../convex/spendingRules";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -43,13 +44,15 @@ test("Payee renders display name, Group, all-time stats and Jakarta first/latest
   expect(html).toContain(`<h2 id=`);
   expect(html).toContain(`>Spent</h2><p class="spent-amount">${netAmount(29300)}`);
   expect(html).toContain("<dt>Payments</dt><dd>4</dd>");
-  expect(html).toContain(`<dt>Average IDR debit</dt><dd>${netAmount(15150)}</dd>`);
+  expect(html).toContain(`<dt>Average payment</dt><dd>${netAmount(15150)}</dd>`);
   expect(html).toContain('<time dateTime="2024-01-01">1 Jan 2024</time>');
   expect(html).toContain('<time dateTime="2026-10-02">2 Oct 2026</time>');
 });
 
 test("Payee bars name months and net IDR amounts, and month headings link to their screens", () => {
   const html = render();
+  expect(html).toContain(">Spent each month</h2>");
+  expect(html).toContain('aria-label="Spent each month"');
   expect(html.match(/class="trend-month"/g)).toHaveLength(12);
   expect(html).toContain(`aria-label="October 2026: ${netAmount(9100)}"`);
   expect(html).toContain(`aria-label="September 2026: ${netAmount(0)}"`);
@@ -64,9 +67,13 @@ test("Payee bars name months and net IDR amounts, and month headings link to the
   expect(records).toContain("2 Oct · 00:00");
 });
 
-test("My accounts shows IDR net as not counted; a negative bar has its signed name", () => {
-  expect(render(payeeData("own"))).toContain("IDR net · not counted");
-  expect(render(payeeData("own"))).toContain(netAmount(29300));
+test("My accounts shows Moved as not counted; a negative bar has its signed name", () => {
+  const own = render(payeeData("own"));
+  expect(own).toContain("Moved · not counted");
+  expect(own).toContain(netAmount(29300));
+  expect(own).toContain(">Moved each month</h2>");
+  expect(own).toContain('aria-label="Moved each month"');
+  expect(own).not.toContain("Spent each month");
   const data = payeeData();
   data.months[11].amountMinor = -100;
   expect(render(data)).toContain(`aria-label="October 2026: ${netAmount(-100)}"`);
@@ -88,8 +95,103 @@ test("Payee loading, unavailable, empty, and missing average states render witho
     latestDate: null,
   });
   expect(html).toContain("No transactions for this payee.");
-  expect(html).toContain("<dt>Average IDR debit</dt><dd>—</dd>");
+  expect(html).toContain("<dt>Average payment</dt><dd>—</dd>");
   expect(html).not.toContain("<dialog");
+  expect(html).not.toContain("Show earlier payments");
+  expect(html).not.toContain("IDR only");
+});
+
+test("Payee marks its amounts IDR only when foreign Transactions exist", () => {
+  const data = payeeData();
+  expect(render(data)).toContain('<p class="muted">IDR only</p>');
+  const idr = {
+    ...data,
+    ...summarizePayee(
+      data.transactions.filter(({ currency }) => currency === "IDR"),
+      data.group,
+      data.today,
+    ),
+  };
+  expect(render(idr)).not.toContain("IDR only");
+});
+
+const historyMonths = [
+  "2026-10",
+  "2026-08",
+  "2026-06",
+  "2026-03",
+  "2026-02",
+  "2025-12",
+  "2025-10",
+  "2025-09",
+  "2025-06",
+  "2025-03",
+  "2024-12",
+];
+function historyData() {
+  const data = payeeData();
+  const transactions = historyMonths.flatMap((month, index) =>
+    [1, 2].map((day) => ({
+      ...data.transactions.at(-1)!,
+      _id: `history-${index}-${day}` as PayeeData["transactions"][number]["_id"],
+      currency: "IDR",
+      occurredAt: Date.parse(`${month}-0${day}T12:00:00+07:00`),
+    })),
+  );
+  return { ...data, ...summarizePayee(transactions, data.group, data.today) };
+}
+const headings = () => [
+  ...container.querySelectorAll<HTMLHeadingElement>(".payee-transactions h2"),
+];
+const shownMonths = () =>
+  headings().map((heading) => heading.querySelector("a")!.getAttribute("href"));
+
+test("Payee starts with three occupied months, reveals six per press, and focuses the first new heading", async () => {
+  const data = historyData();
+  await act(async () => root.render(createElement(PayeeView, props(data))));
+  const hrefs = historyMonths.map((month) => `/?month=${month}`);
+  expect(shownMonths()).toEqual(hrefs.slice(0, 3));
+  expect(container.querySelectorAll(".payee-transactions .records li")).toHaveLength(6);
+  expect(button("Show earlier payments")).toBeDefined();
+  expect(button("Show earlier payments").type).toBe("button");
+
+  await act(async () => button("Show earlier payments").click());
+  expect(shownMonths()).toEqual(hrefs.slice(0, 9));
+  expect(container.querySelectorAll(".payee-transactions .records li")).toHaveLength(18);
+  expect(headings()[3].tabIndex).toBe(-1);
+  expect(document.activeElement).toBe(headings()[3]);
+  expect(button("Show earlier payments")).toBeDefined();
+
+  await act(async () => button("Show earlier payments").click());
+  expect(shownMonths()).toEqual(hrefs);
+  expect(container.querySelectorAll(".payee-transactions .records li")).toHaveLength(22);
+  expect(document.activeElement).toBe(headings()[9]);
+  expect(button("Show earlier payments")).toBeUndefined();
+});
+
+test("Payee reveal resets when its name key changes", async () => {
+  const data = historyData();
+  await act(async () => root.render(createElement(PayeeView, { ...props(data), key: data.name })));
+  await act(async () => button("Show earlier payments").click());
+  expect(headings()).toHaveLength(9);
+  const next = { ...data, name: "FICTIONAL CAFE", counterparty: "Fictional cafe" };
+  await act(async () => root.render(createElement(PayeeView, { ...props(next), key: next.name })));
+  expect(shownMonths()).toEqual(historyMonths.slice(0, 3).map((month) => `/?month=${month}`));
+  expect(button("Show earlier payments")).toBeDefined();
+});
+
+test("Payee with three occupied months needs no reveal button", () => {
+  expect(render()).not.toContain("Show earlier payments");
+});
+
+test("Payee marks IDR only even when the foreign Transaction is in a hidden month", async () => {
+  const data = historyData();
+  data.transactions.at(-1)!.currency = "USD";
+  const foreign = { ...data, ...summarizePayee(data.transactions, data.group, data.today) };
+  await act(async () => root.render(createElement(PayeeView, props(foreign))));
+  expect(headings()).toHaveLength(3);
+  expect(container.querySelector(".payee-summary")!.textContent).toContain("IDR only");
+  expect(container.querySelector(".payee-transactions")!.textContent).not.toContain("US$");
 });
 
 test("Change opens the reused sheet; Suggested saves its Group and closes on success", async () => {

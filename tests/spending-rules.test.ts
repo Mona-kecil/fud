@@ -255,7 +255,7 @@ test("Trends clamps to the earliest Transaction month and handles an empty recor
   expect(summarizeTrends(rows, payees, "2026-10-31").months.at(-1)?.partial).toBe(true);
 });
 
-test("Trends usual uses full Group Spent in qualifying months, nets credits, counts zeroes, and puts Not grouped last", () => {
+test("Trends usual on the last day uses full Group Spent, nets credits, counts zeroes, and puts Not grouped last", () => {
   const rows = [
     transaction("2026-03-01T00:00:00+07:00", 999, "Fictional cafe"),
     transaction("2026-07-31T23:59:59.999+07:00", 101, "Fictional cafe"),
@@ -273,7 +273,7 @@ test("Trends usual uses full Group Spent in qualifying months, nets credits, cou
     ["FICTIONAL ACCOUNT", "own"],
     ["FICTIONAL FOREIGN", "travel"],
   ]);
-  const trends = summarizeTrends(rows, map, "2026-10-09");
+  const trends = summarizeTrends(rows, map, "2026-10-31");
   expect(trends.groups.map(({ group }) => group)).toEqual(["food", "rent", null]);
   expect(trends.groups[0]).toMatchObject({ amountMinor: 200, usualMinor: 101 });
   expect(trends.groups[1]).toMatchObject({ amountMinor: 0, usualMinor: 0 });
@@ -282,9 +282,115 @@ test("Trends usual uses full Group Spent in qualifying months, nets credits, cou
   const even = summarizeTrends(
     [...rows, transaction("2026-06-01T00:00:00+07:00", 300, "Fictional cafe")],
     map,
-    "2026-10-09",
+    "2026-10-31",
   );
   expect(even.groups[0].usualMinor).toBe(151);
+});
+
+test("Trends usual compares the same days of prior months while past bars keep full Group Spent", () => {
+  const rows = [
+    transaction("2026-03-01T00:00:00+07:00", 99999, "Fictional cafe"),
+    ...["07", "08", "09"].flatMap((month, index) => [
+      transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 100, "Fictional cafe"),
+      transaction(`2026-${month}-09T23:59:59.999+07:00`, (index + 1) * 10, "Fictional cafe", {
+        direction: "credit",
+      }),
+      transaction(`2026-${month}-20T00:00:00+07:00`, (index + 1) * 1000, "Fictional cafe"),
+    ]),
+    transaction("2026-10-09T23:59:59.999+07:00", 276, "Fictional cafe"),
+  ];
+  const original = structuredClone(rows);
+  const map = new Map<string, GroupId>([["FICTIONAL CAFE", "food"]]);
+  const trends = summarizeTrends(rows, map, "2026-10-09");
+  expect(trends.groups[0]).toMatchObject({ group: "food", amountMinor: 276, usualMinor: 180 });
+  expect(trends.groups[0].months.slice(-4)).toEqual([1090, 2180, 3270, 276]);
+  expect(trends.groups[0].usualMinor).toBe(summarizeMonth(rows, map, "2026-10", 9).normalMinor);
+  expect(rows).toEqual(original);
+});
+
+test.each([
+  ["2026", "2025", "28"],
+  ["2024", "2023", "29"],
+])(
+  "Trends caps a partial March comparison at February %s's last day",
+  (year, previousYear, lastDay) => {
+    const rows = [
+      transaction(`${previousYear}-12-30T00:00:00+07:00`, 300),
+      transaction(`${previousYear}-12-31T23:59:59.999+07:00`, 3000),
+      transaction(`${year}-01-30T00:00:00+07:00`, 100),
+      transaction(`${year}-01-31T23:59:59.999+07:00`, 1000),
+      transaction(`${year}-02-${lastDay}T23:59:59.999+07:00`, 200),
+    ];
+    const partial = summarizeTrends(rows, payees, `${year}-03-30`);
+    expect(partial.groups[0].usualMinor).toBe(200);
+    expect(partial.groups[0].usualMinor).toBe(
+      summarizeMonth(rows, payees, `${year}-03`, 30).normalMinor,
+    );
+    const complete = summarizeTrends(rows, payees, `${year}-03-31`);
+    expect(complete.groups[0].usualMinor).toBe(1100);
+    expect(complete.groups[0].months.slice(-4)).toEqual([3300, 1100, 200, 0]);
+  },
+);
+
+test("Trends on February's last day compares full prior months, including their later days", () => {
+  const rows = [
+    transaction("2025-11-27T00:00:00+07:00", 10),
+    transaction("2025-11-30T23:59:59.999+07:00", 100),
+    transaction("2025-12-27T00:00:00+07:00", 20),
+    transaction("2025-12-31T23:59:59.999+07:00", 200),
+    transaction("2026-01-27T00:00:00+07:00", 30),
+    transaction("2026-01-31T23:59:59.999+07:00", 300),
+  ];
+  expect(summarizeTrends(rows, payees, "2026-02-27").groups[0].usualMinor).toBe(20);
+  const complete = summarizeTrends(rows, payees, "2026-02-28");
+  expect(complete.groups[0].usualMinor).toBe(220);
+  expect(complete.groups[0].months.slice(-4)).toEqual([110, 220, 330, 0]);
+  expect(complete.groups[0].usualMinor).toBe(summarizeMonth(rows, payees, "2026-02").normalMinor);
+});
+
+test("Trends usual includes the last millisecond of the Jakarta cut day and excludes the next day", () => {
+  const rows = ["07", "08", "09"].flatMap((month, index) => [
+    transaction(`2026-${month}-09T16:59:59.999Z`, (index + 1) * 100),
+    transaction(`2026-${month}-09T17:00:00Z`, 99999),
+  ]);
+  const trends = summarizeTrends(rows, payees, "2026-10-09");
+  expect(trends.groups[0].usualMinor).toBe(200);
+  expect(trends.groups[0].months.slice(-4)).toEqual([100099, 100199, 100299, 0]);
+  expect(trends.groups[0].usualMinor).toBe(summarizeMonth(rows, payees, "2026-10", 9).normalMinor);
+});
+
+test("Trends counts prior months with Transactions after the cut day even when their same-day Spent is zero", () => {
+  const rows = ["07", "08", "09"].map((month) =>
+    transaction(`2026-${month}-20T00:00:00+07:00`, 100),
+  );
+  expect(summarizeTrends(rows, payees, "2026-10-09").groups[0].usualMinor).toBe(0);
+});
+
+test("Trends same-day Group Spent includes Big Payments and their credits", () => {
+  const rows = ["07", "08", "09"].flatMap((month, index) => [
+    transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 100, "Fictional rent"),
+    transaction(`2026-${month}-09T23:59:59.999+07:00`, 10, "Fictional rent", {
+      direction: "credit",
+    }),
+    transaction(`2026-${month}-10T00:00:00+07:00`, 99999, "Fictional rent"),
+  ]);
+  const map = new Map<string, GroupId>([["FICTIONAL RENT", "rent"]]);
+  expect(summarizeTrends(rows, map, "2026-10-09").groups[0]).toMatchObject({
+    group: "rent",
+    usualMinor: 190,
+  });
+  expect(summarizeMonth(rows, map, "2026-10", 9).normalMinor).toBe(0);
+});
+
+test.each([0, 1])("Trends usual is null with %i qualifying months", (count) => {
+  const rows = [
+    ...[transaction("2026-09-01T00:00:00+07:00", 100)].slice(0, count),
+    transaction("2026-10-01T00:00:00+07:00", 200),
+  ];
+  expect(summarizeTrends(rows, payees, "2026-10-09").groups[0]).toMatchObject({
+    amountMinor: 200,
+    usualMinor: null,
+  });
 });
 
 test("Trends usual is null with fewer than three qualifying months", () => {

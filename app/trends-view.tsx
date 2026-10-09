@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, type CSSProperties } from "react";
 import { groups } from "../convex/groups";
-import { dayLabel, monthLabel, type TrendsData } from "./month";
+import { dayLabel, daysInMonth, monthLabel, type TrendsData } from "./month";
 import { netAmount } from "./money";
 
 const plotHeight = 160;
@@ -41,6 +41,10 @@ export function TrendsView({
     if (chart) chart.scrollLeft = chart.scrollWidth - chart.clientWidth;
   }, [lastMonth]);
   const scale = barScale(data?.months ?? []);
+  const partial = data
+    ? Number(data.today.slice(8, 10)) < daysInMonth(data.today.slice(0, 7))
+    : false;
+  const usualLabel = data && partial ? `Usual by ${dayLabel(data.today, false)}` : "Usual";
   return (
     <div className="trends-view">
       <nav aria-label="Return to spending month">
@@ -131,7 +135,9 @@ export function TrendsView({
           <section className="trends-groups" aria-labelledby={`${id}-groups`}>
             <h2 id={`${id}-groups`}>Spent by Group</h2>
             <p className="muted">
-              This month so far · Usual is the median of up to six prior months with transactions.
+              {partial
+                ? "This month so far · Usual is the median for the same days in up to six prior months with transactions."
+                : "This month · Usual is the median of up to six prior months with transactions."}
             </p>
             {data.groups.length === 0 ? (
               <p className="empty">No IDR spending in these months.</p>
@@ -160,7 +166,9 @@ export function TrendsView({
                             {netAmount(group.amountMinor)}
                           </p>
                           {group.usualMinor !== null && (
-                            <p className="muted">Usual {netAmount(group.usualMinor)}</p>
+                            <p className="muted">
+                              {usualLabel} {netAmount(group.usualMinor)}
+                            </p>
                           )}
                         </div>
                       </div>

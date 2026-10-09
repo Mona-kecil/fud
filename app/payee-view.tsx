@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../convex/_generated/api";
 import { groups, type GroupId } from "../convex/groups";
@@ -37,6 +37,12 @@ export function PayeeView({
   onSetPayeeGroup: (counterparty: string, group: GroupId | null) => Promise<unknown>;
 }) {
   const id = useId();
+  const [visibleMonths, setVisibleMonths] = useState(3);
+  const [firstRevealedMonth, setFirstRevealedMonth] = useState<string | null>(null);
+  const revealedHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    revealedHeading.current?.focus();
+  }, [firstRevealedMonth]);
   const payees = data
     ? [
         payeesFor(data.transactions)[0] ?? {
@@ -62,11 +68,14 @@ export function PayeeView({
     rows.push(transaction);
     months.set(month, rows);
   }
+  const monthGroups = [...months];
   const positive = Math.max(0, ...(data?.months.map(({ amountMinor }) => amountMinor) ?? []));
   const negative = Math.max(0, ...(data?.months.map(({ amountMinor }) => -amountMinor) ?? []));
   const unit = 144 / (positive + negative || 1);
   const zero = positive + negative === 0 ? 152 : 8 + positive * unit;
   const groupLabel = groups.find(({ id }) => id === data?.group)?.label ?? "Not grouped";
+  const chartLabel = data?.group === "own" ? "Moved each month" : "Spent each month";
+  const hasForeign = data?.transactions.some(({ currency }) => currency !== "IDR");
 
   return (
     <div className="payee-view">
@@ -93,15 +102,16 @@ export function PayeeView({
             )}
           </div>
           <section className="payee-summary" aria-labelledby={`${id}-stats`}>
-            <h2 id={`${id}-stats`}>{data.group === "own" ? "IDR net · not counted" : "Spent"}</h2>
+            <h2 id={`${id}-stats`}>{data.group === "own" ? "Moved · not counted" : "Spent"}</h2>
             <p className="spent-amount">{netAmount(data.spentMinor)}</p>
+            {hasForeign && <p className="muted">IDR only</p>}
             <dl className="payee-stats">
               <div>
                 <dt>Payments</dt>
                 <dd>{data.count}</dd>
               </div>
               <div>
-                <dt>Average IDR debit</dt>
+                <dt>Average payment</dt>
                 <dd>{data.averageDebitMinor === null ? "—" : netAmount(data.averageDebitMinor)}</dd>
               </div>
               <div>
@@ -128,9 +138,9 @@ export function PayeeView({
           </section>
           {data.months.length > 0 && (
             <section className="payee-months" aria-labelledby={`${id}-months`}>
-              <h2 id={`${id}-months`}>IDR net across months</h2>
+              <h2 id={`${id}-months`}>{chartLabel}</h2>
               <div className="trends-chart-scroll" ref={chartScroll}>
-                <ul className="trends-chart" aria-label="Monthly Payee IDR net">
+                <ul className="trends-chart" aria-label={chartLabel}>
                   {data.months.map(({ month, amountMinor }) => (
                     <li key={month}>
                       <Link
@@ -163,14 +173,18 @@ export function PayeeView({
               <p className="muted">This month through {dayLabel(data.today, false)}.</p>
             </section>
           )}
-          <section className="payee-transactions day-list" aria-label="All Payee Transactions">
+          <section className="payee-transactions day-list" aria-label="Payee Transactions">
             {months.size === 0 ? (
               <p className="empty">No transactions for this payee.</p>
             ) : (
-              [...months].map(([month, transactions]) => (
+              monthGroups.slice(0, visibleMonths).map(([month, transactions]) => (
                 <section className="day" key={month} aria-labelledby={`${id}-${month}`}>
                   <div className="day-heading">
-                    <h2 id={`${id}-${month}`}>
+                    <h2
+                      id={`${id}-${month}`}
+                      tabIndex={-1}
+                      ref={month === firstRevealedMonth ? revealedHeading : undefined}
+                    >
                       <Link href={`/?month=${month}`}>{monthLabel(month)}</Link>
                     </h2>
                   </div>
@@ -201,6 +215,18 @@ export function PayeeView({
                   </ul>
                 </section>
               ))
+            )}
+            {visibleMonths < monthGroups.length && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setFirstRevealedMonth(monthGroups[visibleMonths][0]);
+                  setVisibleMonths((count) => count + 6);
+                }}
+              >
+                Show earlier payments
+              </button>
             )}
           </section>
         </>
