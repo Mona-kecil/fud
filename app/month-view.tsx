@@ -11,11 +11,13 @@ import {
   jakartaDate,
   monthLabel,
   payeeKey,
+  payeeHref,
   payeesFor,
   sheetReducer,
   shiftMonth,
   transactionName,
   type GroupId,
+  type GroupSuggestion,
   type GroupSave,
   type MonthData,
   type Payee,
@@ -97,7 +99,7 @@ function GroupSheet({
   );
 }
 
-function SaveErrors<T extends { counterparty: string; request: number }>({
+export function SaveErrors<T extends { counterparty: string; request: number }>({
   errors,
   onRetry,
   action = "save",
@@ -125,11 +127,15 @@ export function PayeeGroupSheet({
   groupChoices,
   onClose,
   onSave,
+  suggestions = [],
+  amountPeriod = "this month",
 }: {
   sheet: SheetState;
   groupChoices: Props["groupChoices"];
   onClose: () => void;
   onSave: (name: string, group: GroupId | null, advance: boolean) => void;
+  suggestions?: readonly GroupSuggestion[];
+  amountPeriod?: string;
 }) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -138,6 +144,11 @@ export function PayeeGroupSheet({
   const pending = sheet.pending.filter(({ request }) => sheet.requests.includes(request));
   const payee = currentPayee ?? (sheet.hadFailure ? undefined : sheet.payees.at(-1));
   const saving = pending.length > 0 && (!currentPayee || sheet.remove);
+  const suggestedGroup =
+    currentPayee?.group === null
+      ? suggestions.find(({ name }) => name === currentPayee.name)?.group
+      : undefined;
+  const suggestion = groupChoices.find(({ id }) => id === suggestedGroup);
   useEffect(() => {
     heading.current?.focus();
   }, [sheet.index, payee?.name]);
@@ -166,7 +177,7 @@ export function PayeeGroupSheet({
       {payee ? (
         <>
           <p className="sheet-amount">
-            {netAmount(payee.amountMinor)} <span className="muted">this month</span>
+            {netAmount(payee.amountMinor)} <span className="muted">{amountPeriod}</span>
           </p>
           {payee.otherAmounts.map(({ currency, amountMinor }) => (
             <p className="muted" key={currency}>
@@ -174,25 +185,42 @@ export function PayeeGroupSheet({
             </p>
           ))}
           {currentPayee && (
-            <div className="group-choices">
-              {groupChoices.map(({ id: group, label }) => (
+            <>
+              {suggestion && (
                 <button
                   type="button"
-                  key={group}
-                  aria-pressed={payee.group === group}
+                  className="suggested-group"
                   disabled={saving}
-                  onClick={() => onSave(payee.name, group, true)}
+                  onClick={() => onSave(payee.name, suggestion.id, true)}
                 >
                   <span
                     className="group-dot"
-                    data-group={group}
-                    style={groupColor(group)}
+                    style={groupColor(suggestion.id)}
                     aria-hidden="true"
                   />
-                  {label}
+                  {suggestion.label} · Suggested
                 </button>
-              ))}
-            </div>
+              )}
+              <div className="group-choices">
+                {groupChoices.map(({ id: group, label }) => (
+                  <button
+                    type="button"
+                    key={group}
+                    aria-pressed={payee.group === group}
+                    disabled={saving}
+                    onClick={() => onSave(payee.name, group, true)}
+                  >
+                    <span
+                      className="group-dot"
+                      data-group={group}
+                      style={groupColor(group)}
+                      aria-hidden="true"
+                    />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
           )}
           {sheet.remove && currentPayee && (
             <button
@@ -225,33 +253,10 @@ export function PayeeGroupSheet({
   );
 }
 
-export function MonthView({
-  data,
-  month,
-  today,
-  groupChoices,
-  onChangeMonth,
-  onSetPayeeGroup,
-  onEndRepeatingPayment,
-}: Props) {
-  const [filter, setFilter] = useState<GroupId | null | undefined>();
-  const [viewMonth, setViewMonth] = useState(month);
+export function usePayeeGroups(payees: Payee[], onSetPayeeGroup: Props["onSetPayeeGroup"]) {
   const [sheet, dispatch] = useReducer(sheetReducer, emptySheet);
-  const [pendingEnds, setPendingEnds] = useState<EndSave[]>([]);
-  const [endErrors, setEndErrors] = useState<EndSave[]>([]);
   const request = useRef(0);
-  const id = useId();
-  if (viewMonth !== month) {
-    setViewMonth(month);
-    setFilter(undefined);
-    dispatch({ type: "close" });
-  }
-  const current = month === today.slice(0, 7);
-  const groupLabel = (group: GroupId | null) =>
-    groupChoices.find(({ id }) => id === group)?.label ?? "Not grouped";
   const close = () => dispatch({ type: "close" });
-  const payees = payeesFor(data?.transactions ?? []);
-
   function start(payees: Payee[], remove: boolean) {
     dispatch({ type: "open", payees, remove });
   }
@@ -270,6 +275,34 @@ export function MonthView({
         () => dispatch({ type: "settled", request: attempt.request, failed: true }),
       );
   }
+  return { sheet, close, start, save };
+}
+
+export function MonthView({
+  data,
+  month,
+  today,
+  groupChoices,
+  onChangeMonth,
+  onSetPayeeGroup,
+  onEndRepeatingPayment,
+}: Props) {
+  const [filter, setFilter] = useState<GroupId | null | undefined>();
+  const [viewMonth, setViewMonth] = useState(month);
+  const payees = payeesFor(data?.transactions ?? []);
+  const { sheet, close, start, save } = usePayeeGroups(payees, onSetPayeeGroup);
+  const [pendingEnds, setPendingEnds] = useState<EndSave[]>([]);
+  const [endErrors, setEndErrors] = useState<EndSave[]>([]);
+  const request = useRef(0);
+  const id = useId();
+  if (viewMonth !== month) {
+    setViewMonth(month);
+    setFilter(undefined);
+    close();
+  }
+  const current = month === today.slice(0, 7);
+  const groupLabel = (group: GroupId | null) =>
+    groupChoices.find(({ id }) => id === group)?.label ?? "Not grouped";
   function endPayment(payment: RepeatingPaymentEnd) {
     const { counterparty, currency, lastPaidAt } = payment;
     const name = payeeKey(counterparty);
@@ -429,17 +462,9 @@ export function MonthView({
                 <ul className="records">
                   {bigPayments.map((transaction) => (
                     <li key={transaction._id}>
-                      <button
-                        type="button"
+                      <Link
                         className="transaction-row"
-                        onClick={() =>
-                          start(
-                            payees.filter(
-                              ({ name }) => name === payeeKey(transaction.counterparty),
-                            ),
-                            true,
-                          )
-                        }
+                        href={payeeHref(payeeKey(transaction.counterparty), month)}
                       >
                         <span className="record-copy">
                           <span className="payee-name">{transactionName(transaction)}</span>
@@ -453,7 +478,7 @@ export function MonthView({
                         <span className={`amount ${transaction.direction}`}>
                           {formatAmount(transaction)}
                         </span>
-                      </button>
+                      </Link>
                     </li>
                   ))}
                 </ul>
@@ -500,9 +525,9 @@ export function MonthView({
                         aria-hidden="true"
                       />
                       <span className="record-copy">
-                        <span className="payee-name">
+                        <Link className="payee-name" href={payeeHref(payment.name, month)}>
                           {displayName(payment.counterparty) || "No name provided"}
-                        </span>
+                        </Link>
                         <span className="muted">
                           {payment.nextDate < today ? "Expected" : "Next"}{" "}
                           <time dateTime={payment.nextDate}>
@@ -566,17 +591,9 @@ export function MonthView({
                   <ul className="records">
                     {day.transactions.map((transaction) => (
                       <li key={transaction._id}>
-                        <button
-                          type="button"
+                        <Link
                           className="transaction-row"
-                          onClick={() =>
-                            start(
-                              payees.filter(
-                                ({ name }) => name === payeeKey(transaction.counterparty),
-                              ),
-                              true,
-                            )
-                          }
+                          href={payeeHref(payeeKey(transaction.counterparty), month)}
                         >
                           <span className="record-copy">
                             <span className="payee-name">{transactionName(transaction)}</span>
@@ -594,7 +611,7 @@ export function MonthView({
                           <span className={`amount ${transaction.direction}`}>
                             {formatAmount(transaction)}
                           </span>
-                        </button>
+                        </Link>
                       </li>
                     ))}
                   </ul>
@@ -605,7 +622,13 @@ export function MonthView({
         </div>
       )}
       {sheet.open && (
-        <PayeeGroupSheet sheet={sheet} groupChoices={groupChoices} onClose={close} onSave={save} />
+        <PayeeGroupSheet
+          sheet={sheet}
+          groupChoices={groupChoices}
+          suggestions={data?.suggestions}
+          onClose={close}
+          onSave={save}
+        />
       )}
     </>
   );

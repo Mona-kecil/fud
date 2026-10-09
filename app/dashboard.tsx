@@ -7,6 +7,7 @@ import { api } from "../convex/_generated/api";
 import { groups } from "../convex/groups";
 import { MonthView } from "./month-view";
 import { TrendsView } from "./trends-view";
+import { PayeeView } from "./payee-view";
 import { jakartaDate, monthQueryArgs, shownMonth } from "./month";
 
 function RelativeTime({ timestamp }: { timestamp: number }) {
@@ -143,12 +144,33 @@ function OwnerTrendsView() {
   );
 }
 
+function OwnerPayeeView() {
+  const params = useSearchParams();
+  const [today, setToday] = useState(() => jakartaDate(Date.now()));
+  useEffect(() => {
+    const timer = setInterval(() => setToday(jakartaDate(Date.now())), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const name = params.get("name");
+  const validName = name !== null && name.trim().length > 0 && name.length <= 200;
+  const payee = useQuery(api.spending.payee, validName ? { name, today } : "skip");
+  const setPayeeGroup = useMutation(api.spending.setPayeeGroup);
+  return (
+    <PayeeView
+      key={name}
+      data={validName ? payee : null}
+      returnMonth={shownMonth(params.get("month"), today.slice(0, 7))}
+      onSetPayeeGroup={(counterparty, group) => setPayeeGroup({ counterparty, group })}
+    />
+  );
+}
+
 export function Dashboard({
   workosUserId,
   view = "month",
 }: {
   workosUserId: string;
-  view?: "month" | "trends";
+  view?: "month" | "trends" | "payee";
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const owner = useQuery(api.owner.get, isAuthenticated ? {} : "skip");
@@ -181,11 +203,21 @@ export function Dashboard({
         <Suspense
           fallback={
             <p className="empty" role="status">
-              {view === "trends" ? "Opening trends…" : "Opening this month…"}
+              {view === "trends"
+                ? "Opening trends…"
+                : view === "payee"
+                  ? "Opening this payee…"
+                  : "Opening this month…"}
             </p>
           }
         >
-          {view === "trends" ? <OwnerTrendsView /> : <OwnerView />}
+          {view === "trends" ? (
+            <OwnerTrendsView />
+          ) : view === "payee" ? (
+            <OwnerPayeeView />
+          ) : (
+            <OwnerView />
+          )}
         </Suspense>
       )}
     </main>

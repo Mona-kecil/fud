@@ -6,6 +6,7 @@ import {
   repeatingPayments,
   shiftMonth,
   summarizeMonth,
+  summarizePayee,
   summarizeTrends,
 } from "../convex/spendingRules";
 
@@ -29,6 +30,95 @@ const pair = (interval = 30, age = 2) => [
   transaction(asOf - age * day),
   transaction(asOf - (age + interval) * day),
 ];
+
+test("Payee stats net credits, count every Transaction, average only IDR debits, and use Jakarta dates", () => {
+  const rows = [
+    transaction("2026-08-31T17:00:00Z", 101),
+    transaction("2026-09-02T00:00:00+07:00", 200),
+    transaction("2026-10-01T16:59:59.999Z", 50, undefined, { direction: "credit" }),
+    transaction("2026-10-01T17:00:00Z", 9000, undefined, { currency: "USD" }),
+    transaction("2026-09-01T00:00:00+07:00", 1000, undefined, {
+      currency: "USD",
+      direction: "credit",
+    }),
+  ];
+  const original = structuredClone(rows);
+  const summary = summarizePayee(rows, "food", "2026-10-09");
+  expect(summary).toMatchObject({
+    spentMinor: 251,
+    count: 5,
+    averageDebitMinor: 151,
+    firstDate: "2026-09-01",
+    latestDate: "2026-10-02",
+    months: [
+      { month: "2026-09", amountMinor: 301 },
+      { month: "2026-10", amountMinor: -50 },
+    ],
+  });
+  expect(summary.transactions.map(({ occurredAt }) => occurredAt)).toEqual(
+    rows.map(({ occurredAt }) => occurredAt).sort((a, b) => b - a),
+  );
+  expect(rows).toEqual(original);
+});
+
+test("Payee bars span twelve months, clamp to its first Transaction, keep gaps and cut through today", () => {
+  const rows = [
+    transaction("2024-01-01T00:00:00+07:00", 999),
+    transaction("2025-10-31T16:59:59.999Z", 999),
+    transaction("2025-10-31T17:00:00Z", 100),
+    transaction("2026-10-09T23:59:59.999+07:00", 200),
+    transaction("2026-10-10T00:00:00+07:00", 999),
+  ];
+  const summary = summarizePayee(rows, null, "2026-10-09");
+  expect(summary.months.map(({ month }) => month)).toEqual(
+    Array.from({ length: 12 }, (_, index) => shiftMonth("2025-11", index)),
+  );
+  expect(summary.months[0].amountMinor).toBe(100);
+  expect(summary.months[1].amountMinor).toBe(0);
+  expect(summary.months.at(-1)?.amountMinor).toBe(200);
+  expect(summary.count).toBe(5);
+  expect(summarizePayee(rows.slice(-2), null, "2026-10-09").months).toEqual([
+    { month: "2026-10", amountMinor: 200 },
+  ]);
+});
+
+test("My accounts retains its IDR net in Payee stats and bars", () => {
+  const rows = [
+    transaction("2026-10-01T00:00:00+07:00", 1000),
+    transaction("2026-10-02T00:00:00+07:00", 300, undefined, { direction: "credit" }),
+  ];
+  expect(summarizePayee(rows, "own", "2026-10-09")).toMatchObject({
+    group: "own",
+    spentMinor: 700,
+    count: 2,
+    averageDebitMinor: 1000,
+    months: [{ month: "2026-10", amountMinor: 700 }],
+  });
+});
+
+test("an empty Payee or one without IDR debits has no average", () => {
+  expect(summarizePayee([], null, "2026-10-09")).toEqual({
+    today: "2026-10-09",
+    group: null,
+    spentMinor: 0,
+    count: 0,
+    averageDebitMinor: null,
+    firstDate: null,
+    latestDate: null,
+    months: [],
+    transactions: [],
+  });
+  expect(
+    summarizePayee(
+      [
+        transaction("2026-10-01T00:00:00+07:00", 100, undefined, { direction: "credit" }),
+        transaction("2026-10-02T00:00:00+07:00", 500, undefined, { currency: "EUR" }),
+      ],
+      null,
+      "2026-10-09",
+    ),
+  ).toMatchObject({ spentMinor: -100, count: 2, averageDebitMinor: null });
+});
 
 test.each(["debit", "credit"] as const)(
   "Big classification uses the same rule for %s",

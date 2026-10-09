@@ -79,6 +79,7 @@ const data: MonthData = {
   transactions: rows,
   ungroupedPayees: 1,
   earliestMonth: "2026-09",
+  suggestions: [],
 };
 const render = (month = "2026-10", value: MonthData | null | undefined = data) =>
   renderToStaticMarkup(
@@ -150,7 +151,10 @@ test.each(["2026-10", "2026-09"])(
     const html = render(month, { ...data, transactions: [...big, ...rows] });
     const section = html.match(/<section class="big-payments".*?<\/section>/)?.[0] ?? "";
     expect(section).toContain("Big payments");
-    expect(section.match(/<button type="button" class="transaction-row"/g)).toHaveLength(3);
+    expect(section.match(/<a class="transaction-row"/g)).toHaveLength(3);
+    expect(section).toContain(`href="/payee?name=FICTIONAL%20RENT&amp;month=${month}"`);
+    expect(section).toContain(`href="/payee?name=FICTIONAL%20FLIGHT&amp;month=${month}"`);
+    expect(section).toContain(`href="/payee?name=GRAB&amp;month=${month}"`);
     expect(section).toContain("Fictional Rent");
     expect(section).toContain("Fictional Flight");
     expect(section).toContain("North Gate → Fable House");

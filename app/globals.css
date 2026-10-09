@@ -270,6 +270,7 @@ h3 {
   padding: 18px 16px;
   width: 100%;
   text-align: left;
+  text-decoration: none;
 }
 .record-copy {
   min-width: 0;
@@ -279,6 +280,10 @@ h3 {
 .transaction-row > .amount {
   flex-shrink: 0;
   white-space: nowrap;
+}
+a.transaction-row:active,
+.repeating-row .payee-name:active {
+  background: var(--accent-soft);
 }
 .amount {
   font-size: 0.8rem;
@@ -567,6 +572,10 @@ button:active:not(:disabled),
 .repeating-row .payee-name {
   font-size: 0.8rem;
   margin-bottom: 2px;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
 }
 .end-repeating-payment {
   min-width: 44px;
@@ -795,6 +804,26 @@ button:active:not(:disabled),
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+.suggested-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 24px;
+  padding: 14px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  text-align: left;
+  font-size: 0.85rem;
+}
+.suggested-group + .group-choices {
+  margin-top: 12px;
+}
+.suggested-group:active {
+  background: var(--line);
+}
 .remove-group {
   color: var(--muted);
   min-height: 48px;
@@ -845,7 +874,8 @@ button:active:not(:disabled),
 @media (hover: hover) and (pointer: fine) {
   .month-bar button:hover:not(:disabled),
   .group-row:hover,
-  .transaction-row:hover,
+  a.transaction-row:hover,
+  .repeating-row .payee-name:hover,
   .group-choices button:hover,
   .sheet-close:hover,
   .bank-emails summary:hover {
@@ -913,6 +943,63 @@ button:active:not(:disabled),
 .trends-view {
   max-width: 720px;
   margin: 24px auto 0;
+}
+.payee-view {
+  max-width: 720px;
+  margin: 24px auto 0;
+}
+.payee-view nav .text-button {
+  padding-left: 0;
+  gap: 10px;
+}
+.payee-view h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  margin-top: 20px;
+}
+.payee-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 8px 0 28px;
+}
+.payee-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 16px;
+  margin: 24px 0 0;
+  font-size: 0.85rem;
+}
+.payee-stats dt {
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin-bottom: 8px;
+}
+.payee-stats dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.payee-months,
+.payee-transactions {
+  border-top: 1px solid var(--line);
+  margin-top: 32px;
+  padding-top: 28px;
+}
+.payee-months .trends-chart-scroll {
+  margin-top: 16px;
+}
+.payee-months > .muted {
+  font-size: 0.75rem;
+}
+.payee-transactions .day-heading h2 a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 .trends-view nav .text-button {
   padding-left: 0;

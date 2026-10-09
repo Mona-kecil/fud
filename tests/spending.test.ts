@@ -56,6 +56,140 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+test("payee returns null for signed-out, non-Owner, and an unset Owner", async () => {
+  const t = convexTest(schema, modules);
+  const args = { name: "LANTERN CAFE", today: "2026-10-09" };
+  await seed(t, [transaction("Lantern cafe", 100)]);
+  const owner = t.withIdentity({ subject: "user_owner" });
+  expect((await owner.query(api.spending.payee, args))!.count).toBe(1);
+  for (const client of [t, t.withIdentity({ subject: "user_intruder" })])
+    expect(await client.query(api.spending.payee, args)).toBeNull();
+  vi.stubEnv("OWNER_WORKOS_USER_ID", "");
+  expect(await owner.query(api.spending.payee, args)).toBeNull();
+});
+
+test.each(["", " \t\n", "X".repeat(201)])("payee rejects invalid name %j", async (name) => {
+  await expect(setup().query(api.spending.payee, { name, today: "2026-10-09" })).rejects.toThrow(
+    "1 to 200 characters",
+  );
+});
+
+test.each([
+  "bad",
+  "2026-10",
+  "2026-1-01",
+  "2026-00-01",
+  "2026-13-01",
+  "2026-10-00",
+  "2026-10-32",
+  "2026-02-29",
+  "2026-04-31",
+  "2026-10-01\n",
+])("payee rejects malformed today %j", async (today) => {
+  await expect(setup().query(api.spending.payee, { name: "LANTERN CAFE", today })).rejects.toThrow(
+    "YYYY-MM-DD",
+  );
+});
+
+test("payee accepts the name limit and a leap date and handles a missing Payee", async () => {
+  expect(
+    await setup().query(api.spending.payee, { name: "X".repeat(200), today: "2024-02-29" }),
+  ).toMatchObject({
+    name: "X".repeat(200),
+    count: 0,
+    suggestedGroup: null,
+    transactions: [],
+    months: [],
+  });
+});
+
+test("payee reads all history for one key, normalizes counterparties, and keeps foreign and credit rows", async () => {
+  const t = setup();
+  const rows = await seed(t, [
+    transaction("Lantern cafe", 100, "2024-01-01T00:00:00+07:00"),
+    transaction(" LANTERN\t  CAFE ", 200, "2026-10-01T00:00:00+07:00"),
+    transaction("lantern Cafe", 50, "2026-10-02T00:00:00+07:00", { direction: "credit" }),
+    transaction("LANTERN CAFE", 999, "2026-10-03T00:00:00+07:00", { currency: "USD" }),
+    transaction("Maple market", 999),
+  ]);
+  const args = { name: "LANTERN CAFE", today: "2026-10-09" };
+  const payee = (await t.query(api.spending.payee, args))!;
+  expect(payee.transactions).toEqual(
+    rows
+      .slice(0, 4)
+      .reverse()
+      .map((row) => ({ ...row, group: null, big: false })),
+  );
+  expect(payee).toMatchObject({
+    name: "LANTERN CAFE",
+    counterparty: "LANTERN CAFE",
+    group: null,
+    spentMinor: 250,
+    count: 4,
+    averageDebitMinor: 150,
+    firstDate: "2024-01-01",
+    latestDate: "2026-10-03",
+    suggestedGroup: "food",
+  });
+  expect(payee.months).toHaveLength(12);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Lantern cafe", group: "own" });
+  expect(await t.query(api.spending.payee, args)).toMatchObject({
+    group: "own",
+    spentMinor: 250,
+    suggestedGroup: null,
+  });
+});
+
+test("payee collapses GRAB booking codes and shares receipt trip matching with month", async () => {
+  const t = setup();
+  const { email, receipt } = grabFixtures[0];
+  await t.mutation(internal.inboundEmails.receive, { email });
+  await seed(t, [
+    transaction(`gRaB* ${receipt.bookingCode}`, receipt.amountMinor),
+    transaction(" GRAB* A-FICTOTHER ", 100, "2026-10-01T00:00:00+07:00"),
+    transaction("Lantern cafe", 999),
+  ]);
+  const payee = (await t.query(api.spending.payee, { name: "GRAB", today: "2026-10-09" }))!;
+  const month = (await t.query(api.spending.month, { month: "2026-10" }))!;
+  expect(payee.transactions).toHaveLength(2);
+  expect(payee.transactions).toEqual(
+    month.transactions.filter(({ counterparty }) => payeeKey(counterparty) === "GRAB"),
+  );
+  expect(payee.transactions[0].trip).toEqual({ kind: "ride", from: receipt.from, to: receipt.to });
+  expect(payee.transactions[1]).not.toHaveProperty("trip");
+  expect(payee.suggestedGroup).toBe("transport");
+});
+
+test("month suggests Groups for distinct Not grouped Payees in the shown month only", async () => {
+  const t = setup();
+  await seed(t, [
+    transaction("Lantern cafe", 100),
+    transaction(" LANTERN  CAFE ", 200),
+    transaction("Maple apotek", 300),
+    transaction("Birch market", 400),
+    transaction("Willow hotel", 500),
+    transaction("Cedar kopi", 600, "2026-09-01T00:00:00+07:00"),
+    transaction("Birch north", 700, "2026-09-01T00:00:00+07:00"),
+    transaction("Elm gallery", 800),
+  ]);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Maple apotek", group: "health" });
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Willow hotel", group: "own" });
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Birch north", group: "shopping" });
+  expect((await t.query(api.spending.month, { month: "2026-10" }))!.suggestions).toEqual([
+    { name: "LANTERN CAFE", group: "food" },
+    { name: "BIRCH MARKET", group: "shopping" },
+  ]);
+  expect((await t.query(api.spending.month, { month: "2026-09" }))!.suggestions).toEqual([
+    { name: "CEDAR KOPI", group: "food" },
+  ]);
+  expect(
+    (await t.query(api.spending.payee, { name: "BIRCH MARKET", today: "2026-10-09" }))!
+      .suggestedGroup,
+  ).toBe("shopping");
+  const payees = await t.run((ctx) => ctx.db.query("payees").collect());
+  expect(payees).toHaveLength(3);
+});
+
 test("month returns the Everyday and Big split, Big flags, and Everyday normal and Pace", async () => {
   const t = setup();
   await seed(t, [
@@ -500,6 +634,7 @@ test("an empty record has no earliest month, groups, or normal amount", async ()
     normalMinor: null,
     pace: { everydayMinor: Array(31).fill(0), normalMinor: null },
     repeating: [],
+    suggestions: [],
     groups: [],
     transactions: [],
     ungroupedPayees: 0,
@@ -523,6 +658,7 @@ test("Jakarta boundaries include local midnight and exclude the next month's mid
     normalMinor: null,
     pace: { everydayMinor: [...Array(30).fill(50), 90], normalMinor: null },
     repeating: [],
+    suggestions: [],
     groups: [{ group: null, amountMinor: 90, count: 3 }],
     transactions: [rows[3], rows[2], rows[1]].map((row) => ({ ...row, big: false, group: null })),
     ungroupedPayees: 1,
@@ -535,6 +671,7 @@ test("Jakarta boundaries include local midnight and exclude the next month's mid
     normalMinor: null,
     pace: { everydayMinor: [50], normalMinor: null },
     repeating: [],
+    suggestions: [],
     groups: [{ group: null, amountMinor: 50, count: 2 }],
     transactions: [rows[2], rows[1]].map((row) => ({ ...row, big: false, group: null })),
     ungroupedPayees: 1,
@@ -584,6 +721,7 @@ test("Spent nets refunds, excludes own, keeps foreign rows and counts distinct u
     normalMinor: null,
     pace: { everydayMinor: [10600], normalMinor: null },
     repeating: [],
+    suggestions: [],
     groups: [
       { group: "own", amountMinor: 4000, count: 2 },
       { group: "food", amountMinor: 700, count: 2 },
@@ -681,6 +819,7 @@ test("setting a Group upserts one key, changes all matching Transactions, and nu
     normalMinor: null,
     pace: { everydayMinor: Array(31).fill(0), normalMinor: null },
     repeating: [],
+    suggestions: [],
     groups: [{ group: "own", amountMinor: 300, count: 2 }],
     transactions: rows.map((row) => ({ ...row, big: false, group: "own" })),
     ungroupedPayees: 0,
@@ -690,6 +829,7 @@ test("setting a Group upserts one key, changes all matching Transactions, and nu
   expect(await payees()).toEqual([]);
   expect(await t.query(api.spending.month, { month: "2026-10" })).toEqual({
     ...own,
+    suggestions: [{ name: "GRAB", group: "transport" }],
     spentMinor: 300,
     everydayMinor: 300,
     bigMinor: 0,

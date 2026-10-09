@@ -43,6 +43,12 @@ A counterparty whose merchant name trims leading and trailing whitespace and col
 **Group**:
 One of the ordered spending groups in `convex/groups.ts`. A Payee has at most one Group. My accounts appears apart from spending.
 
+**Payee page**:
+The record for one Payee at `/payee?name=<Payee key>&month=YYYY-MM`. Month rows, Big Payments, and Repeating Payment names open it. It shows the Group, all Transactions, IDR net Spent, payment count, average IDR debit, and first and latest Jakarta payment dates. My accounts shows IDR net as not counted. Monthly bars span up to twelve months through today, with no month before this Payee's first Transaction. Change opens the Group sheet. Each Transaction month links to its month screen; the back link returns to the month in the URL.
+
+**Group Suggestion**:
+A Group fud proposes for a Not grouped Payee. The Owner confirms it; fud never assigns a Group by itself. Grouped Payees with shared words cast one vote each, excluding My accounts and generic, short, or digit-bearing words. A sole winning Group takes precedence. A tie or no votes falls through to merchant keywords; the first matching keyword in the Payee key wins. The Group sheet shows the suggestion above the ordered Group choices.
+
 **Spent**:
 IDR debits minus IDR credits, excluding Payees in My accounts. Everyday plus Big Payments equals Spent. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta.
 

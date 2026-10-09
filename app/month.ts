@@ -77,8 +77,14 @@ export type MonthData = {
   transactions: MonthTransaction[];
   ungroupedPayees: number;
   earliestMonth: string | null;
+  suggestions: GroupSuggestion[];
 };
+export type GroupSuggestion = { name: string; group: GroupId };
 export type TrendsData = ReturnType<typeof summarizeTrends>;
+
+export function payeeHref(name: string, month: string) {
+  return `/payee?name=${encodeURIComponent(name)}&month=${month}`;
+}
 
 export const monthLabel = (month: string, year = true) =>
   new Intl.DateTimeFormat("en", {

@@ -357,6 +357,7 @@ describe("every public query and mutation enforces the Owner gate", () => {
                 normalMinor: null,
               },
               repeating: [],
+              suggestions: [],
               groups: [{ group: null, amountMinor: 0, count: 1 }],
               transactions: [{ ...seeded.transaction, group: null, big: false }],
               ungroupedPayees: 1,
@@ -365,6 +366,12 @@ describe("every public query and mutation enforces the Owner gate", () => {
           : null,
       );
       const trends = await client.query(api.spending.trends, { today: `${month}-01` });
+      const payee = await client.query(api.spending.payee, {
+        name: "TEST SHOP",
+        today: `${month}-01`,
+      });
+      if (owner) expect(payee).not.toBeNull();
+      else expect(payee).toBeNull();
       if (owner) expect(trends).not.toBeNull();
       else expect(trends).toBeNull();
       const change = () =>

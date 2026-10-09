@@ -33,6 +33,16 @@ export function daysInMonth(month: string) {
   return (monthEnd(month) - monthStart(month)) / dayLength;
 }
 
+export function validateToday(today: string) {
+  if (
+    today.length !== 10 ||
+    !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(today) ||
+    Number(today.slice(8, 10)) > daysInMonth(today.slice(0, 7))
+  ) {
+    throw new Error("Use a valid date in YYYY-MM-DD form.");
+  }
+}
+
 type Amount = {
   amountMinor: number;
   currency: string;
@@ -236,28 +246,77 @@ export function summarizeMonth<T extends Transaction>(
   };
 }
 
+function earliestTransactionMonth(transactions: readonly Transaction[]) {
+  return transactions.reduce<string | null>((earliest, transaction) => {
+    const month = jakartaDate(transaction.occurredAt).slice(0, 7);
+    return earliest === null || month < earliest ? month : earliest;
+  }, null);
+}
+
+function monthlyWindow(today: string, earliestMonth: string | null) {
+  const windowStart = shiftMonth(today.slice(0, 7), -11);
+  const startMonth =
+    earliestMonth === null ? null : earliestMonth > windowStart ? earliestMonth : windowStart;
+  return Array.from({ length: 12 }, (_, index) => shiftMonth(windowStart, index)).filter(
+    (month) => startMonth !== null && month >= startMonth,
+  );
+}
+
+export function summarizePayee<T extends Transaction>(
+  transactions: readonly T[],
+  group: GroupId | null,
+  today: string,
+) {
+  const sorted = [...transactions].sort((a, b) => b.occurredAt - a.occurredAt);
+  const debits = sorted.filter(
+    ({ currency, direction }) => currency === "IDR" && direction === "debit",
+  );
+  const months = monthlyWindow(today, earliestTransactionMonth(sorted)).map((month) => ({
+    month,
+    amountMinor: 0,
+  }));
+  const monthIndexes = new Map(months.map(({ month }, index) => [month, index]));
+  const cutoff = monthEnd(today.slice(0, 7), Number(today.slice(8, 10)));
+  for (const transaction of sorted) {
+    const index = monthIndexes.get(jakartaDate(transaction.occurredAt).slice(0, 7));
+    if (index !== undefined && transaction.occurredAt < cutoff) {
+      months[index].amountMinor += netMinor(transaction);
+    }
+  }
+  return {
+    today,
+    group,
+    spentMinor: sorted.reduce((sum, transaction) => sum + netMinor(transaction), 0),
+    count: sorted.length,
+    averageDebitMinor:
+      debits.length === 0
+        ? null
+        : Math.round(debits.reduce((sum, { amountMinor }) => sum + amountMinor, 0) / debits.length),
+    firstDate: sorted.length === 0 ? null : jakartaDate(sorted.at(-1)!.occurredAt),
+    latestDate: sorted.length === 0 ? null : jakartaDate(sorted[0].occurredAt),
+    months,
+    transactions: sorted.map((transaction) => ({
+      ...transaction,
+      group,
+      big: isBigPayment({ ...transaction, group }),
+    })),
+  };
+}
+
 export function summarizeTrends(
   transactions: readonly Transaction[],
   payees: ReadonlyMap<string, GroupId>,
   today: string,
-  earliestMonth: string | null = transactions.reduce<string | null>((earliest, transaction) => {
-    const month = jakartaDate(transaction.occurredAt).slice(0, 7);
-    return earliest === null || month < earliest ? month : earliest;
-  }, null),
+  earliestMonth: string | null = earliestTransactionMonth(transactions),
 ) {
   const currentMonth = today.slice(0, 7);
-  const windowStart = shiftMonth(currentMonth, -11);
-  const startMonth =
-    earliestMonth === null ? null : earliestMonth > windowStart ? earliestMonth : windowStart;
-  const months = Array.from({ length: 12 }, (_, index) => shiftMonth(windowStart, index))
-    .filter((month) => startMonth !== null && month >= startMonth)
-    .map((month) => ({
-      month,
-      spentMinor: 0,
-      everydayMinor: 0,
-      bigMinor: 0,
-      partial: month === currentMonth,
-    }));
+  const months = monthlyWindow(today, earliestMonth).map((month) => ({
+    month,
+    spentMinor: 0,
+    everydayMinor: 0,
+    bigMinor: 0,
+    partial: month === currentMonth,
+  }));
   const monthIndexes = new Map(months.map(({ month }, index) => [month, index]));
   const groupAmounts = new Map<GroupId | null, number[]>();
   const qualifyingMonths = new Set<string>();

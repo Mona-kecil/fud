@@ -1,11 +1,11 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type QueryCtx } from "./_generated/server";
+import { suggestGroup } from "./groupSuggestion";
 import { groupValidator } from "./groups";
 import { isOwner } from "./owner";
 import { payeeKey } from "./payee";
-import { grabBookingCode, grabTrip } from "./grab";
+import { grabBookingCode, grabTrip, type GrabTrip } from "./grab";
 import {
-  daysInMonth,
   isMonth,
   jakartaDate,
   monthEnd,
@@ -13,8 +13,44 @@ import {
   repeatingPayments,
   shiftMonth,
   summarizeMonth,
+  summarizePayee,
   summarizeTrends,
+  validateToday,
 } from "./spendingRules";
+
+async function withGrabTrips<
+  T extends {
+    counterparty: string;
+    amountMinor: number;
+    currency: string;
+  },
+>(ctx: QueryCtx, transactions: T[]): Promise<(T & { trip?: GrabTrip })[]> {
+  const bookingCodes = new Set(
+    transactions.flatMap(({ counterparty }) => {
+      const code = grabBookingCode(counterparty);
+      return code ? [code] : [];
+    }),
+  );
+  const receipts = new Map(
+    await Promise.all(
+      [...bookingCodes].map(
+        async (code) =>
+          [
+            code,
+            await ctx.db
+              .query("grabReceipts")
+              .withIndex("by_bookingCode", (q) => q.eq("bookingCode", code))
+              .collect(),
+          ] as const,
+      ),
+    ),
+  );
+  return transactions.map((transaction) => {
+    const code = grabBookingCode(transaction.counterparty);
+    const trip = grabTrip(transaction, code ? (receipts.get(code) ?? []) : []);
+    return trip ? { ...transaction, trip } : transaction;
+  });
+}
 
 export const month = query({
   args: { month: v.string(), throughDay: v.optional(v.number()) },
@@ -47,32 +83,17 @@ export const month = query({
       .order("asc")
       .first();
     const summary = summarizeMonth(transactions, payeeMap, args.month, args.throughDay);
-    const bookingCodes = new Set(
-      summary.transactions.flatMap((transaction) => {
-        const code = grabBookingCode(transaction.counterparty);
-        return code ? [code] : [];
-      }),
-    );
-    const receipts = new Map(
-      await Promise.all(
-        [...bookingCodes].map(
-          async (code) =>
-            [
-              code,
-              await ctx.db
-                .query("grabReceipts")
-                .withIndex("by_bookingCode", (q) => q.eq("bookingCode", code))
-                .collect(),
-            ] as const,
-        ),
-      ),
+    const ungrouped = new Set(
+      summary.transactions
+        .filter(({ group }) => group === null)
+        .map(({ counterparty }) => payeeKey(counterparty)),
     );
     return {
       ...summary,
-      transactions: summary.transactions.map((transaction) => {
-        const code = grabBookingCode(transaction.counterparty);
-        const trip = grabTrip(transaction, code ? (receipts.get(code) ?? []) : []);
-        return trip ? { ...transaction, trip } : transaction;
+      transactions: await withGrabTrips(ctx, summary.transactions),
+      suggestions: [...ungrouped].flatMap((name) => {
+        const group = suggestGroup(name, payeeMap);
+        return group === null ? [] : [{ name, group }];
       }),
       repeating: repeatingPayments(
         transactions,
@@ -85,16 +106,34 @@ export const month = query({
   },
 });
 
+export const payee = query({
+  args: { name: v.string(), today: v.string() },
+  handler: async (ctx, { name, today }) => {
+    if (name.trim().length === 0 || name.length > 200) {
+      throw new Error("Use a Payee name from 1 to 200 characters.");
+    }
+    validateToday(today);
+    if (!(await isOwner(ctx))) return null;
+    const transactions = (
+      await ctx.db.query("transactions").withIndex("by_occurredAt").order("desc").collect()
+    ).filter(({ counterparty }) => payeeKey(counterparty) === name);
+    const payees = await ctx.db.query("payees").collect();
+    const payeeMap = new Map(payees.map(({ name, group }) => [name, group]));
+    const summary = summarizePayee(transactions, payeeMap.get(name) ?? null, today);
+    return {
+      ...summary,
+      name,
+      counterparty: summary.transactions[0]?.counterparty ?? name,
+      suggestedGroup: suggestGroup(name, payeeMap),
+      transactions: await withGrabTrips(ctx, summary.transactions),
+    };
+  },
+});
+
 export const trends = query({
   args: { today: v.string() },
   handler: async (ctx, { today }) => {
-    if (
-      today.length !== 10 ||
-      !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(today) ||
-      Number(today.slice(8, 10)) > daysInMonth(today.slice(0, 7))
-    ) {
-      throw new Error("Use a valid date in YYYY-MM-DD form.");
-    }
+    validateToday(today);
     if (!(await isOwner(ctx))) return null;
     const currentMonth = today.slice(0, 7);
     const oldest = await ctx.db
