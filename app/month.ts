@@ -78,7 +78,9 @@ export type MonthData = {
   ungroupedPayees: number;
   earliestMonth: string | null;
   suggestions: GroupSuggestion[];
+  against: Against[];
 };
+export type Against = { group: GroupId | null; amountMinor: number; usualMinor: number | null };
 export type GroupSuggestion = { name: string; group: GroupId };
 export type TrendsData = ReturnType<typeof summarizeTrends>;
 

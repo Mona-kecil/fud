@@ -1,37 +1,28 @@
+import { Slip } from "./nota/paper";
+import styles from "./nota/nota.module.css";
+
 export function SignedOutView() {
   return (
-    <main className="landing shell">
-      <header className="brand">
-        <span className="wordmark">
-          fud<span>.</span>
-        </span>
-        <span>Financial Buddy</span>
-      </header>
-      <div className="welcome">
-        <div className="paper-art" aria-hidden="true">
-          <div className="paper-back" />
-          <div className="paper-front">
-            <span className="paper-symbol">↗</span>
-            <span className="paper-line" />
-            <span className="paper-line short" />
-            <span className="paper-check">✓</span>
-          </div>
-        </div>
-        <p className="eyebrow">A place for your money</p>
-        <h1>
-          Your money.
-          <br />
-          One place.
-        </h1>
-        <p className="pitch">See your spending and income from bank emails.</p>
-        <a className="button" href="/sign-in">
-          <span aria-hidden="true" className="google-g">
-            G
-          </span>
-          Continue with Google<span aria-hidden="true">↗</span>
-        </a>
+    <main className={`${styles.theme} ${styles.root}`}>
+      <div className={styles.gate}>
+        <p className={styles.wordmark}>fud</p>
+        <Slip>
+          <h1 className={styles.screenTitle} style={{ margin: "0 0 8px" }}>
+            Your money.
+            <br />
+            One place.
+          </h1>
+          <p className={styles.empty} style={{ margin: "0 0 18px" }}>
+            fud reads your bank emails and prints each month on one slip.
+          </p>
+          <a className={styles.button} href="/sign-in">
+            Continue with Google
+          </a>
+        </Slip>
+        <p className={styles.rowSub} style={{ margin: "0 4px" }}>
+          Just for you. A record of money in and money out.
+        </p>
       </div>
-      <footer className="landing-footer">Just for you. A record of money in and money out.</footer>
     </main>
   );
 }

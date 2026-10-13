@@ -1,0 +1,185 @@
+"use client";
+
+import { formatUnsignedAmount } from "../money";
+import { dayLabel, type Against } from "../month";
+import { standing } from "../standing";
+import { cx, groupLabel, ink, useMonth, useNota, type View } from "./context";
+import { BlocksIcon, TallyIcon } from "./icons";
+import { Mosaic } from "./mosaic";
+import { Dot, Rolling, Sign, Slip } from "./paper";
+import styles from "./nota.module.css";
+
+/** One Group against its usual: the bar is this month, the tick is where a usual month stood. */
+export function AgainstRow({
+  row,
+  top,
+  pressed,
+  usualLabel = "usual",
+  onClick,
+  children,
+}: {
+  row: Against;
+  top: number;
+  pressed?: boolean;
+  usualLabel?: string;
+  onClick: () => void;
+  children?: React.ReactNode;
+}) {
+  const { text, level } = standing(row.amountMinor, row.usualMinor);
+  return (
+    <button
+      className={cx(styles.row, styles.againstRow)}
+      style={ink(row.group)}
+      aria-pressed={pressed}
+      onClick={onClick}
+    >
+      <span className={styles.rowText}>
+        <span className={styles.line}>
+          <Dot group={row.group} />
+          <span className={styles.name}>{groupLabel(row.group)}</span>
+          <Sign level={level} />
+          <span className={styles.leader} />
+          <Rolling value={row.amountMinor} className={styles.amount} />
+        </span>
+        <span className={styles.againstTrack} aria-hidden="true">
+          <span
+            className={styles.againstBar}
+            style={{ width: `${(Math.max(0, row.amountMinor) / top) * 100}%` }}
+          />
+          {!!row.usualMinor && (
+            <span
+              className={styles.againstTick}
+              style={{ left: `${(row.usualMinor / top) * 100}%` }}
+            />
+          )}
+        </span>
+        <span className={cx(styles.rowSub, styles.againstSub)}>
+          <span className={styles.level} data-level={level ?? undefined}>
+            {text}
+          </span>
+          {!!row.usualMinor && (
+            <span className={styles.num}>
+              {usualLabel} {formatUnsignedAmount(row.usualMinor)}
+            </span>
+          )}
+        </span>
+        {children}
+      </span>
+    </button>
+  );
+}
+
+const choices: { id: View; label: string; Icon: () => React.ReactNode }[] = [
+  { id: "tally", label: "Usual", Icon: TallyIcon },
+  { id: "blocks", label: "Blocks", Icon: BlocksIcon },
+];
+
+/** A two-way switch whose thumb slides, so the change reads as one control moving. */
+export function ViewSwitch() {
+  const { view, setView } = useNota();
+  return (
+    <div className={styles.segment} role="radiogroup" aria-label="Show Groups as" data-view={view}>
+      <span className={styles.segmentThumb} aria-hidden="true" />
+      {choices.map(({ id, label, Icon }) => (
+        <button
+          key={id}
+          role="radio"
+          aria-checked={view === id}
+          className={styles.segmentItem}
+          onClick={() => setView(id)}
+        >
+          <Icon />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Each sign carries its own label, so the key only serves the eye.
+function SignKey() {
+  return (
+    <span className={styles.signKey} aria-hidden="true">
+      <span>
+        <Sign level="above" />
+        Above usual
+      </span>
+      <span>
+        <Sign level="far" />
+        Far above
+      </span>
+    </span>
+  );
+}
+
+function OwnLine() {
+  const own = useMonth().groups.find(({ group }) => group === "own");
+  if (!own) return null;
+  return (
+    <p className={cx(styles.rowSub, styles.ownLine)}>
+      <Dot group="own" />
+      My accounts moved <span className={styles.num}>{formatUnsignedAmount(own.amountMinor)}</span>.
+      Not in Spent.
+    </p>
+  );
+}
+
+function TallyRows() {
+  const { filter, showGroup } = useNota();
+  const rows = useMonth()
+    .against.filter(({ amountMinor, usualMinor }) => amountMinor > 0 || !!usualMinor)
+    .sort((a, b) => (a.group === null ? 1 : b.group === null ? -1 : b.amountMinor - a.amountMinor));
+  const top = Math.max(
+    1,
+    ...rows.flatMap(({ amountMinor, usualMinor }) => [amountMinor, usualMinor ?? 0]),
+  );
+  if (rows.length === 0) return <p className={styles.empty}>No spending this month.</p>;
+  return rows.map((row) => (
+    <AgainstRow
+      key={row.group ?? "none"}
+      row={row}
+      top={top}
+      pressed={filter === row.group}
+      onClick={() => showGroup(filter === row.group ? undefined : row.group)}
+    />
+  ));
+}
+
+export function WhereSlip() {
+  const { live, view, filter, showGroup } = useNota();
+  const data = useMonth();
+  const { month, currentMonth, today } = live;
+  const current = month === currentMonth;
+  const note =
+    view === "blocks" ? (
+      <>
+        Share of <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span> Spent
+      </>
+    ) : current ? (
+      `Against usual by ${dayLabel(today, false)}`
+    ) : (
+      "Against a usual month"
+    );
+  return (
+    <Slip>
+      <header className={styles.slipHead} style={{ alignItems: "center", marginBottom: 0 }}>
+        <h2 className={styles.slipTitle}>Groups</h2>
+        <ViewSwitch />
+      </header>
+      <div className={styles.whereNote}>
+        <span>{note}</span>
+        {filter !== undefined ? (
+          <button className={styles.chip} onClick={() => showGroup(undefined)}>
+            Show all
+          </button>
+        ) : (
+          <SignKey />
+        )}
+      </div>
+      <div key={view} className={styles.swap}>
+        {view === "blocks" ? <Mosaic groups={data.groups} against={data.against} /> : <TallyRows />}
+      </div>
+      <OwnLine />
+    </Slip>
+  );
+}

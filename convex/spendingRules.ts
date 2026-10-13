@@ -367,3 +367,19 @@ export function summarizeTrends(
       }),
   };
 }
+
+export function groupsAgainstUsual(
+  transactions: readonly Transaction[],
+  payees: ReadonlyMap<string, GroupId>,
+  month: string,
+  throughDay?: number,
+): { group: GroupId | null; amountMinor: number; usualMinor: number | null }[] {
+  const day = Math.min(throughDay ?? daysInMonth(month), daysInMonth(month));
+  const start = monthStart(shiftMonth(month, -6));
+  const end = monthEnd(month, day);
+  const window = transactions.filter(({ occurredAt }) => occurredAt >= start && occurredAt < end);
+  const today = `${month}-${String(day).padStart(2, "0")}`;
+  return summarizeTrends(window, payees, today)
+    .groups.filter(({ amountMinor, usualMinor }) => amountMinor !== 0 || usualMinor !== null)
+    .map(({ group, amountMinor, usualMinor }) => ({ group, amountMinor, usualMinor }));
+}

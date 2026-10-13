@@ -6,6 +6,7 @@ import { isOwner } from "./owner";
 import { payeeKey } from "./payee";
 import { grabBookingCode, grabTrip, type GrabTrip } from "./grab";
 import {
+  groupsAgainstUsual,
   isMonth,
   jakartaDate,
   monthEnd,
@@ -90,6 +91,7 @@ export const month = query({
     );
     return {
       ...summary,
+      against: groupsAgainstUsual(transactions, payeeMap, args.month, args.throughDay),
       transactions: await withGrabTrips(ctx, summary.transactions),
       suggestions: [...ungrouped].flatMap((name) => {
         const group = suggestGroup(name, payeeMap);

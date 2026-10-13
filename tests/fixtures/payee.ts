@@ -1,4 +1,4 @@
-import type { PayeeData } from "../../app/payee-view";
+import type { PayeeData } from "../../app/nota/context";
 import type { Doc, Id } from "../../convex/_generated/dataModel";
 import type { GroupId } from "../../convex/groups";
 import { summarizePayee } from "../../convex/spendingRules";

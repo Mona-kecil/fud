@@ -4,7 +4,7 @@ import {
   paceSelectionReducer,
   type PaceSelectionEvent,
   type PaceSelectionState,
-} from "../app/pace-chart";
+} from "../app/pace";
 
 const down = (pointerId = 1, day = 9): Extract<PaceSelectionEvent, { type: "pointer-down" }> => ({
   type: "pointer-down",

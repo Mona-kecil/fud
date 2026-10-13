@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { groups, type GroupId } from "../convex/groups";
 import {
+  groupsAgainstUsual,
   isBigPayment,
   monthEnd,
   repeatingPayments,
@@ -30,6 +31,158 @@ const pair = (interval = 30, age = 2) => [
   transaction(asOf - age * day),
   transaction(asOf - (age + interval) * day),
 ];
+
+test("Against a past month uses each prior month in full and limits history to six months", () => {
+  const rows = [
+    transaction("2025-07-01T00:00:00+07:00", 99999),
+    transaction("2025-10-30T23:59:59.999+07:00", 110),
+    transaction("2025-11-30T23:59:59.999+07:00", 220),
+    transaction("2025-12-31T23:59:59.999+07:00", 330),
+    transaction("2026-01-31T23:59:59.999+07:00", 440),
+    transaction("2026-02-28T23:59:59.999+07:00", 550),
+    transaction("2026-03-01T00:00:00+07:00", 99999),
+  ];
+  expect(groupsAgainstUsual(rows, payees, "2026-02")).toEqual([
+    { group: null, amountMinor: 550, usualMinor: 275 },
+  ]);
+});
+
+test.each([
+  ["2026", "2025", "28"],
+  ["2024", "2023", "29"],
+])("Against day N caps the comparison at February %s's last day", (year, previousYear, lastDay) => {
+  const rows = [
+    transaction(`${previousYear}-12-30T23:59:59.999+07:00`, 300),
+    transaction(`${previousYear}-12-31T00:00:00+07:00`, 3000),
+    transaction(`${year}-01-30T23:59:59.999+07:00`, 100),
+    transaction(`${year}-01-31T00:00:00+07:00`, 1000),
+    transaction(`${year}-02-${lastDay}T23:59:59.999+07:00`, 200),
+    transaction(`${year}-03-30T16:59:59.999Z`, 400),
+    transaction(`${year}-03-30T17:00:00Z`, 99999),
+  ];
+  expect(groupsAgainstUsual(rows, payees, `${year}-03`, 30)).toEqual([
+    { group: null, amountMinor: 400, usualMinor: 200 },
+  ]);
+  expect(groupsAgainstUsual(rows, payees, `${year}-03`, 31)).toEqual([
+    { group: null, amountMinor: 100399, usualMinor: 1100 },
+  ]);
+});
+
+test("Against needs three counted prior months for a usual", () => {
+  const rows = [
+    transaction("2026-07-01T00:00:00+07:00", 100),
+    transaction("2026-08-01T00:00:00+07:00", 300),
+    transaction("2026-10-01T00:00:00+07:00", 200),
+  ];
+  expect(groupsAgainstUsual(rows, payees, "2026-10", 9)).toEqual([
+    { group: null, amountMinor: 200, usualMinor: null },
+  ]);
+  expect(groupsAgainstUsual(rows.slice(0, 2), payees, "2026-10", 9)).toEqual([]);
+});
+
+test("Against counts months without the Group as zero, including own and foreign-only months", () => {
+  const rows = [
+    transaction("2026-07-01T00:00:00+07:00", 100, "Fictional cafe"),
+    transaction("2026-08-01T00:00:00+07:00", 300, "Fictional cafe"),
+    transaction("2026-09-20T00:00:00+07:00", 9999, "Fictional account"),
+    transaction("2026-10-01T00:00:00+07:00", 200, "Fictional cafe"),
+  ];
+  const map = new Map<string, GroupId>([
+    ["FICTIONAL CAFE", "food"],
+    ["FICTIONAL ACCOUNT", "own"],
+  ]);
+  const expected = [{ group: "food", amountMinor: 200, usualMinor: 100 }];
+  expect(groupsAgainstUsual(rows, map, "2026-10", 9)).toEqual(expected);
+  expect(
+    groupsAgainstUsual(
+      rows.map((row) =>
+        row.counterparty === "Fictional account" ? { ...row, currency: "USD" } : row,
+      ),
+      map,
+      "2026-10",
+      9,
+    ),
+  ).toEqual(expected);
+});
+
+test("Against excludes own and foreign Spent, nets credits, follows Group order, and puts Not grouped last", () => {
+  const rows = [
+    transaction("2026-10-01T00:00:00+07:00", 9999),
+    transaction("2026-10-01T00:00:00+07:00", 500, "Fictional rent"),
+    transaction("2026-10-01T00:00:00+07:00", 100, "Fictional cafe"),
+    transaction("2026-10-01T00:00:00+07:00", 30, " fictional   CAFE ", { direction: "credit" }),
+    transaction("2026-10-01T00:00:00+07:00", 99999, "Fictional account"),
+    transaction("2026-10-01T00:00:00+07:00", 99999, "Fictional foreign", { currency: "USD" }),
+  ];
+  const map = new Map<string, GroupId>([
+    ["FICTIONAL RENT", "rent"],
+    ["FICTIONAL CAFE", "food"],
+    ["FICTIONAL ACCOUNT", "own"],
+    ["FICTIONAL FOREIGN", "travel"],
+  ]);
+  const originalRows = structuredClone(rows);
+  const originalMap = new Map(map);
+  expect(groupsAgainstUsual(rows, map, "2026-10", 9)).toEqual([
+    { group: "food", amountMinor: 70, usualMinor: null },
+    { group: "rent", amountMinor: 500, usualMinor: null },
+    { group: null, amountMinor: 9999, usualMinor: null },
+  ]);
+  expect(rows).toEqual(originalRows);
+  expect(map).toEqual(originalMap);
+});
+
+test("Against includes a usual without current Spent and leaves out Groups with neither", () => {
+  const rows = [
+    ...["07", "08", "09"].map((month, index) =>
+      transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 100, "Fictional rent"),
+    ),
+    transaction("2026-07-20T00:00:00+07:00", 100, "Fictional cafe"),
+    transaction("2026-10-01T00:00:00+07:00", 500, "Fictional foreign", { currency: "USD" }),
+  ];
+  const map = new Map<string, GroupId>([
+    ["FICTIONAL CAFE", "food"],
+    ["FICTIONAL RENT", "rent"],
+    ["FICTIONAL FOREIGN", "travel"],
+    ["FICTIONAL ABSENT", "health"],
+  ]);
+  expect(groupsAgainstUsual(rows, map, "2026-10", 9)).toEqual([
+    { group: "food", amountMinor: 0, usualMinor: 0 },
+    { group: "rent", amountMinor: 0, usualMinor: 200 },
+  ]);
+  expect(groupsAgainstUsual([], map, "2026-10", 9)).toEqual([]);
+  expect(
+    groupsAgainstUsual(
+      [
+        transaction("2026-10-01T00:00:00+07:00", 100),
+        transaction("2026-10-02T00:00:00+07:00", 100, undefined, { direction: "credit" }),
+      ],
+      map,
+      "2026-10",
+      9,
+    ),
+  ).toEqual([]);
+});
+
+test.each([9, 31])("Against current-month values equal Trends through day %s", (throughDay) => {
+  const rows = [
+    ...["07", "08", "09"].flatMap((month, index) => [
+      transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 100, "Fictional cafe"),
+      transaction(`2026-${month}-20T00:00:00+07:00`, (index + 1) * 1000, "Fictional rent"),
+      transaction(`2026-${month}-09T23:59:59.999+07:00`, 50),
+    ]),
+    transaction("2026-10-09T23:59:59.999+07:00", 276, "Fictional cafe"),
+    transaction("2026-10-10T00:00:00+07:00", 100, "Fictional rent"),
+  ];
+  const map = new Map<string, GroupId>([
+    ["FICTIONAL CAFE", "food"],
+    ["FICTIONAL RENT", "rent"],
+  ]);
+  const today = `2026-10-${String(throughDay).padStart(2, "0")}`;
+  const expected = summarizeTrends(rows, map, today)
+    .groups.filter(({ amountMinor, usualMinor }) => amountMinor !== 0 || usualMinor !== null)
+    .map(({ group, amountMinor, usualMinor }) => ({ group, amountMinor, usualMinor }));
+  expect(groupsAgainstUsual(rows, map, "2026-10", throughDay)).toEqual(expected);
+});
 
 test("Payee stats net credits, count every Transaction, average only IDR debits, and use Jakarta dates", () => {
   const rows = [
@@ -765,4 +918,21 @@ test("Repeating sorts by nextDate then Payee name without mutating the inputs", 
 test("monthEnd uses an exclusive Jakarta cutoff and caps throughDay at the month's length", () => {
   expect(monthEnd("2026-10", 2)).toBe(Date.parse("2026-10-03T00:00:00+07:00"));
   expect(monthEnd("2026-02", 31)).toBe(Date.parse("2026-03-01T00:00:00+07:00"));
+});
+
+test.each([
+  ["2026", "2025", "28"],
+  ["2024", "2023", "29"],
+])("Against throughDay 31 in February %s uses full prior months", (year, previousYear, lastDay) => {
+  const rows = [
+    transaction(`${previousYear}-11-30T23:59:59.999+07:00`, 100),
+    transaction(`${previousYear}-12-31T23:59:59.999+07:00`, 300),
+    transaction(`${year}-01-31T23:59:59.999+07:00`, 500),
+    transaction(`${year}-02-${lastDay}T23:59:59.999+07:00`, 700),
+    transaction(`${year}-03-01T00:00:00+07:00`, 99999),
+    transaction(`${year}-03-03T00:00:00+07:00`, 99999),
+  ];
+  const expected = [{ group: null, amountMinor: 700, usualMinor: 300 }];
+  expect(groupsAgainstUsual(rows, payees, `${year}-02`, 31)).toEqual(expected);
+  expect(groupsAgainstUsual(rows, payees, `${year}-02`)).toEqual(expected);
 });
