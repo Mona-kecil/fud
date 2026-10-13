@@ -16,6 +16,7 @@ import {
 import { Toaster, toast } from "sonner";
 import type { GroupId } from "../../convex/groups";
 import { formatUnsignedAmount } from "../money";
+import { PushControl } from "../push-control";
 import {
   emptySheet,
   payeeKey,
@@ -487,12 +488,14 @@ function Phone({ tab, payee, closePayee, monthScreen }: ShellProps) {
 }
 
 function SignOut() {
+  const { live } = useNota();
   return (
-    <p className={styles.signOut}>
+    <div className={styles.signOut}>
+      {live.alerts && <PushControl {...live.alerts} />}
       <a className={styles.chip} href="/sign-out">
         Sign out
       </a>
-    </p>
+    </div>
   );
 }
 

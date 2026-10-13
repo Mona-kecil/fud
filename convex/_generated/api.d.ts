@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as alertRules from "../alertRules.js";
 import type * as apple from "../apple.js";
 import type * as bca from "../bca.js";
 import type * as emailBody from "../emailBody.js";
@@ -18,9 +19,13 @@ import type * as groups from "../groups.js";
 import type * as http from "../http.js";
 import type * as inboundEmails from "../inboundEmails.js";
 import type * as klikbca from "../klikbca.js";
+import type * as money from "../money.js";
+import type * as monthData from "../monthData.js";
 import type * as owner from "../owner.js";
 import type * as parsers from "../parsers.js";
 import type * as payee from "../payee.js";
+import type * as push from "../push.js";
+import type * as pushSubscriptions from "../pushSubscriptions.js";
 import type * as spending from "../spending.js";
 import type * as spendingRules from "../spendingRules.js";
 
@@ -31,6 +36,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  alertRules: typeof alertRules;
   apple: typeof apple;
   bca: typeof bca;
   emailBody: typeof emailBody;
@@ -41,9 +47,13 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   inboundEmails: typeof inboundEmails;
   klikbca: typeof klikbca;
+  money: typeof money;
+  monthData: typeof monthData;
   owner: typeof owner;
   parsers: typeof parsers;
   payee: typeof payee;
+  push: typeof push;
+  pushSubscriptions: typeof pushSubscriptions;
   spending: typeof spending;
   spendingRules: typeof spendingRules;
 }>;

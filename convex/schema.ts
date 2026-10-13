@@ -3,6 +3,12 @@ import { v } from "convex/values";
 import { groupValidator } from "./groups";
 
 export default defineSchema({
+  monthAlerts: defineTable({ month: v.string(), sentAt: v.number() }).index("by_month", ["month"]),
+  pushSubscriptions: defineTable({
+    endpoint: v.string(),
+    p256dh: v.string(),
+    auth: v.string(),
+  }).index("by_endpoint", ["endpoint"]),
   payees: defineTable({ name: v.string(), group: groupValidator }).index("by_name", ["name"]),
   repeatingPaymentEnds: defineTable({
     name: v.string(),

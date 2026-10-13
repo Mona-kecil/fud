@@ -4,6 +4,21 @@ import { payeeKey } from "./payee";
 const jakartaOffset = 7 * 60 * 60 * 1000;
 const dayLength = 24 * 60 * 60 * 1000;
 
+export type SignLevel = "above" | "far" | null;
+
+export function signGap(amountMinor: number, usualMinor: number | null) {
+  return usualMinor === null || usualMinor <= 0 ? null : amountMinor - usualMinor;
+}
+
+export function signLevel(amountMinor: number, usualMinor: number | null): SignLevel {
+  const gap = signGap(amountMinor, usualMinor);
+  if (gap === null || usualMinor === null) return null;
+  // A Sign needs both a share and a sum, so a small habit takes no warning.
+  if (gap >= usualMinor * 0.5 && gap >= 25_000_000) return "far";
+  if (gap >= usualMinor * 0.1 && gap >= 5_000_000) return "above";
+  return null;
+}
+
 export function isMonth(value: string) {
   return value.length === 7 && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }

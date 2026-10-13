@@ -1611,6 +1611,25 @@
   margin: 8px 4px 24px;
 }
 
+.alertControl {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.alertControl p {
+  margin: 8px 0;
+}
+
+.alertControl .chip {
+  text-align: left;
+}
+
+.alertControl .chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+  transform: none;
+}
+
 .spark {
   display: flex;
   align-items: flex-end;

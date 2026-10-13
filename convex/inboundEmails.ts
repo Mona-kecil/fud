@@ -7,6 +7,9 @@ import type { EmailPayload } from "./emailPayload";
 import { slimHtml } from "./emailBody";
 import { parseEmail } from "./parsers";
 import { isOwner } from "./owner";
+import { evaluateAlert } from "./alertRules";
+import { loadMonth } from "./monthData";
+import { jakartaDate } from "./spendingRules";
 
 async function applyParse(ctx: MutationCtx, emailId: Id<"inboundEmails">, email: EmailPayload) {
   const body = await ctx.db
@@ -31,6 +34,7 @@ async function applyParse(ctx: MutationCtx, emailId: Id<"inboundEmails">, email:
         parserId: parsed.parserId,
       }));
     await ctx.db.patch(emailId, { parse: { status: "parsed", transactionId } });
+    return existing === null;
   } else if (parsed.status === "grabReceipt") {
     const existing = await ctx.db.get(emailId);
     const grabReceiptId =
@@ -41,6 +45,27 @@ async function applyParse(ctx: MutationCtx, emailId: Id<"inboundEmails">, email:
   } else {
     await ctx.db.patch(emailId, { parse: parsed });
   }
+  return false;
+}
+
+async function alertCurrentMonth(ctx: MutationCtx) {
+  const now = Date.now();
+  const month = jakartaDate(now).slice(0, 7);
+  const existing = await ctx.db
+    .query("monthAlerts")
+    .withIndex("by_month", (q) => q.eq("month", month))
+    .unique();
+  if (existing) return;
+  // Without keys or a device the send cannot land, so keep the month open for a later email.
+  const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env;
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || !VAPID_SUBJECT) return;
+  if ((await ctx.db.query("pushSubscriptions").first()) === null) return;
+  const { transactions, payees } = await loadMonth(ctx, month);
+  const alert = evaluateAlert(transactions, payees, now);
+  if (alert === null) return;
+  // The marker and scheduled action commit together; a Gmail retry cannot send twice.
+  await ctx.db.insert("monthAlerts", { month, sentAt: now });
+  await ctx.scheduler.runAfter(0, internal.push.send, { alert });
 }
 
 export const receive = internalMutation({
@@ -62,7 +87,7 @@ export const receive = internalMutation({
       text,
       html: html === undefined ? undefined : slimHtml(html),
     });
-    await applyParse(ctx, emailId, row);
+    if (await applyParse(ctx, emailId, row)) await alertCurrentMonth(ctx);
     return null;
   },
 });
