@@ -91,7 +91,7 @@ export function TotalSlip() {
       <div className={styles.line}>
         <span className={styles.name}>Everyday</span>
         <span className={styles.leader} />
-        <Rolling value={data.everydayMinor} className={styles.amount} />
+        <Rolling value={data.everydayMinor} signed className={styles.amount} />
       </div>
       {data.normalMinor !== null && (
         <div className={cx(styles.line, styles.muted)} style={{ fontSize: 13, marginTop: 2 }}>
@@ -107,6 +107,7 @@ export function TotalSlip() {
         <span className={styles.leader} />
         <Rolling
           value={data.bigMinor}
+          signed
           className={cx(styles.amount, data.bigMinor > 0 && styles.red)}
         />
       </div>
@@ -115,7 +116,7 @@ export function TotalSlip() {
         <span className={styles.totalLabel}>
           {current ? `Spent so far in ${monthLabel(live.month, false)}` : "Total spent"}
         </span>
-        <Rolling value={data.spentMinor} className={styles.totalAmount} />
+        <Rolling value={data.spentMinor} signed className={styles.totalAmount} />
       </div>
       <button
         className={cx(styles.chip, styles.ruleToggle)}
