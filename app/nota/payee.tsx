@@ -68,7 +68,9 @@ function Payee({ payee }: { payee: PayeeData }) {
 
   return (
     <>
-      <h1 className={styles.screenTitle}>{displayName(payee.counterparty) || "No name provided"}</h1>
+      <h1 className={styles.screenTitle}>
+        {displayName(payee.counterparty) || "No name provided"}
+      </h1>
       <p className={styles.lead}>
         <span className={styles.rowSub}>{own ? "Moved · not counted" : "Spent"}</span>
         <br />

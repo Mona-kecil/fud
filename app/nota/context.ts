@@ -4,13 +4,7 @@ import { createContext, useContext, type CSSProperties } from "react";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
 import { groups, type GroupId } from "../../convex/groups";
-import type {
-  GroupSuggestion,
-  MonthData,
-  Payee,
-  RepeatingPaymentEnd,
-  TrendsData,
-} from "../month";
+import type { GroupSuggestion, MonthData, Payee, RepeatingPaymentEnd, TrendsData } from "../month";
 
 // Two ways to read the Groups slip: each Group against its usual, or blocks sized by share.
 export type View = "tally" | "blocks";

@@ -49,7 +49,10 @@ export function GroupSheet({
     >
       <Drawer.Portal>
         <Drawer.Overlay className={styles.overlay} />
-        <Drawer.Content className={cx(styles.theme, styles.sheet)} data-side={wide ? "" : undefined}>
+        <Drawer.Content
+          className={cx(styles.theme, styles.sheet)}
+          data-side={wide ? "" : undefined}
+        >
           {!wide && <Drawer.Handle className={styles.handle} />}
           {(!payee || sheet.payees.length > 1) && (
             <p className={cx(styles.rowSub, styles.num)}>

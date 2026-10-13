@@ -74,6 +74,8 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
   const [ref, width] = useWidth<HTMLDivElement>();
   const height = Math.round(Math.min(400, Math.max(260, width * (width >= 480 ? 0.66 : 0.92))));
   const shown = groups.filter(({ group, amountMinor }) => group !== "own" && amountMinor > 0);
+  // A tile cannot have negative area, so a Group with more refunds than payments joins the list below.
+  const credits = groups.filter(({ group, amountMinor }) => group !== "own" && amountMinor < 0);
   const sum = shown.reduce((acc, { amountMinor }) => acc + amountMinor, 0);
   // A small Group gets a floor so its name and amount stay readable and tappable.
   const floor = sum * 0.05;
@@ -110,7 +112,6 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
           const side = Math.min(w, h);
           const roomy = side >= 120;
           const tight = h < 58;
-          // Credits can push one Group's net below zero; shares of the drawn tiles still sum to 100%.
           const share = Math.round((tile.amountMinor / sum) * 100);
           const standing = standingOf(
             tile.amountMinor,
@@ -141,7 +142,7 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
               key={tile.group ?? "none"}
               className={cx(styles.tile, tile.group === null && styles.tileNone)}
               aria-pressed={filter === tile.group}
-              aria-label={`${label}, ${formatUnsignedAmount(tile.amountMinor)}, ${share}% of Spent, ${standing.text}`}
+              aria-label={`${label}, ${formatUnsignedAmount(tile.amountMinor)}, ${share}% of the blocks, ${standing.text}`}
               onClick={() => showGroup(filter === tile.group ? undefined : tile.group)}
               style={{
                 ...ink(tile.group),
@@ -179,7 +180,7 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
           );
         })}
       </div>
-      {bare.length > 0 && (
+      {bare.length + credits.length > 0 && (
         <div className={styles.mosaicRest}>
           {bare.map((tile) => (
             <button
@@ -192,6 +193,18 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
               {groupLabel(tile.group)}{" "}
               <span className={styles.num}>{compact(tile.amountMinor)}</span>
               <Sign level={levelOf(tile)} />
+            </button>
+          ))}
+          {credits.map((credit) => (
+            <button
+              key={credit.group ?? "none"}
+              className={styles.restItem}
+              aria-pressed={filter === credit.group}
+              onClick={() => showGroup(filter === credit.group ? undefined : credit.group)}
+            >
+              <Dot group={credit.group} />
+              {groupLabel(credit.group)}{" "}
+              <span className={styles.num}>+{compact(-credit.amountMinor)}</span>
             </button>
           ))}
         </div>
