@@ -1,41 +1,52 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "../convex/_generated/api";
-import { groups } from "../convex/groups";
-import { MonthView } from "./month-view";
-import { TrendsView } from "./trends-view";
-import { PayeeView } from "./payee-view";
 import { jakartaDate, monthQueryArgs, shownMonth } from "./month";
+import type { Live } from "./nota/context";
+import { Nota } from "./nota/nota";
+import { Slip } from "./nota/paper";
+import styles from "./nota/nota.module.css";
 
-function RelativeTime({ timestamp }: { timestamp: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000));
-  const label =
-    minutes < 1
-      ? "just now"
-      : new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
-          minutes < 60
-            ? -minutes
-            : minutes < 1440
-              ? -Math.floor(minutes / 60)
-              : -Math.floor(minutes / 1440),
-          minutes < 60 ? "minute" : minutes < 1440 ? "hour" : "day",
-        );
-  return (
-    <time dateTime={new Date(timestamp).toISOString()} suppressHydrationWarning>
-      {label}
-    </time>
-  );
+function usePayeeData(name: string, today: string) {
+  return useQuery(api.spending.payee, name ? { name, today } : "skip");
 }
 
-function OwnerView() {
+/**
+ * Ids already on screen, per month. The first load of a month only records what is there;
+ * an id that arrives after that is new.
+ */
+function useUnseen(month: string, ids: string[] | undefined) {
+  const known = useRef(new Map<string, Set<string>>());
+  const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!ids) return;
+    const seen = known.current.get(month);
+    if (!seen) {
+      known.current.set(month, new Set(ids));
+      return;
+    }
+    const fresh = ids.filter((id) => !seen.has(id));
+    if (fresh.length === 0) return;
+    for (const id of fresh) seen.add(id);
+    setUnseen((current) => new Set([...current, ...fresh]));
+  }, [month, ids]);
+  const markSeen = useCallback(
+    (id: string) =>
+      setUnseen((current) => {
+        if (!current.has(id)) return current;
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      }),
+    [],
+  );
+  return { unseen, markSeen };
+}
+
+function OwnerNota({ initialView }: { initialView?: string }) {
   const params = useSearchParams();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -43,183 +54,113 @@ function OwnerView() {
     return () => clearInterval(timer);
   }, []);
   const today = jakartaDate(now);
-  const month = shownMonth(params.get("month"), today.slice(0, 7));
-  const spending = useQuery(api.spending.month, monthQueryArgs(month, today));
-  const setPayeeGroup = useMutation(api.spending.setPayeeGroup);
-  const endRepeatingPayment = useMutation(api.spending.endRepeatingPayment);
-  const emails = useQuery(api.inboundEmails.recent);
-  const latest = useQuery(api.inboundEmails.latestReceivedAt);
-  useEffect(() => {
-    if (params.get("month") === month) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("month", month);
-    window.history.replaceState(null, "", url);
-  }, [params, month]);
-  return (
-    <>
-      <MonthView
-        data={spending}
-        month={month}
-        today={today}
-        groupChoices={groups}
-        onChangeMonth={(next) => {
-          const url = new URL(window.location.href);
-          url.searchParams.set("month", next);
-          window.history.pushState(null, "", url);
-        }}
-        onSetPayeeGroup={(counterparty, group) => setPayeeGroup({ counterparty, group })}
-        onEndRepeatingPayment={(payment) => endRepeatingPayment(payment)}
-      />
-      <details className="panel bank-emails">
-        <summary>
-          <span>Bank emails</span>
-          <span className="muted">
-            Last email:{" "}
-            {latest === undefined ? (
-              "loading…"
-            ) : latest === null ? (
-              "none yet"
-            ) : (
-              <RelativeTime timestamp={latest} />
-            )}
-          </span>
-        </summary>
-        <div className="panel-heading">
-          <h2>Bank emails</h2>
-          <span className="muted">Latest 50</span>
-        </div>
-        {emails === undefined ? (
-          <p className="empty" role="status">
-            Loading bank emails…
-          </p>
-        ) : emails.length === 0 ? (
-          <div className="empty">
-            <span className="empty-symbol" aria-hidden="true">
-              ✉
-            </span>
-            <h3>Waiting for your first email.</h3>
-            <p>Connect Gmail to bring your bank emails here.</p>
-          </div>
-        ) : (
-          <ul className="records">
-            {emails.map((email) => (
-              <li className="email-row" key={email._id}>
-                <div className="email-top">
-                  <h3>{email.subject || "(No subject)"}</h3>
-                  <span className={`status ${email.parse.status}`}>
-                    {
-                      {
-                        parsed: "Read",
-                        grabReceipt: "Read",
-                        unrecognized: "Not read yet",
-                        failed: "Couldn't read",
-                      }[email.parse.status]
-                    }
-                  </span>
-                </div>
-                <p className="muted sender">{email.from}</p>
-                <p className="muted">
-                  <RelativeTime timestamp={email.receivedAt} />
-                </p>
-                {email.parse.status === "failed" && <p className="failure">{email.parse.reason}</p>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </details>
-    </>
-  );
-}
-
-function OwnerTrendsView() {
-  const params = useSearchParams();
-  const [today, setToday] = useState(() => jakartaDate(Date.now()));
-  useEffect(() => {
-    const timer = setInterval(() => setToday(jakartaDate(Date.now())), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const currentMonth = today.slice(0, 7);
+  const month = shownMonth(params.get("month"), currentMonth);
+  const data = useQuery(api.spending.month, monthQueryArgs(month, today));
   const trends = useQuery(api.spending.trends, { today });
-  return (
-    <TrendsView data={trends} returnMonth={shownMonth(params.get("month"), today.slice(0, 7))} />
+  const emails = useQuery(api.inboundEmails.recent);
+  const latestEmailAt = useQuery(api.inboundEmails.latestReceivedAt);
+  const setGroup = useMutation(api.spending.setPayeeGroup);
+  const endRepeatingPayment = useMutation(api.spending.endRepeatingPayment);
+  const ids = useMemo(() => data?.transactions.map(({ _id }) => _id), [data]);
+  const { unseen, markSeen } = useUnseen(month, ids);
+
+  const live = useMemo<Live>(
+    () => ({
+      now,
+      today,
+      month,
+      currentMonth,
+      data,
+      trends,
+      emails,
+      latestEmailAt,
+      usePayee: usePayeeData,
+      unseen,
+      markSeen,
+      setPayeeGroup: (counterparty, group) => setGroup({ counterparty, group }),
+      endRepeatingPayment,
+    }),
+    [
+      now,
+      today,
+      month,
+      currentMonth,
+      data,
+      trends,
+      emails,
+      latestEmailAt,
+      unseen,
+      markSeen,
+      setGroup,
+      endRepeatingPayment,
+    ],
   );
+  return <Nota live={live} initialView={initialView} />;
 }
 
-function OwnerPayeeView() {
-  const params = useSearchParams();
-  const [today, setToday] = useState(() => jakartaDate(Date.now()));
-  useEffect(() => {
-    const timer = setInterval(() => setToday(jakartaDate(Date.now())), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  const name = params.get("name");
-  const validName = name !== null && name.trim().length > 0 && name.length <= 200;
-  const payee = useQuery(api.spending.payee, validName ? { name, today } : "skip");
-  const setPayeeGroup = useMutation(api.spending.setPayeeGroup);
+function Gate({ children }: { children: ReactNode }) {
   return (
-    <PayeeView
-      key={name}
-      data={validName ? payee : null}
-      returnMonth={shownMonth(params.get("month"), today.slice(0, 7))}
-      onSetPayeeGroup={(counterparty, group) => setPayeeGroup({ counterparty, group })}
-    />
+    <main className={`${styles.theme} ${styles.root}`}>
+      <div className={styles.gate}>
+        <p className={styles.wordmark}>fud</p>
+        <Slip>{children}</Slip>
+        <p className={styles.signOut}>
+          <a className={styles.chip} href="/sign-out">
+            Sign out
+          </a>
+        </p>
+      </div>
+    </main>
   );
 }
 
 export function Dashboard({
   workosUserId,
-  view = "month",
+  initialView,
 }: {
   workosUserId: string;
-  view?: "month" | "trends" | "payee";
+  initialView?: string;
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const owner = useQuery(api.owner.get, isAuthenticated ? {} : "skip");
-  return (
-    <main className="shell dashboard">
-      <header className="brand">
-        <span className="wordmark">
-          fud<span>.</span>
-        </span>
-        <a className="text-button" href="/sign-out">
-          Sign out
-        </a>
-      </header>
-      {isLoading || (isAuthenticated && owner === undefined) ? (
-        <p className="empty" role="status">
+  if (isLoading || (isAuthenticated && owner === undefined)) {
+    return (
+      <Gate>
+        <p className={styles.empty} role="status">
           Opening your record…
         </p>
-      ) : !isAuthenticated ? (
-        <div className="notice">
-          <h1>We couldn&apos;t check your sign-in.</h1>
-          <p>Sign out and try again.</p>
-        </div>
-      ) : owner === null ? (
-        <div className="notice">
-          <h1>This fud belongs to someone else.</h1>
-          <p>Your sign-in ID:</p>
-          <code>{workosUserId}</code>
-        </div>
-      ) : (
-        <Suspense
-          fallback={
-            <p className="empty" role="status">
-              {view === "trends"
-                ? "Opening trends…"
-                : view === "payee"
-                  ? "Opening this payee…"
-                  : "Opening this month…"}
-            </p>
-          }
-        >
-          {view === "trends" ? (
-            <OwnerTrendsView />
-          ) : view === "payee" ? (
-            <OwnerPayeeView />
-          ) : (
-            <OwnerView />
-          )}
-        </Suspense>
-      )}
-    </main>
+      </Gate>
+    );
+  }
+  if (!isAuthenticated) {
+    return (
+      <Gate>
+        <h1 className={styles.slipTitle}>We couldn&apos;t check your sign-in.</h1>
+        <p className={styles.empty}>Sign out and try again.</p>
+      </Gate>
+    );
+  }
+  if (owner === null) {
+    return (
+      <Gate>
+        <h1 className={styles.slipTitle}>This fud belongs to someone else.</h1>
+        <p className={styles.empty}>Your sign-in ID:</p>
+        <code>{workosUserId}</code>
+      </Gate>
+    );
+  }
+  return (
+    <Suspense
+      fallback={
+        <Gate>
+          <p className={styles.empty} role="status">
+            Opening your record…
+          </p>
+        </Gate>
+      }
+    >
+      <OwnerNota initialView={initialView} />
+    </Suspense>
   );
 }

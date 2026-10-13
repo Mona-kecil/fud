@@ -56,6 +56,52 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+test("month returns Against for the open month and matches current Trends values", async () => {
+  const t = setup();
+  await seed(t, [
+    ...["06", "07", "08", "09"].flatMap((month, index) => [
+      transaction("Fictional cafe", (index + 1) * 100, `2026-${month}-09T23:59:59.999+07:00`),
+      transaction("Fictional rent", (index + 1) * 1000, `2026-${month}-30T23:59:59.999+07:00`),
+    ]),
+    transaction("Fictional cafe", 400, "2026-10-09T23:59:59.999+07:00"),
+    transaction("Fictional cafe", 9999, "2026-10-10T00:00:00+07:00"),
+    transaction("Fictional stranger", 50, "2026-10-01T00:00:00+07:00"),
+    transaction("Fictional account", 99999, "2026-10-01T00:00:00+07:00"),
+  ]);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional cafe", group: "food" });
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional rent", group: "rent" });
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional account", group: "own" });
+  const current = (await t.query(api.spending.month, { month: "2026-10", throughDay: 9 }))!;
+  expect(current.against).toEqual([
+    { group: "food", amountMinor: 400, usualMinor: 250 },
+    { group: "rent", amountMinor: 0, usualMinor: 0 },
+    { group: null, amountMinor: 50, usualMinor: 0 },
+  ]);
+  const trends = (await t.query(api.spending.trends, { today: "2026-10-09" }))!;
+  expect(current.against).toEqual(
+    trends.groups.map(({ group, amountMinor, usualMinor }) => ({ group, amountMinor, usualMinor })),
+  );
+  const past = (await t.query(api.spending.month, { month: "2026-09" }))!;
+  expect(past.against).toEqual([
+    { group: "food", amountMinor: 400, usualMinor: 200 },
+    { group: "rent", amountMinor: 4000, usualMinor: 2000 },
+  ]);
+});
+
+test("the shared Owner gate protects a nonempty Against list", async () => {
+  const t = convexTest(schema, modules);
+  await seed(t, [transaction("Fictional cafe", 100)]);
+  const owner = t.withIdentity({ subject: "user_owner" });
+  const args = { month: "2026-10", throughDay: 2 };
+  expect((await owner.query(api.spending.month, args))!.against).toEqual([
+    { group: null, amountMinor: 100, usualMinor: null },
+  ]);
+  for (const client of [t, t.withIdentity({ subject: "user_intruder" })])
+    expect(await client.query(api.spending.month, args)).toBeNull();
+  vi.stubEnv("OWNER_WORKOS_USER_ID", "");
+  expect(await owner.query(api.spending.month, args)).toBeNull();
+});
+
 test("payee returns null for signed-out, non-Owner, and an unset Owner", async () => {
   const t = convexTest(schema, modules);
   const args = { name: "LANTERN CAFE", today: "2026-10-09" };
@@ -635,6 +681,7 @@ test("an empty record has no earliest month, groups, or normal amount", async ()
     pace: { everydayMinor: Array(31).fill(0), normalMinor: null },
     repeating: [],
     suggestions: [],
+    against: [],
     groups: [],
     transactions: [],
     ungroupedPayees: 0,
@@ -659,6 +706,7 @@ test("Jakarta boundaries include local midnight and exclude the next month's mid
     pace: { everydayMinor: [...Array(30).fill(50), 90], normalMinor: null },
     repeating: [],
     suggestions: [],
+    against: [{ group: null, amountMinor: 90, usualMinor: null }],
     groups: [{ group: null, amountMinor: 90, count: 3 }],
     transactions: [rows[3], rows[2], rows[1]].map((row) => ({ ...row, big: false, group: null })),
     ungroupedPayees: 1,
@@ -672,6 +720,7 @@ test("Jakarta boundaries include local midnight and exclude the next month's mid
     pace: { everydayMinor: [50], normalMinor: null },
     repeating: [],
     suggestions: [],
+    against: [{ group: null, amountMinor: 50, usualMinor: null }],
     groups: [{ group: null, amountMinor: 50, count: 2 }],
     transactions: [rows[2], rows[1]].map((row) => ({ ...row, big: false, group: null })),
     ungroupedPayees: 1,
@@ -722,6 +771,11 @@ test("Spent nets refunds, excludes own, keeps foreign rows and counts distinct u
     pace: { everydayMinor: [10600], normalMinor: null },
     repeating: [],
     suggestions: [],
+    against: [
+      { group: "food", amountMinor: 700, usualMinor: null },
+      { group: "groceries", amountMinor: 200, usualMinor: null },
+      { group: null, amountMinor: 9700, usualMinor: null },
+    ],
     groups: [
       { group: "own", amountMinor: 4000, count: 2 },
       { group: "food", amountMinor: 700, count: 2 },
@@ -820,6 +874,7 @@ test("setting a Group upserts one key, changes all matching Transactions, and nu
     pace: { everydayMinor: Array(31).fill(0), normalMinor: null },
     repeating: [],
     suggestions: [],
+    against: [],
     groups: [{ group: "own", amountMinor: 300, count: 2 }],
     transactions: rows.map((row) => ({ ...row, big: false, group: "own" })),
     ungroupedPayees: 0,
@@ -829,6 +884,7 @@ test("setting a Group upserts one key, changes all matching Transactions, and nu
   expect(await payees()).toEqual([]);
   expect(await t.query(api.spending.month, { month: "2026-10" })).toEqual({
     ...own,
+    against: [{ group: null, amountMinor: 300, usualMinor: null }],
     suggestions: [{ name: "GRAB", group: "transport" }],
     spentMinor: 300,
     everydayMinor: 300,
@@ -936,4 +992,19 @@ test.each([0, 32, -1, 1.5, NaN, Infinity])("rejects malformed day %s", async (th
   await expect(setup().query(api.spending.month, { month: "2026-10", throughDay })).rejects.toThrow(
     "day from 1 to 31",
   );
+});
+
+test("Against reads all six prior months; any shorter window changes the median", async () => {
+  const t = setup();
+  await seed(t, [
+    transaction("Fictional cafe", 99999, "2026-03-09T12:00:00+07:00"),
+    ...["04", "05", "06", "07", "08", "09"].map((month, index) =>
+      transaction("Fictional cafe", (index + 1) * 100, `2026-${month}-09T23:59:59.999+07:00`),
+    ),
+    transaction("Fictional cafe", 700, "2026-10-09T23:59:59.999+07:00"),
+    transaction("Fictional cafe", 99999, "2026-10-10T00:00:00+07:00"),
+  ]);
+  await t.mutation(api.spending.setPayeeGroup, { counterparty: "Fictional cafe", group: "food" });
+  const current = await t.query(api.spending.month, { month: "2026-10", throughDay: 9 });
+  expect(current?.against).toEqual([{ group: "food", amountMinor: 700, usualMinor: 350 }]);
 });

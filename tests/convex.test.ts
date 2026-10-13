@@ -348,6 +348,7 @@ describe("every public query and mutation enforces the Owner gate", () => {
       expect(await client.query(api.spending.month, { month })).toEqual(
         owner
           ? {
+              against: [],
               spentMinor: 0,
               everydayMinor: 0,
               bigMinor: 0,

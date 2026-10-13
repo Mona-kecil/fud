@@ -1,0 +1,1711 @@
+/* Thermal paper, faded ink, and one red reserved for above usual, Big Payments, and live state. */
+.theme {
+  --paper: #fbf9f3;
+  --counter: #e6e1d5;
+  --ink: #1f1c18;
+  --ink-2: #5a544a;
+  --ink-3: #9a9285;
+  --rule: #d8d1c2;
+  --press: rgba(60, 45, 20, 0.07);
+  --red: #b92a20;
+  --red-wash: rgba(185, 42, 32, 0.1);
+  --amber: #a86a00;
+  --amber-sign: #e3a21a;
+  --shadow: rgba(70, 50, 20, 0.12);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --tooth: 12px;
+  /* Group inks: muted printer colours. Red stays reserved, so Food prints in amber. */
+  --g-food: #9c5800;
+  --g-groceries: #2f6e45;
+  --g-transport: #26569a;
+  --g-shopping: #6a428f;
+  --g-bills: #85522a;
+  --g-rent: #3d4658;
+  --g-health: #23706c;
+  --g-travel: #1f6a8a;
+  --g-education: #6f621b;
+  --g-wallets: #9a3567;
+  --g-people: #4a4c95;
+  --g-own: #8a8275;
+  --g-other: #5f636d;
+  --g-none: #756b5b;
+  --on-ink: #fbf9f3;
+  --strand: 0.85;
+  color-scheme: light;
+  color: var(--ink);
+  font-family: var(--nota-sans), sans-serif;
+  -webkit-font-smoothing: antialiased;
+  caret-color: var(--red);
+}
+
+@media (prefers-color-scheme: dark) {
+  .theme {
+    --paper: #23211d;
+    --counter: #131210;
+    --ink: #ede7da;
+    --ink-2: #aaa293;
+    --ink-3: #6d675d;
+    --rule: #3b372f;
+    --press: rgba(255, 240, 210, 0.06);
+    --red: #ff7b68;
+    --red-wash: rgba(255, 123, 104, 0.13);
+    --amber: #f0b84a;
+    --amber-sign: #f0b84a;
+    --shadow: rgba(0, 0, 0, 0.5);
+    --g-food: #e0a25a;
+    --g-groceries: #7cc08f;
+    --g-transport: #86aee8;
+    --g-shopping: #bf9be0;
+    --g-bills: #d7a274;
+    --g-rent: #a9b2c6;
+    --g-health: #6fc4bc;
+    --g-travel: #72bfdc;
+    --g-education: #cfc06a;
+    --g-wallets: #e88ab7;
+    --g-people: #a3a6ec;
+    --g-own: #8f897e;
+    --g-other: #aeb1b8;
+    --g-none: #bdb19c;
+    --on-ink: #171512;
+    --strand: 0.75;
+    color-scheme: dark;
+  }
+}
+
+.theme ::selection {
+  background: var(--red-wash);
+  color: var(--ink);
+}
+
+.theme :focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--counter);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.num {
+  font-family: var(--nota-mono), monospace;
+  font-stretch: 87.5%;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.red {
+  color: var(--red);
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+/* ---------- Pressables ---------- */
+
+.button,
+.iconButton,
+.chip,
+.row,
+.tab,
+.railItem {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 15px;
+  font-weight: 600;
+  transition: transform 140ms var(--ease-out);
+}
+
+.button:active,
+.iconButton:active,
+.chip:active,
+.tab:active,
+.railItem:active {
+  transform: scale(0.97);
+}
+
+.button[data-quiet] {
+  background: transparent;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.button[data-danger] {
+  background: var(--red);
+  color: var(--paper);
+}
+
+.button:disabled,
+.iconButton:disabled {
+  opacity: 0.32;
+  cursor: default;
+  transform: none;
+}
+
+.iconButton {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  transition: transform 140ms var(--ease-out);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 4px;
+  transition: transform 140ms var(--ease-out);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+  border-radius: 8px;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.row:active {
+  background: var(--press);
+}
+
+.row[aria-pressed="true"] {
+  background: var(--press);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:hover,
+  .iconButton:hover,
+  .railItem:hover {
+    background: var(--press);
+  }
+  .button[data-quiet]:hover {
+    box-shadow: inset 0 0 0 1px var(--ink-3);
+  }
+}
+
+/* ---------- Paper slips ---------- */
+
+.slipShadow {
+  filter: drop-shadow(0 1px 0.5px var(--shadow)) drop-shadow(0 6px 10px var(--shadow));
+  margin-bottom: 14px;
+}
+
+.slip {
+  position: relative;
+  background: var(--paper);
+  padding: 18px 16px calc(18px + var(--tooth));
+  border-radius: 3px 3px 0 0;
+  /* A row of teeth along the bottom: the tear where the printer's blade cut. */
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% /
+    var(--tooth) 100%;
+}
+
+.slipHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+}
+
+.slipTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.slipMeta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.leader {
+  flex: 1 1 16px;
+  min-width: 16px;
+  border-bottom: 1.5px dotted var(--ink-3);
+  transform: translateY(-4px);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+}
+
+.amount {
+  flex-shrink: 0;
+  font-size: 14px;
+}
+
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rowSub {
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.double {
+  border: 0;
+  border-top: 3px double var(--ink);
+  margin: 12px 0 10px;
+}
+
+.totalLine {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.totalLabel {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.totalAmount {
+  font-size: clamp(26px, 8vw, 34px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.empty {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+/* ---------- Month ---------- */
+
+.monthBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 -4px 8px;
+}
+
+.monthTitle {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.answer {
+  margin: 4px 4px 20px;
+  font-size: clamp(25px, 7vw, 30px);
+  font-weight: 650;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.answer .num {
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.rule {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.ruleToggle {
+  margin-top: 6px;
+}
+
+.reveal {
+  transition:
+    clip-path 240ms var(--ease-out),
+    opacity 240ms var(--ease-out);
+  clip-path: inset(0);
+}
+
+/* ---------- Pace ---------- */
+
+.paceReadout {
+  margin: 2px 0 10px;
+}
+
+.paceDay {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.paceGap {
+  flex-shrink: 0;
+  font-size: 14px;
+}
+
+.paceKeys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.paceKeys b {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.keyLine,
+.keyDash,
+.keyBlock {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--ink);
+}
+
+.keyDash {
+  border-top: 2px dashed var(--ink-3);
+}
+
+.keyBlock {
+  width: 9px;
+  height: 9px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--ink);
+  vertical-align: -1px;
+}
+
+/* Big prints in red stripes: it counts, but it is not the everyday rhythm. */
+.keyHatch,
+.stackTop {
+  background:
+    repeating-linear-gradient(135deg, var(--red) 0 2px, transparent 2px 5px), var(--red-wash);
+}
+
+.paceGrid {
+  stroke: var(--rule);
+  stroke-width: 1;
+  stroke-dasharray: 1 3;
+}
+
+.paceUnder {
+  fill: var(--press);
+}
+
+.paceToday line {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.paceToday text {
+  font-family: var(--nota-mono), monospace;
+  font-stretch: 87.5%;
+  font-size: 10px;
+  font-weight: 600;
+  fill: var(--ink-2);
+}
+
+.paceUsualDot {
+  fill: var(--paper);
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+
+.paceChart {
+  position: relative;
+  width: 100%;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.paceChart svg {
+  display: block;
+  overflow: visible;
+}
+
+.paceUsual {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 4;
+  stroke-linecap: round;
+}
+
+.paceLine {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.paceOver {
+  fill: var(--red-wash);
+}
+
+.paceAxis {
+  font-family: var(--nota-mono), monospace;
+  font-stretch: 87.5%;
+  font-size: 10px;
+  fill: var(--ink-2);
+}
+
+.paceBase {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.paceCursor {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.paceDot {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.paceDot[data-over] {
+  stroke: var(--red);
+  fill: var(--red);
+}
+
+/* ---------- Where it went ---------- */
+
+.dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--ink-g);
+  vertical-align: 1px;
+}
+
+.line > .dot {
+  margin-right: -2px;
+  align-self: center;
+}
+
+.ownLine {
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule);
+}
+
+.mosaic {
+  position: relative;
+  margin: 4px 0 0;
+}
+
+.tile {
+  appearance: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--ink-g);
+  color: var(--on-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 260ms var(--ease-out),
+    width 260ms var(--ease-out),
+    height 260ms var(--ease-out),
+    opacity 160ms ease,
+    scale 140ms var(--ease-out);
+}
+
+.tile:active {
+  scale: 0.97;
+}
+
+.tile:focus-visible {
+  outline-offset: 2px;
+}
+
+/* No Group yet: printed as an empty, dashed box that asks to be filled. */
+.tileNone {
+  background:
+    repeating-linear-gradient(135deg, var(--press) 0 4px, transparent 4px 9px), var(--paper);
+  box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  color: var(--ink);
+}
+
+.mosaic[data-filtered] .tile:not([aria-pressed="true"]) {
+  opacity: 0.28;
+}
+
+.tileLabel {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+}
+
+/* Groups too small to label in the mosaic get named here, still one tap from their Transactions. */
+.mosaicRest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 8px;
+}
+
+.restItem {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.restItem .dot {
+  margin: 0;
+}
+
+.restItem .num {
+  color: var(--ink);
+}
+
+.mosaic[data-filtered] + .mosaicRest .restItem:not([aria-pressed="true"]) {
+  opacity: 0.45;
+}
+
+.tileFoot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tileMeta {
+  font-size: 11.5px;
+  line-height: 1.25;
+  opacity: 0.8;
+}
+
+.tileAmount {
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.againstRow {
+  align-items: stretch;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.againstTrack {
+  position: relative;
+  height: 6px;
+  margin: 7px 0 5px 14px;
+  border-radius: 1px;
+  background: var(--press);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.againstBar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 1px;
+  background: var(--ink-g);
+  transition: width 260ms var(--ease-out);
+}
+
+.againstTick {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  transition: left 260ms var(--ease-out);
+}
+
+.againstSub {
+  display: flex;
+  gap: 10px;
+  padding-left: 14px;
+}
+
+.againstSub > :nth-child(2) {
+  margin-left: auto;
+}
+
+/* ---------- Decisions ---------- */
+
+.decision {
+  padding: 10px 0;
+  border-top: 1px dashed var(--rule);
+}
+
+.decision:first-of-type {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.decisionActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.decisionActions .button {
+  min-height: 40px;
+  font-size: 14px;
+  padding: 0 14px;
+}
+
+/* ---------- Days ---------- */
+
+.filterBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 4px 10px;
+  font-size: 14px;
+}
+
+.dayHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.time {
+  flex-shrink: 0;
+  width: 40px;
+  font-size: 12px;
+  color: var(--ink-2);
+  align-self: flex-start;
+  padding-top: 3px;
+}
+
+.mark {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: var(--red);
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+/* New Transactions print in: the paper feeds down from the head. */
+.printed {
+  clip-path: inset(0);
+  transition: clip-path 260ms var(--ease-out);
+}
+
+.subtotal {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--rule);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ---------- Bars (Payee, Trends) ---------- */
+
+.bars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 56px);
+  align-items: end;
+  gap: 6px;
+  height: 128px;
+  margin: 6px 0 4px;
+}
+
+.bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 100%;
+  min-width: 0;
+}
+
+.barFill {
+  background: var(--ink-g, var(--ink));
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+  transform-origin: bottom;
+  transition: transform 300ms var(--ease-out);
+}
+
+.barFill[data-partial] {
+  background: var(--ink-3);
+}
+
+.barLabel {
+  font-size: 10px;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.monthBars {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  height: 196px;
+  margin: 14px -4px 0;
+}
+
+.barCol {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 140ms var(--ease-out);
+}
+
+.barCol:active {
+  transform: scale(0.97);
+}
+
+.stackTrack {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.stackBar {
+  width: 100%;
+  max-width: 40px;
+  min-height: 2px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 2px 2px 0 0;
+  overflow: hidden;
+  transition: height 260ms var(--ease-out);
+}
+
+.stackBottom {
+  background: var(--ink);
+}
+
+.barPartial {
+  opacity: 0.5;
+}
+
+.monthBars .barLabel {
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.barPicked .barLabel {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.barPicked .stackBar {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 3.5px var(--ink);
+  overflow: visible;
+}
+
+/* The usual month as a dashed rule across every bar. */
+.usualLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  border-top: 1.5px dashed var(--ink-3);
+  pointer-events: none;
+}
+
+.usualLine span {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  padding: 0 4px;
+  background: var(--paper);
+  font-family: var(--nota-mono), monospace;
+  font-stretch: 87.5%;
+  font-size: 10px;
+  color: var(--ink-2);
+}
+
+.barReadout {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule);
+}
+
+.barReadout .chip {
+  min-height: 36px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+  margin: 4px 0 0;
+}
+
+.facts dt {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+}
+
+/* ---------- Screens ---------- */
+
+.screenTitle {
+  margin: 4px 4px 6px;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.lead {
+  margin: 0 4px 18px;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.lead strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.status {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status[data-failed] {
+  color: var(--red);
+}
+
+/* ---------- Phone shell ---------- */
+
+.stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.base {
+  position: absolute;
+  inset: 0;
+  transition:
+    transform 340ms var(--ease-drawer),
+    filter 340ms var(--ease-drawer);
+}
+
+.base[data-pushed] {
+  transform: translateX(-24%);
+  filter: brightness(0.92);
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: calc(72px + env(safe-area-inset-top)) 12px calc(96px + env(safe-area-inset-bottom));
+  scrollbar-width: none;
+}
+
+.screen[hidden] {
+  display: none;
+}
+
+.pushed {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--counter);
+  box-shadow: -8px 0 24px var(--shadow);
+  touch-action: pan-y;
+}
+
+.pushed > .screen {
+  padding-top: calc(64px + env(safe-area-inset-top));
+}
+
+/* Back stays in reach on a long Payee; the counter fill hides slips scrolling under it.
+   Sticky offsets start at the screen's content box, so the top cancels its padding. */
+.backBar {
+  position: sticky;
+  z-index: 2;
+  top: calc(-72px - env(safe-area-inset-top));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: calc(-8px - env(safe-area-inset-top)) -12px 6px;
+  padding: calc(8px + env(safe-area-inset-top)) 8px 8px;
+  background: var(--counter);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.tabbar {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 4px 8px env(safe-area-inset-bottom);
+  background: var(--paper);
+  box-shadow: 0 -1px 0 var(--rule);
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+  transition:
+    transform 140ms var(--ease-out),
+    color 120ms ease;
+}
+
+.tab[aria-current="page"] {
+  color: var(--ink);
+}
+
+.badge {
+  position: absolute;
+  top: 8px;
+  left: calc(50% + 8px);
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--red);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+/* ---------- Desktop shell ---------- */
+
+.wide {
+  display: grid;
+  grid-template-columns: 228px minmax(0, 600px) minmax(360px, 1fr);
+  height: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+.wide[data-single] {
+  grid-template-columns: 228px minmax(0, 760px) 1fr;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 28px 16px;
+  border-right: 1px solid var(--rule);
+}
+
+.wordmark {
+  margin: 0 12px 28px;
+  font-family: var(--nota-mono), monospace;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.railItem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-2);
+  text-align: left;
+  transition: transform 140ms var(--ease-out);
+}
+
+.railItem[aria-current="page"] {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 1px 2px var(--shadow);
+}
+
+.railItem .badge {
+  position: static;
+  margin-left: auto;
+}
+
+.railFoot {
+  margin-top: auto;
+  padding: 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.column {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 84px 28px 48px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+
+.column + .column {
+  padding-left: 4px;
+}
+
+.panel {
+  overflow-y: auto;
+  padding: 84px 28px 48px 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+
+/* ---------- Sheet ---------- */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(25, 18, 8, 0.38);
+}
+
+.sheet {
+  position: fixed;
+  z-index: 51;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 86dvh;
+  background: var(--paper);
+  padding: calc(var(--tooth) + 6px) 16px env(safe-area-inset-bottom);
+  outline: none;
+  /* The torn edge sits on top: the sheet is a slip pulled up from the printer. */
+  mask: conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--tooth)
+    100%;
+}
+
+.sheet[data-side] {
+  left: auto;
+  top: 0;
+  width: 400px;
+  max-height: none;
+  padding: 84px 20px 24px calc(var(--tooth) + 16px);
+  mask: conic-gradient(from 45deg at left, #0000, #000 1deg 89deg, #0000 90deg) 50% / 100%
+    var(--tooth);
+}
+
+.handle {
+  width: 40px;
+  height: 5px;
+  margin: 2px auto 10px;
+  border-radius: 3px;
+  background: var(--rule);
+}
+
+.sheetTitle {
+  margin: 0 0 2px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.sheetBody {
+  overflow-y: auto;
+  margin: 0 -16px;
+  padding: 8px 16px 20px;
+}
+
+.suggestion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  margin: 8px 0 12px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--paper);
+  text-align: left;
+}
+
+.check {
+  color: var(--red);
+  flex-shrink: 0;
+}
+
+/* ---------- Toast ---------- */
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 12px 12px 14px;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 4px;
+  box-shadow:
+    0 1px 1px var(--shadow),
+    0 10px 24px var(--shadow);
+  font-family: var(--nota-sans), sans-serif;
+}
+
+.toastText {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.toastText strong {
+  display: block;
+  font-weight: 650;
+}
+
+/* ---------- Groups view switch ---------- */
+
+.whereNote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 0;
+  gap: 12px;
+  min-height: 32px;
+  margin: 2px 0 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.whereNote .chip {
+  min-height: 32px;
+}
+
+.segment {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--press);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.segmentThumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--rule),
+    0 1px 2px var(--shadow);
+  transition: transform 200ms var(--ease-out);
+}
+
+.segment[data-view="blocks"] .segmentThumb {
+  transform: translateX(100%);
+}
+
+.segmentItem {
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 140ms ease,
+    transform 140ms var(--ease-out);
+}
+
+.segmentItem[aria-checked="true"] {
+  color: var(--ink);
+}
+
+.segmentItem:active {
+  transform: scale(0.97);
+}
+
+/* The new view settles in; the old one leaves at once, so the slip never holds both. */
+.swap {
+  transition:
+    opacity 200ms var(--ease-out),
+    translate 200ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+/* ---------- Warning signs ---------- */
+
+.sign {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  overflow: visible;
+}
+
+.sign[data-level="far"] {
+  fill: var(--red);
+  stroke: var(--red);
+}
+
+.sign[data-level="above"] {
+  fill: var(--amber-sign);
+  stroke: var(--amber-sign);
+  stroke-width: 1.5;
+}
+
+.signMark {
+  fill: none;
+  stroke: var(--paper);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+
+.sign[data-level="above"] .signMark {
+  stroke: #1d1a14;
+}
+
+.signDot {
+  fill: var(--paper);
+  stroke: none;
+}
+
+.sign[data-level="above"] .signDot {
+  fill: #1d1a14;
+}
+
+.line > .sign {
+  align-self: center;
+  margin-left: 6px;
+}
+
+.level[data-level="far"] {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.level[data-level="above"] {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+/* On a tile the sign sits in a paper ring, so it reads on every Group's ink. */
+.tileSign {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  filter: drop-shadow(0 0 0 var(--paper)) drop-shadow(0 0 1.5px var(--paper));
+}
+
+.signKey {
+  display: inline-flex;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.signKey > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.signKey .sign {
+  width: 12px;
+  height: 12px;
+}
+
+.restItem .sign {
+  width: 12px;
+  height: 12px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .segmentItem:hover {
+    color: var(--ink);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme *,
+  .theme *::before,
+  .theme *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
+
+@starting-style {
+  .reveal {
+    clip-path: inset(0 0 100% 0);
+    opacity: 0;
+  }
+}
+
+@starting-style {
+  .printed {
+    clip-path: inset(0 0 100% 0);
+  }
+}
+
+@starting-style {
+  .barFill {
+    transform: scaleY(0.6);
+  }
+}
+
+/* ---------- Live app ---------- */
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.wrap {
+  white-space: normal;
+  overflow: visible;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.email {
+  padding: 10px 0;
+  border-top: 1px dashed var(--rule);
+}
+
+.email:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.failure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--red);
+}
+
+.failure .chip {
+  min-height: 36px;
+  color: var(--ink);
+}
+
+/* Failed saves wait above the tab bar until retried, so they outlive the sheet that made them. */
+.notices {
+  position: fixed;
+  z-index: 4;
+  left: 12px;
+  right: 12px;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.notices .failure {
+  margin: 0;
+  padding: 6px 8px 6px 14px;
+  border-radius: 4px;
+  background: var(--paper);
+  box-shadow:
+    0 1px 1px var(--shadow),
+    0 10px 24px var(--shadow);
+  pointer-events: auto;
+}
+
+@media (min-width: 900px) {
+  .notices {
+    left: auto;
+    right: 24px;
+    bottom: 24px;
+    width: 360px;
+  }
+}
+
+.sheetAmount {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.reviewAll {
+  margin-top: 6px;
+}
+
+.signOut {
+  margin: 8px 4px 24px;
+}
+
+.spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+  margin: 6px 0 0 14px;
+}
+
+.sparkBar {
+  width: 6px;
+  min-height: 1px;
+  border-radius: 1px 1px 0 0;
+  background: var(--ink-g, var(--ink));
+  opacity: 0.55;
+}
+
+.sparkBar:last-child {
+  opacity: 1;
+}
+
+.payeeTotal {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: clamp(30px, 9vw, 40px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.barLink {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 4px;
+  transition: transform 140ms var(--ease-out);
+}
+
+.barLink:active {
+  transform: scale(0.97);
+}
+
+/* Money back outweighed money out: an outline, so it never reads as spending. */
+.barFill[data-negative] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ink-g, var(--ink));
+}
+
+.headLink {
+  padding: 12px 0;
+  margin: -12px 0;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 3px;
+}
+
+.payment {
+  padding: 8px 0;
+}
+
+.payment + .payment {
+  border-top: 1px dashed var(--rule);
+}
+
+/* Sign-in and Owner checks: one slip, centred on the counter. */
+.gate {
+  display: grid;
+  align-content: center;
+  width: min(100%, 440px);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+}
+
+.gate .wordmark {
+  margin: 0 4px 20px;
+}
+
+.gate code {
+  display: block;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--counter);
+  font-family: var(--nota-mono), monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.gate .button {
+  width: 100%;
+  margin-top: 4px;
+}

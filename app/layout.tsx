@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { AuthKitProvider } from "@workos-inc/authkit-nextjs/components";
+import { mono, sans } from "./nota/fonts";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,8 +14,8 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7f8f5" },
-    { media: "(prefers-color-scheme: dark)", color: "#131916" },
+    { media: "(prefers-color-scheme: light)", color: "#e6e1d5" },
+    { media: "(prefers-color-scheme: dark)", color: "#131210" },
   ],
   colorScheme: "light dark",
 };
@@ -22,7 +23,7 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { accessToken: _accessToken, ...initialAuth } = await withAuth();
   return (
-    <html lang="en">
+    <html lang="en" className={`${mono.variable} ${sans.variable}`}>
       <body>
         <AuthKitProvider initialAuth={initialAuth}>{children}</AuthKitProvider>
       </body>
