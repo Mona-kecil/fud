@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { GroupId } from "../../convex/groups";
-import { formatUnsignedAmount } from "../money";
+import { formatUnsignedAmount, netAmount } from "../money";
 import { displayName } from "../month";
 import type { Level } from "../standing";
 import { cx, ink } from "./context";
@@ -37,14 +37,18 @@ export function SlipHead({ title, meta }: { title: string; meta?: ReactNode }) {
 export function Rolling({
   value,
   currency = "IDR",
+  signed = false,
   className,
 }: {
   value: number;
   currency?: string;
+  // A net total can dip below zero when refunds outweigh payments.
+  signed?: boolean;
   className?: string;
 }) {
   const shown = useRolling(value);
-  return <span className={cx(styles.num, className)}>{formatUnsignedAmount(shown, currency)}</span>;
+  const text = signed ? netAmount(shown, currency) : formatUnsignedAmount(shown, currency);
+  return <span className={cx(styles.num, className)}>{text}</span>;
 }
 
 /**

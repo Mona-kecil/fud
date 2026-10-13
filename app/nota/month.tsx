@@ -128,8 +128,8 @@ export function TotalSlip() {
         <p className={cx(styles.rule, styles.reveal)}>
           Spent counts every IDR payment minus refunds, except transfers to My accounts. A Big
           Payment is Rent, Education, Travel, or any payment of Rp 800.000 or more. Everyday is the
-          rest. Usual is the median Everyday of up to six earlier months at the same day, once
-          there are three.
+          rest. Usual is the median Everyday of up to six earlier months at the same day, once there
+          are three.
         </p>
       )}
     </Slip>
@@ -313,30 +313,37 @@ export function BigSlip() {
       <SlipHead
         title="Big Payments"
         meta={
-          big.length === 0 ? undefined : <Rolling value={data.bigMinor} className={styles.red} />
+          big.length === 0 ? undefined : (
+            <Rolling value={data.bigMinor} signed className={cx(data.bigMinor > 0 && styles.red)} />
+          )
         }
       />
       {big.length === 0 && <p className={styles.empty}>No Big Payments this month.</p>}
-      {big.map((transaction) => (
-        <button
-          key={transaction._id}
-          className={styles.row}
-          onClick={() => openPayee(payeeKey(transaction.counterparty))}
-        >
-          <span className={styles.rowText}>
-            <span className={styles.line}>
-              <span className={styles.name}>{transactionName(transaction)}</span>
-              <span className={styles.leader} />
-              <span className={cx(styles.num, styles.amount, styles.red)}>
-                {formatUnsignedAmount(transaction.amountMinor, transaction.currency)}
+      {big.map((transaction) => {
+        const credit = transaction.direction === "credit";
+        return (
+          <button
+            key={transaction._id}
+            className={styles.row}
+            onClick={() => openPayee(payeeKey(transaction.counterparty))}
+          >
+            <span className={styles.rowText}>
+              <span className={styles.line}>
+                <span className={styles.name}>{transactionName(transaction)}</span>
+                <span className={styles.leader} />
+                <span className={cx(styles.num, styles.amount, !credit && styles.red)}>
+                  {credit ? "+" : ""}
+                  {formatUnsignedAmount(transaction.amountMinor, transaction.currency)}
+                </span>
+              </span>
+              <span className={styles.rowSub}>
+                {dayLabel(jakartaDate(transaction.occurredAt))} · {groupLabel(transaction.group)}
+                {credit ? " · refund" : ""}
               </span>
             </span>
-            <span className={styles.rowSub}>
-              {dayLabel(jakartaDate(transaction.occurredAt))} · {groupLabel(transaction.group)}
-            </span>
-          </span>
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </Slip>
   );
 }
@@ -360,7 +367,9 @@ export function Days() {
       {days.length === 0 && (
         <Slip>
           <p className={styles.empty}>
-            {filter === undefined ? "No Transactions this month." : "No Transactions in this Group."}
+            {filter === undefined
+              ? "No Transactions this month."
+              : "No Transactions in this Group."}
           </p>
         </Slip>
       )}
@@ -434,7 +443,7 @@ function TransactionRow({ transaction }: { transaction: MonthTransaction }) {
             {transactionName(transaction)}
           </span>
           <span className={styles.leader} />
-          <span className={cx(styles.num, styles.amount, transaction.big && styles.red)}>
+          <span className={cx(styles.num, styles.amount, transaction.big && !credit && styles.red)}>
             {credit ? "+" : ""}
             {formatUnsignedAmount(transaction.amountMinor, transaction.currency)}
           </span>

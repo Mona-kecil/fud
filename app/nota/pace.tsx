@@ -163,7 +163,10 @@ export function Pace({
           )
         }
         onPointerUp={(event) =>
-          dispatch({ type: "pointer-up", pointerId: event.pointerId, day: pointerDay(event) }, event)
+          dispatch(
+            { type: "pointer-up", pointerId: event.pointerId, day: pointerDay(event) },
+            event,
+          )
         }
         onPointerCancel={(event) =>
           dispatch({ type: "pointer-cancel", pointerId: event.pointerId }, event)
@@ -204,11 +207,7 @@ export function Pace({
             {usual && shown > 0 && (
               <>
                 {/* Red where Everyday ran above usual; a pale wash where it stayed under. */}
-                <path
-                  className={styles.paceOver}
-                  d={area(everyday)}
-                  clipPath={`url(#${id}over)`}
-                />
+                <path className={styles.paceOver} d={area(everyday)} clipPath={`url(#${id}over)`} />
                 <path
                   className={styles.paceUnder}
                   d={area(usual.slice(0, shown))}

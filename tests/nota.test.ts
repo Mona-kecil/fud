@@ -128,6 +128,62 @@ test("the server paints the cookie's Groups view, and an unknown stored view fal
   expect(radio("Blocks").getAttribute("aria-checked")).toBe("false");
 });
 
+test("arrow keys move the Groups switch and its focus", async () => {
+  await mount(liveData());
+  expect(radio("Usual").tabIndex).toBe(0);
+  expect(radio("Blocks").tabIndex).toBe(-1);
+  radio("Usual").focus();
+  await act(async () =>
+    radio("Usual").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    ),
+  );
+  expect(radio("Blocks").getAttribute("aria-checked")).toBe("true");
+  expect(document.activeElement).toBe(radio("Blocks"));
+  expect(radio("Blocks").tabIndex).toBe(0);
+  await act(async () =>
+    radio("Blocks").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    ),
+  );
+  expect(radio("Usual").getAttribute("aria-checked")).toBe("true");
+  expect(document.activeElement).toBe(radio("Usual"));
+});
+
+test("a refund-only Group keeps its row and its sign in both Groups views", async () => {
+  const data = monthData({
+    spentMinor: 5_000_000,
+    groups: [
+      { group: "food", amountMinor: 10_000_000, count: 2 },
+      { group: "travel", amountMinor: -5_000_000, count: 1 },
+    ],
+    against: [
+      { group: "food", amountMinor: 10_000_000, usualMinor: null },
+      { group: "travel", amountMinor: -5_000_000, usualMinor: null },
+    ],
+  });
+  await mount(liveData({ data }));
+  expect(text(button(/^Travel/))).toContain("−Rp 50.000");
+  await click(radio("Blocks"));
+  expect(paragraphs().join(" ")).not.toContain("Share of Rp 50.000 Spent");
+  expect(text(container)).toContain("Share of Rp 100.000 before Rp 50.000 back");
+  expect(text(button(/^Travel/))).toContain("+Rp 50 rb");
+});
+
+test("a Big Payment refund reads as money back", async () => {
+  const [first, second] = monthData().transactions;
+  const data = monthData({
+    bigMinor: -200_000_000,
+    transactions: [{ ...first, big: true, direction: "credit", amountMinor: 200_000_000 }, second],
+  });
+  await mount(liveData({ data }));
+  const slip = [...container.querySelectorAll("section")].find(
+    (section) => section.querySelector("h2")?.textContent === "Big Payments",
+  )!;
+  expect(text(slip)).toContain("+Rp 2.000.000");
+  expect(text(slip)).toContain("refund");
+});
+
 test("opening a Payee from a Month row shows its name; Change opens the Group sheet and saves the counterparty", async () => {
   const data = payeeData();
   const live = liveData({ usePayee: vi.fn(() => data) });

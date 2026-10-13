@@ -39,7 +39,7 @@ export function AgainstRow({
           <span className={styles.name}>{groupLabel(row.group)}</span>
           <Sign level={level} />
           <span className={styles.leader} />
-          <Rolling value={row.amountMinor} className={styles.amount} />
+          <Rolling value={row.amountMinor} signed className={styles.amount} />
         </span>
         <span className={styles.againstTrack} aria-hidden="true">
           <span
@@ -74,17 +74,36 @@ const choices: { id: View; label: string; Icon: () => React.ReactNode }[] = [
   { id: "blocks", label: "Blocks", Icon: BlocksIcon },
 ];
 
+const steps: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+
 /** A two-way switch whose thumb slides, so the change reads as one control moving. */
 export function ViewSwitch() {
   const { view, setView } = useNota();
+  // A radio group is one tab stop; arrows move the choice and the focus together.
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = steps[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const index =
+      (choices.findIndex(({ id }) => id === view) + step + choices.length) % choices.length;
+    setView(choices[index].id);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[index]?.focus();
+  };
   return (
-    <div className={styles.segment} role="radiogroup" aria-label="Show Groups as" data-view={view}>
+    <div
+      className={styles.segment}
+      role="radiogroup"
+      aria-label="Show Groups as"
+      data-view={view}
+      onKeyDown={onKeyDown}
+    >
       <span className={styles.segmentThumb} aria-hidden="true" />
       {choices.map(({ id, label, Icon }) => (
         <button
           key={id}
           role="radio"
           aria-checked={view === id}
+          tabIndex={view === id ? 0 : -1}
           className={styles.segmentItem}
           onClick={() => setView(id)}
         >
@@ -127,7 +146,7 @@ function OwnLine() {
 function TallyRows() {
   const { filter, showGroup } = useNota();
   const rows = useMonth()
-    .against.filter(({ amountMinor, usualMinor }) => amountMinor > 0 || !!usualMinor)
+    .against.filter(({ amountMinor, usualMinor }) => amountMinor !== 0 || !!usualMinor)
     .sort((a, b) => (a.group === null ? 1 : b.group === null ? -1 : b.amountMinor - a.amountMinor));
   const top = Math.max(
     1,
@@ -150,11 +169,22 @@ export function WhereSlip() {
   const data = useMonth();
   const { month, currentMonth, today } = live;
   const current = month === currentMonth;
+  // Blocks draw only Groups that spent; a Group whose refunds outweigh its payments sits outside them.
+  const counted = data.groups.filter(({ group }) => group !== "own");
+  const paid = counted.reduce((sum, { amountMinor }) => sum + Math.max(0, amountMinor), 0);
+  const back = counted.reduce((sum, { amountMinor }) => sum - Math.min(0, amountMinor), 0);
   const note =
     view === "blocks" ? (
-      <>
-        Share of <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span> Spent
-      </>
+      back > 0 ? (
+        <>
+          Share of <span className={styles.num}>{formatUnsignedAmount(paid)}</span> before{" "}
+          <span className={styles.num}>{formatUnsignedAmount(back)}</span> back
+        </>
+      ) : (
+        <>
+          Share of <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span> Spent
+        </>
+      )
     ) : current ? (
       `Against usual by ${dayLabel(today, false)}`
     ) : (
