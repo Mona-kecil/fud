@@ -1,38 +1,38 @@
-# Group suggestion
+# Group Suggestion
 
-A Not grouped Payee can show a proposed Group above the Group choices. The Owner confirms it through the suggestion button. Fud applies that choice to every Transaction for the Payee.
+Kopi Orbit starts Not grouped. The Group sheet offers Food & drink. Confirming it assigns the Group to every Transaction for this Payee.
 
 ## Sub-features
 
-- `suggestion-month` opens the suggestion from the Month no-group prompt.
-- `suggestion-payee` opens the same suggestion through Payee Change.
-- `suggestion-close` closes without assigning a Group.
-- `suggestion-confirm` persists the proposed Group and removes Not grouped.
-- `suggestion-remove` removes the Group and restores the seed.
+- `suggestion-month`: Needs a Group Other Group entry.
+- `suggestion-payee`: Payee Change entry.
+- `suggestion-close`: Escape leaves the Group unchanged.
+- `suggestion-confirm`: confirm, reload, and stored Group read.
+- `suggestion-remove`: remove and restore Not grouped.
 
 ## How to get to it (user POV)
 
-- On Month, choose 1 payee this month has no group.
-- On the KOPI ORBIT Payee page, choose Change.
-- In the sheet, choose Food & drink · Suggested to confirm, Close group choices to leave, or Remove group after assignment.
+- On Month, find Needs a Group and choose Other Group for Kopi Orbit.
+- Open Kopi Orbit from Transactions and choose Change.
+- Choose Food & drink · Suggested, or press Escape to close.
+- After assignment, choose Change and Remove group.
 
 ## Driving it with Playwright
 
-Preconditions:
+Launch, Doctor, and Sign-in must pass with a fresh run id. Use the fictional seed.
 
-- Launch, Doctor, and Sign-in have passed. KOPI ORBIT is Not grouped; its Group Suggestion is Food & drink.
+Run `.claude/skills/verify/scripts/drive.mjs "$RUN_ID" group-suggestion`.
 
-- **Run.** Execute `.claude/skills/verify/scripts/drive.mjs "$RUN_ID" group-suggestion`.
-- **Month entry.** `page.getByRole('button', { name: /1 payee this month has no group/ }).click()` opens `getByRole('dialog', { name: 'Kopi Orbit', exact: true })`. Its `getByRole('button', { name: 'Food & drink · Suggested', exact: true })` appears above the ordered choices.
-- **Close.** Click `Close group choices`; the dialog disappears without confirmation.
-- **Payee entry.** Open KOPI ORBIT from Month Transactions and click `Change`. The same dialog and suggestion appear, with an all-time amount.
-- **Confirm.** Click `Food & drink · Suggested`, wait for the dialog to disappear, and reload. The Payee Group reads Food & drink. The helper reads the stored Payee's Group through the local backend CLI and requires `food`.
-- **Restore.** Click Change, then Remove group, and reload. The Payee reads Not grouped and the stored Group row is gone.
-- **Proof.** `group-suggestion.png`, `group-payee-suggestion.png`, `group-confirmed.png`, ARIA snapshots, and a stored Group action record cover both entries and persistence.
+- Scope the Month section by heading Needs a Group. Click Other Group. Require dialog Kopi Orbit and button Food & drink · Suggested.
+- Capture the Month sheet. Press Escape and wait for detachment. Require no Group assignment.
+- Click the Kopi Orbit button in Transactions, then Change. Require the same named dialog, suggestion, and all-time amount.
+- Click Food & drink · Suggested and wait for detachment. Reload. Scope the Payee section by its Change button and require Food & drink.
+- Read the real local payees table through the Convex CLI. Require Kopi Orbit stored group food. Record the read separately from the UI assertion.
+- Click Change and Remove group. Reload and require Not grouped. Require no Kopi Orbit row in payees.
+- Capture `group-suggestion.png`, `group-payee-suggestion.png`, and `group-confirmed.png` with ARIA files. Record confirmation and restoration.
 
 ## Gotchas
 
-- Opening a suggestion does not assign it. The Owner must press the suggestion or a Group choice.
-- Grouped Payees cast one vote each through shared words; ties or no votes use merchant keywords. My accounts casts no vote.
-- A Group change applies to all Transactions for that Payee, so reload a second view before claiming persistence.
-- Restore Not grouped through the UI before the Owner negative check or a second focused run.
+- The old no-group prompt and Close group choices button are gone. Nota uses Other Group and Escape.
+- Add to Food & drink is a separate direct-confirmation control. This recipe confirms through the sheet to retain the existing suggestion contract.
+- Do not reload before the mutation has settled. Restore Not grouped before later checks.

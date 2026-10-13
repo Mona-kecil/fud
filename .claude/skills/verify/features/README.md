@@ -1,40 +1,48 @@
 # fud verification map
 
-This directory is the maintained source for fud's mobile web verification. Read the index, then the feature recipe. The commands drive the real app and local backend with a WorkOS Staging session that passes the Owner gate.
+This map drives Nota through the real app, local Convex, and a WorkOS Staging Owner session. Read [SKILL.md](../SKILL.md), then each recipe under review.
 
-## Baseline preconditions
+## Preconditions
 
-- Run Launch, Doctor, and Sign-in from [SKILL.md](../SKILL.md) with one fresh `RUN_ID`.
-- Use the app and backend URLs printed by Launch. Never drive another instance.
-- The seed spans thirteen Jakarta months ending today. `LANTERN MARKET` spans thirteen Transaction months. `KOPI ORBIT` starts Not grouped with a Food & drink Group Suggestion.
-- Current-month Spent is Rp 3,252,000: Everyday Rp 202,000 plus Big Payments Rp 3,050,000. My accounts Rp 2,000,000 and USD 12.50 count toward neither total.
-- Evidence goes to `.verify/evidence/$RUN_ID/`; cookies and logs stay in private scratch.
+- Run Launch, Doctor, and Sign-in with one fresh run id.
+- Use only the app and backend URLs from Launch.
+- The seed spans thirteen Jakarta months. Lantern Market has thirteen Transaction months. Kopi Orbit starts Not grouped with a Food & drink Group Suggestion.
+- Current Spent is Rp 3.252.000: Everyday Rp 202.000 plus Big Payments Rp 3.050.000. My accounts Rp 2.000.000 and USD 12.50 count toward neither total.
+- Mobile uses 430×932 at scale factor two with touch. Desktop uses a separate 1440×900 context at scale factor one with no mobile or touch emulation.
+- Keep cookies, env values, and raw logs in private scratch. Evidence lives in `.verify/evidence/$RUN_ID/`.
 
 ## Driving conventions
 
-- Start each recipe with baseline seed state. The drive resets the Month screen between features.
-- Use the executable `drive.mjs` modes below. Each recipe names the Playwright locator used by that mode.
-- Prefer roles, accessible names, and routes over coordinates. Scope duplicate Payee links to `Transactions` or `Big payments`.
-- Group confirmation restores Not grouped through `Remove group`. Launch a fresh run if another mutation changed the seed.
-- Use 430×932 at scale factor 2. Review PNGs alongside ARIA snapshots.
+- `all` runs every mode below. Each mode also runs the unchanged three signed-out route checks, a signed-in backend check, and Owner refusal and restoration.
+- Reset Month between features. Restore Usual after Groups and Not grouped after Group confirmation.
+- Use roles, accessible names, and routes. Nota's Transaction, Big Payment, and Repeating Payment rows are buttons that open Payees.
+- Scope Transactions and Payee Transactions by their named regions. Scope unnamed slips by their H2. Use navigation Sections for mobile tabs and the desktop sidebar.
+- Pair every PNG with an ARIA snapshot and action record. Inspect every clean-run PNG.
+- Require `clientErrors: []` and no Next overlay issues. Capture hides only a healthy Next indicator and restores it after the screenshot.
+- Keep the Owner refusal screen out of screenshots. It prints the sign-in id.
+- Run Cleanup after every attempt, including failures. Keep evidence.
 
-## Proof and skip reporting
+## Features and modes
 
-- Capture the action, route, and result with the feature id in `actions.jsonl`.
-- Pair UI screenshots with ARIA snapshots. Keep fud visible.
-- Confirm mutations by reload and a second read of the stored Group.
-- Record commands, status codes, exit codes, and backend URL. Do not include secrets or storage state.
-- Report failed or skipped entry points with their attempted command and unmet precondition. A different path does not verify a skip.
-- Run Cleanup after each attempt. Keep the evidence.
+- [Signed out](signed-out.md): `signed-out`; three private routes, no seed data or backend connection.
+- [Month](month.md): `month`; sentence lead, totals, Pace, Transaction rows, Group filter, navigation.
+- [Groups view](groups-view.md): `groups-view`; Blocks, reload, server Flight prop, localStorage, cookie, restore Usual.
+- [Trends](trends.md): `trends`; lead, twelve bar buttons, changing readout, same-day Usual, Month returns.
+- [Payee](payee.md): `payee`; three to nine months, focus, sticky Back, Repeating Payments, chart links.
+- [Group Suggestion](group-suggestion.md): `group-suggestion`; Other Group and Change, confirm, reload, stored Group, removal.
+- [Big Payments](big-payments.md): `big-payments`; four rows and all four Payee routes.
+- [Emails](emails.md): `emails`; last-email lead, unknown-format count, real rows, client health.
+- [Desktop](desktop.md): `desktop`; sidebar Month → Trends → Emails at 1440×900.
+- [Not found](not-found.md): `not-found`; valid-session unknown path returns HTTP 404.
 
-## Feature entry contract
+## Evidence
 
-Each feature starts with an H1 and a paragraph about user behavior. Its four H2s list sub-feature ids, user entry points, exact harness actions and observable results, and gotchas.
+Each recipe lists its PNGs. Every PNG has a matching `.aria.txt` file. A full run also requires `launch.json`, `doctor.json`, `seed.json`, `actions.jsonl`, `drive-all.json`, and `cleanup.json`. The drive JSON records backend totals, Group persistence, Trends readouts, Payee counts and focus, Emails, desktop settings, unknown-route status, and Owner restoration.
 
-## Features
+The Groups reload proof reads `initialView: blocks` from server response Flight HTML before checking the loaded radio. The Owner gate renders before live data, so this is a server-prop check, not a claim that live Group tiles render on the server.
 
-- [Month screen](month.md): totals, Group filters, Transaction labels, month navigation.
-- [Trends](trends.md): twelve-month bars, same-day Usual, month links.
-- [Payee page](payee.md): three-month start, six-month reveal, focus, route and return links.
-- [Group suggestion](group-suggestion.md): Month prompt, Payee Change, confirmation, persistence, removal.
-- [Big payments](big-payments.md): Group and amount rules, isolated list, Payee links.
+Report each command and exit code. Report failed entry points with their attempted command and unmet precondition. A different path does not verify a skip. The probe must exit one with verify-probe; the clean run must exit zero with no client errors.
+
+## Recipe contract
+
+Each feature has an H1 and a paragraph about user behavior. Four H2s list sub-features, user entry points, exact harness actions and results, and gotchas.
