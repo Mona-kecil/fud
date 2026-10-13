@@ -182,6 +182,15 @@ test("a Big Payment refund reads as money back", async () => {
   )!;
   expect(text(slip)).toContain("+Rp 2.000.000");
   expect(text(slip)).toContain("refund");
+  const heads = [...container.querySelectorAll("span")].filter(
+    (span) => span.textContent === "Big Payments",
+  );
+  for (const head of heads) {
+    const amount = head.parentElement!.lastElementChild!;
+    expect(text(amount)).toBe("−Rp 2.000.000");
+    expect(amount.className).not.toMatch(/red/);
+  }
+  expect(heads.length).toBeGreaterThan(0);
 });
 
 test("opening a Payee from a Month row shows its name; Change opens the Group sheet and saves the counterparty", async () => {
