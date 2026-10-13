@@ -1,36 +1,38 @@
 # Trends
 
-Trends shows Everyday and Big Payments for the twelve months ending in the current Jakarta month, then Spent by Group. The current month and its Usual compare through the same day.
+Trends leads with a Group comparison. Its Months bars change a readout. Groups against usual follows.
 
 ## Sub-features
 
-- `trends-window` shows twelve month bars with the current month marked so far.
-- `trends-usual` shows Usual by today's date for a partial month.
-- `trends-month-link` opens a month from its bar.
-- `trends-return` returns to the month carried in the route.
+- `trends-lead`: the seed leads with Shopping above its zero usual.
+- `trends-bars`: twelve named buttons and the current-month readout.
+- `trends-pick`: selecting the previous bar changes the readout and pressed state.
+- `trends-usual`: Groceries compares the same Jakarta day across six prior months.
+- `trends-month`: Open month button and Sections Month link return to Month.
 
 ## How to get to it (user POV)
 
-- Choose Trends across months on the Month screen.
-- Open `/trends?month=YYYY-MM` after sign-in.
-- Choose a month bar to open that Month screen; choose the return month link above Trends to go back.
+- Choose Trends in the Sections tab bar or desktop sidebar.
+- Open `/trends?month=YYYY-MM`.
+- Pick a Months bar, then choose Open <month>. Choose Month in Sections to return.
 
 ## Driving it with Playwright
 
-Preconditions:
+Launch, Doctor, and Sign-in must pass with a fresh run id. Use the fictional seed.
 
-- Launch, Doctor, and Sign-in have passed. Six prior months have Transactions; the seed also has thirteen months of history.
+Run `.claude/skills/verify/scripts/drive.mjs "$RUN_ID" trends`.
 
-- **Run.** Execute `.claude/skills/verify/scripts/drive.mjs "$RUN_ID" trends`.
-- **Open.** `page.getByRole('link', { name: /Trends across months/ }).click()` opens `/trends?month=YYYY-MM` and heading `Trends`. List `Monthly Spent` contains twelve links.
-- **Compare.** Scope a list item by `getByRole('heading', { name: 'Groceries', exact: true })`, then wait for `getByText(/^Usual by /)`. The public Trends query must match the independent seed median through today's Jakarta day across six prior months. Each prior month has a Rp 900,000 charge on day 28; before that day, Usual excludes it while the past-month bars include it.
-- **Month link.** In `getByRole('list', { name: 'Monthly Spent', exact: true })`, click the previous month's accessible link, which starts with its full month and year. The Month heading and route change to that month.
-- **Direct and return.** `page.goto(appUrl + '/trends?month=' + month)` opens the signed-in route. Click the link inside navigation `Return to spending month`; the Month screen returns to the month from the route.
-- **Proof.** `trends-usual.png`, `trends-direct.png`, ARIA snapshots, and `drive-trends.json` or `drive-all.json` record the Usual amount, six prior months, both entries, and the month links.
+- Use navigation Sections and link Trends. Wait for group Months, not the removed Monthly Spent list.
+- Require the Shopping lead and twelve buttons inside Months. Buttons name the full month and year, optional so far, and Spent.
+- Scope the readout to `[aria-live="polite"]` inside the section headed Spent each month. Require the current month and Rp 3.252.000.
+- Scope the section by heading Groups against usual. Its Groceries button shows Usual by <date> for a partial month, or Usual at month-end, followed by the seeded median in rupiah.
+- Read the public Trends query. Require twelve months and the independent seeded Groceries median through the same day across six prior months.
+- Click the previous-month button. Require a changed readout and `aria-pressed="true"`. Click Open <month>; require the Month route and heading.
+- Open the direct Trends route. Choose Sections link Month and require the original return month.
+- Capture `trends-usual.png`, `trends-against-usual.png`, `trends-picked.png`, and `trends-direct.png` with ARIA files and readout evidence.
 
 ## Gotchas
 
-- Usual is a median, with at least three prior months that have Transactions. A counted month without a Group contributes zero.
-- Day comparison caps at the prior month's length. On today's month-end, the label becomes Usual and the comparison uses complete prior months.
-- Past-month bars keep full-month Spent. The current bar stops at today. My accounts does not appear in counted Groups.
-- The chart starts scrolled to the newest month. Use its named links; do not click bar coordinates.
+- Bar buttons pick a month. They do not navigate until Open <month>.
+- Group rows are buttons, not list items or Group headings.
+- Day-28 historical charges count in past bars but stay outside Usual before that day. At month-end Usual uses full months.

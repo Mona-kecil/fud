@@ -42,10 +42,10 @@ await main(async () => {
     ]);
     const page = await ctx.newPage();
     await page.goto(state.appUrl);
-    await page.getByRole("heading", { name: /^Spent so far in/ }).waitFor({ timeout: 60_000 });
+    await page.getByText(/^Spent so far in /).waitFor({ timeout: 60_000 });
     await page
       .getByRole("region", { name: "Transactions", exact: true })
-      .getByRole("link", { name: new RegExp(state.seed.names.history, "i") })
+      .getByRole("button", { name: new RegExp(state.seed.names.history, "i") })
       .first()
       .waitFor();
     await assertClientHealthy(ctx, "sign-in");

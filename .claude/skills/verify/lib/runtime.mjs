@@ -286,6 +286,7 @@ export async function context(
   signedIn = true,
   clientErrors = [],
   consoleNoise = [],
+  options = {},
 ) {
   const secrets = await credentials();
   const ctx = await client.newContext({
@@ -297,6 +298,7 @@ export async function context(
     timezoneId: "Asia/Jakarta",
     colorScheme: "light",
     ...(signedIn ? { storageState: join(state.temp, "storage-state.json") } : {}),
+    ...options,
   });
   const checks = { clientErrors, secrets, feature: "auth" };
   browserChecks.set(ctx, checks);
@@ -313,22 +315,6 @@ export async function context(
     page.on("pageerror", (error) => record("pageerror", error.message));
     page.on("console", (message) => {
       if (message.type() !== "error") return;
-      // Observed on the signed-out route: Chrome requests /favicon.ico, which fud
-      // does not serve. Match that URL and exact 404 text; other resource errors fail.
-      if (
-        message.text() ===
-          "Failed to load resource: the server responded with a status of 404 (Not Found)" &&
-        message.location().url === `${state.appUrl}/favicon.ico`
-      ) {
-        consoleNoise.push({
-          at: new Date().toISOString(),
-          feature: checks.feature,
-          url: scrub(message.location().url, secrets),
-          type: "console.error",
-          message: scrub(message.text(), secrets),
-        });
-        return;
-      }
       record("console.error", message.text());
     });
   });
