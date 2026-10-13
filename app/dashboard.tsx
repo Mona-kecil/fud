@@ -62,11 +62,15 @@ function OwnerNota({ initialView }: { initialView?: string }) {
   const latestEmailAt = useQuery(api.inboundEmails.latestReceivedAt);
   const setGroup = useMutation(api.spending.setPayeeGroup);
   const endRepeatingPayment = useMutation(api.spending.endRepeatingPayment);
+  const publicKey = useQuery(api.pushSubscriptions.publicKey);
+  const subscribe = useMutation(api.pushSubscriptions.subscribe);
+  const unsubscribe = useMutation(api.pushSubscriptions.unsubscribe);
   const ids = useMemo(() => data?.transactions.map(({ _id }) => _id), [data]);
   const { unseen, markSeen } = useUnseen(month, ids);
 
   const live = useMemo<Live>(
     () => ({
+      alerts: { publicKey, subscribe, unsubscribe },
       now,
       today,
       month,
@@ -82,6 +86,9 @@ function OwnerNota({ initialView }: { initialView?: string }) {
       endRepeatingPayment,
     }),
     [
+      publicKey,
+      subscribe,
+      unsubscribe,
       now,
       today,
       month,

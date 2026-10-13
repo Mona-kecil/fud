@@ -3,6 +3,7 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import { suggestGroup } from "./groupSuggestion";
 import { groupValidator } from "./groups";
 import { isOwner } from "./owner";
+import { loadMonth } from "./monthData";
 import { payeeKey } from "./payee";
 import { grabBookingCode, grabTrip, type GrabTrip } from "./grab";
 import {
@@ -64,16 +65,7 @@ export const month = query({
       throw new Error("Use a day from 1 to 31.");
     }
     if (!(await isOwner(ctx))) return null;
-    const transactions = await ctx.db
-      .query("transactions")
-      .withIndex("by_occurredAt", (q) =>
-        q
-          .gte("occurredAt", monthStart(shiftMonth(args.month, -6)))
-          .lt("occurredAt", monthEnd(args.month)),
-      )
-      .collect();
-    const payees = await ctx.db.query("payees").collect();
-    const payeeMap = new Map(payees.map((payee) => [payee.name, payee.group]));
+    const { transactions, payees: payeeMap } = await loadMonth(ctx, args.month);
     const ends = await ctx.db.query("repeatingPaymentEnds").collect();
     const endMap = new Map(
       ends.map((end) => [JSON.stringify([end.name, end.currency]), end.lastPaidAt]),

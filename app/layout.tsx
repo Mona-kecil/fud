@@ -3,10 +3,12 @@ import { withAuth } from "@workos-inc/authkit-nextjs";
 import { AuthKitProvider } from "@workos-inc/authkit-nextjs/components";
 import { mono, sans } from "./nota/fonts";
 import "./globals.css";
+import { ServiceWorker } from "./service-worker";
 
 export const metadata: Metadata = {
   title: "fud · Financial Buddy",
   description: "Bank emails in. Your money in view.",
+  appleWebApp: { capable: true, title: "fud", statusBarStyle: "default" },
 };
 export const viewport: Viewport = {
   width: "device-width",
@@ -25,6 +27,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={`${mono.variable} ${sans.variable}`}>
       <body>
+        <ServiceWorker />
         <AuthKitProvider initialAuth={initialAuth}>{children}</AuthKitProvider>
       </body>
     </html>

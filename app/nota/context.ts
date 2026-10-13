@@ -5,6 +5,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
 import { groups, type GroupId } from "../../convex/groups";
 import type { GroupSuggestion, MonthData, Payee, RepeatingPaymentEnd, TrendsData } from "../month";
+import type { PushSettings } from "../push-control";
 
 // Two ways to read the Groups slip: each Group against its usual, or blocks sized by share.
 export type View = "tally" | "blocks";
@@ -16,6 +17,7 @@ export type InboundEmail = FunctionReturnType<typeof api.inboundEmails.recent>[n
 
 /** What the screens read and write. Convex fills it in the app; tests fill it with fixtures. */
 export type Live = {
+  alerts?: PushSettings;
   now: number;
   today: string;
   month: string;

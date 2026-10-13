@@ -38,6 +38,29 @@ The frontend auth adapter ports the wiring from [WorkOS's reference template](ht
 
 Turbopack's root is set to this repo so a parent lockfile does not change its scope. If a restricted environment reports Watchpack `EMFILE` errors, run `WATCHPACK_POLLING=true pnpm dev` to use polling for Next's file watcher.
 
+## Far above Alert
+
+The Owner can turn on one Alert per Jakarta month when Everyday so far reaches Far above usual. Only received Inbound Emails that insert new Transactions check the current month. Copies and reparse send no Alert. The send goes to each subscribed device. Its month is recorded only once VAPID settings and a subscribed device exist; a failed send does not retry it.
+
+Generate a VAPID key pair in your terminal. Keep the private key out of source files:
+
+```sh
+npx web-push generate-vapid-keys
+npx convex env set VAPID_PUBLIC_KEY '<public-key>'
+npx convex env set VAPID_PRIVATE_KEY '<private-key>'
+npx convex env set VAPID_SUBJECT 'mailto:<your-email>'
+```
+
+Set the same three values on production:
+
+```sh
+npx convex env set --prod VAPID_PUBLIC_KEY '<public-key>'
+npx convex env set --prod VAPID_PRIVATE_KEY '<private-key>'
+npx convex env set --prod VAPID_SUBJECT 'mailto:<your-email>'
+```
+
+On an iPhone with iOS 16.4 or later, open fud over HTTPS in Safari, tap Share, then Add to Home Screen. Open fud from that icon and sign in. In Emails, tap **Alert me when far above usual** beside Sign out and allow notifications. On desktop, the control sits under the section links. **Far above Alert on · Turn off** removes this device's subscription. If notifications are blocked, change their permission in Settings, then reopen fud. The client reads the public key from the Owner-gated Convex query; Next needs no VAPID env value.
+
 ## Publish
 
 Vercel builds each push to `main`. `vercel.json` runs `npx convex deploy --cmd 'pnpm build'`: it pushes the Convex functions to the production deployment, then builds Next with that deployment's URL. Other branches fail to build because their previews have no deploy key.
