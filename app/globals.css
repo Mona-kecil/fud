@@ -1,14 +1,16 @@
 @import "tailwindcss";
 
-/* The counter colour shows behind the slips during overscroll and before hydration. */
 html {
-  background: #e6e1d5;
+  background: #fff9eb;
+  color: #3b2b25;
+  color-scheme: light;
+  font-family: var(--nota-sans), sans-serif;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior: none;
 }
-
-@media (prefers-color-scheme: dark) {
-  html {
-    background: #131210;
-  }
+input,
+textarea,
+select {
+  font: inherit;
+  font-size: 16px;
 }

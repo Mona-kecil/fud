@@ -2,6 +2,7 @@
 
 import { AnimatePresence, MotionConfig, motion, type PanInfo } from "motion/react";
 import { usePathname, useSearchParams } from "next/navigation";
+import Image from "next/image";
 import {
   useCallback,
   useEffect,
@@ -14,9 +15,9 @@ import {
   type RefObject,
 } from "react";
 import { Toaster, toast } from "sonner";
-import type { GroupId } from "../../convex/groups";
+import type { GroupId } from "../../domain/groups";
 import { formatUnsignedAmount } from "../money";
-import { PushControl } from "../push-control";
+import { Settings } from "./settings";
 import {
   emptySheet,
   payeeKey,
@@ -38,7 +39,7 @@ import {
 import { Emails } from "./emails";
 import { GroupSheet } from "./group-sheet";
 import { usePreference, useWide } from "./hooks";
-import { ChevronLeft, CloseIcon, MailIcon, ReceiptIcon, TrendsIcon } from "./icons";
+import { ChevronLeft, CloseIcon, MailIcon, ReceiptIcon, TrendsIcon, SettingsIcon } from "./icons";
 import {
   Answer,
   BigSlip,
@@ -56,16 +57,19 @@ import { Trends } from "./trends";
 import { WhereSlip } from "./where";
 
 const tabs: { id: Tab; label: string; path: string; Icon: () => ReactNode }[] = [
-  { id: "month", label: "Month", path: "/", Icon: ReceiptIcon },
-  { id: "trends", label: "Trends", path: "/trends", Icon: TrendsIcon },
-  { id: "emails", label: "Emails", path: "/emails", Icon: MailIcon },
+  { id: "month", label: "Bulan", path: "/", Icon: ReceiptIcon },
+  { id: "trends", label: "Tren", path: "/trends", Icon: TrendsIcon },
+  { id: "emails", label: "Email", path: "/emails", Icon: MailIcon },
+  { id: "settings", label: "Atur Fud", path: "/settings", Icon: SettingsIcon },
 ];
 
 const drawer = [0.32, 0.72, 0, 1] as const;
 
 const tabAt = (pathname: string) => tabs.find(({ path }) => path === pathname)?.id ?? null;
-const tabHref = (tab: Tab, month: string) =>
-  `${tabs.find(({ id }) => id === tab)!.path}?month=${month}`;
+const tabHref = (tab: Tab, month: string, base = "") => {
+  const path = tabs.find(({ id }) => id === tab)!.path;
+  return `${base && path === "/" ? base : base + path}?month=${month}`;
+};
 
 // Next keeps usePathname and useSearchParams in step with the History API, so screens
 // change without a server round trip.
@@ -143,9 +147,20 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
   const pathname = usePathname();
   const params = useSearchParams();
   const wide = useWide();
-  const [view, setView] = usePreference("nota.view", views, "tally", initialView);
-  const payee = pathname === "/payee" ? (params.get("name") ?? "") : null;
-  const routeTab = tabAt(pathname);
+  // Saving preferences marks the Owner onboarded before the Gmail step finishes.
+  const [requiredOnboarding, setRequiredOnboarding] = useState(false);
+  if (live.preferences?.onboarded === false && !requiredOnboarding) setRequiredOnboarding(true);
+  const onboarding = requiredOnboarding || params.get("setup") === "1";
+  const base = live.demo ? "/demo" : "";
+  const routePath = base ? pathname.slice(base.length) || "/" : pathname;
+  const [view, setView] = usePreference(
+    base ? "demo.nota.view" : "nota.view",
+    views,
+    "tally",
+    initialView,
+  );
+  const payee = routePath === "/payee" ? (params.get("name") ?? "") : null;
+  const routeTab = tabAt(routePath);
   // A Payee opens over whichever tab sat beneath it.
   const [under, setUnder] = useState<Tab>(routeTab ?? "month");
   if (routeTab !== null && routeTab !== under) setUnder(routeTab);
@@ -171,13 +186,13 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
 
   const showMonth = useCallback(
     (next: string, group?: GroupId | null) => {
-      if (next !== month || tab !== "month" || payee !== null) go(tabHref("month", next));
+      if (next !== month || tab !== "month" || payee !== null) go(tabHref("month", next, base));
       setFiltered(group === undefined ? undefined : { month: next, group });
       // A Group from Trends lands on its Transactions, so the list is the answer.
       if (group !== undefined) toDays();
       else monthScreen.current?.scrollTo({ top: 0 });
     },
-    [month, tab, payee],
+    [month, tab, payee, base],
   );
 
   const showTab = useCallback(
@@ -186,30 +201,30 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
         if (next === "month") monthScreen.current?.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
-      go(tabHref(next, month));
+      go(tabHref(next, month, base));
     },
-    [tab, payee, month],
+    [tab, payee, month, base],
   );
 
   const openPayee = useCallback(
     (name: string) => {
-      const url = `/payee?name=${encodeURIComponent(name)}&month=${month}`;
+      const url = `${base}/payee?name=${encodeURIComponent(name)}&month=${month}`;
       // Payee to Payee swaps in place, so Back still returns to the tab.
       if (payee !== null) return go(url, true);
       pushedPayee.current = true;
       go(url);
     },
-    [month, payee],
+    [month, payee, base],
   );
 
   const closePayee = useCallback(() => {
     if (pushedPayee.current) window.history.back();
-    else go(tabHref(tab, month), true);
-  }, [tab, month]);
+    else go(tabHref(tab, month, base), true);
+  }, [tab, month, base]);
 
   const showTransaction = useCallback(
     (id: string) => {
-      if (tab !== "month" || payee !== null) go(tabHref("month", month));
+      if (tab !== "month" || payee !== null) go(tabHref("month", month, base));
       setFiltered(undefined);
       // The row mounts with the screen, so wait a frame before scrolling to it.
       requestAnimationFrame(() =>
@@ -218,7 +233,7 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
           ?.scrollIntoView({ block: "center", behavior: "smooth" }),
       );
     },
-    [tab, payee, month],
+    [tab, payee, month, base],
   );
 
   const nota = useMemo<NotaState>(
@@ -261,7 +276,7 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
     ],
   );
 
-  // Every new Transaction prints a slip at the top: amount first, then where it went.
+  // The notice opens a new Transaction without losing the selected month.
   const toasted = useRef(new Set<string>());
   useEffect(() => {
     for (const id of live.unseen) {
@@ -288,7 +303,7 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
                 showTransaction(id);
               }}
             >
-              See
+              Lihat
             </button>
           </div>
         ),
@@ -306,7 +321,22 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
   return (
     <NotaContext.Provider value={nota}>
       <div className={`${styles.theme} ${styles.root}`}>
-        {wide ? <Wide {...shell} /> : <Phone {...shell} />}
+        {onboarding ? (
+          <main className={styles.onboarding}>
+            <p className={styles.wordmark}>fud</p>
+            <Settings
+              onboarding
+              onDone={() => {
+                setRequiredOnboarding(false);
+                go(tabHref("month", live.month, live.demo ? "/demo" : ""), true);
+              }}
+            />
+          </main>
+        ) : wide ? (
+          <Wide {...shell} />
+        ) : (
+          <Phone {...shell} />
+        )}
         <div className={styles.notices}>
           {!sheet.open && (
             <SaveErrors
@@ -314,18 +344,32 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
               onRetry={(error) => save(error, error.group, false)}
             />
           )}
-          <SaveErrors errors={ends.errors} onRetry={ends.end} action="end repeating payment to" />
+          <SaveErrors
+            errors={ends.errors}
+            onRetry={ends.end}
+            action="mengakhiri pembayaran rutin ke"
+          />
         </div>
         <GroupSheet
           sheet={sheet}
           suggestions={sheetOptions.suggestions ?? []}
-          period={sheetOptions.period ?? "this month"}
+          period={sheetOptions.period ?? "bulan ini"}
           onClose={() => dispatch({ type: "close" })}
           onSave={(name, group, advance) =>
             save({ name, counterparty: counterpartyOf(name) }, group, advance)
           }
         />
         <Toaster
+          containerAriaLabel="Notifikasi"
+          toastOptions={{
+            style: {
+              fontFamily: "var(--nota-sans), sans-serif",
+              background: "var(--paper)",
+              color: "var(--ink)",
+              borderColor: "var(--rule)",
+              borderRadius: 12,
+            },
+          }}
           position="top-center"
           offset={wide ? 24 : 72}
           mobileOffset={{ top: 72, left: 12, right: 12 }}
@@ -349,7 +393,7 @@ function MonthSwipe({ children }: { children: ReactNode }) {
   const onDragEnd = (_: unknown, info: PanInfo) => {
     const swipe = Math.abs(info.offset.x) > 80 || Math.abs(info.velocity.x) > 500;
     if (!swipe) return;
-    // Pulling right reveals the earlier slip, like paging back through a roll.
+    // Pulling right opens the earlier month.
     const back = info.offset.x > 0;
     const next = shiftMonth(live.month, back ? -1 : 1);
     if (back ? earliest !== null && next >= earliest : next <= live.currentMonth) showMonth(next);
@@ -371,10 +415,11 @@ function MonthSwipe({ children }: { children: ReactNode }) {
 
 function MonthStatus() {
   const { live } = useNota();
-  if (live.data === null) return <p className={styles.lead}>This record is unavailable.</p>;
+  if (live.data === null)
+    return <p className={styles.lead}>Catatan belum dapat dimuat. Coba muat ulang.</p>;
   return (
     <p className={styles.lead} role="status">
-      Loading this month…
+      Memuat bulan ini…
     </p>
   );
 }
@@ -387,8 +432,8 @@ function MonthPhone() {
         <MonthBar />
         {live.data && (
           <div key={live.month} className={styles.reveal}>
-            <Answer />
             <TotalSlip />
+            <Answer />
           </div>
         )}
       </MonthSwipe>
@@ -413,7 +458,7 @@ function TabLinks({ className }: { className: string }) {
   return tabs.map(({ id, label, Icon }) => (
     <a
       key={id}
-      href={tabHref(id, live.month)}
+      href={tabHref(id, live.month, live.demo ? "/demo" : "")}
       className={className}
       aria-current={tab === id ? "page" : undefined}
       onClick={inPlace(() => showTab(id))}
@@ -421,13 +466,15 @@ function TabLinks({ className }: { className: string }) {
       <Icon />
       {label}
       {id === "month" && live.unseen.size > 0 && (
-        <span className={styles.badge} role="img" aria-label="New Transactions" />
+        <span className={styles.badge} role="img" aria-label="Transaksi baru" />
       )}
     </a>
   ));
 }
 
 function Phone({ tab, payee, closePayee, monthScreen }: ShellProps) {
+  const { live } = useNota();
+  const base = live.demo ? "/demo" : "";
   const onBack = (_: unknown, info: PanInfo) => {
     if (info.offset.x > 100 || info.velocity.x > 500) closePayee();
   };
@@ -435,20 +482,38 @@ function Phone({ tab, payee, closePayee, monthScreen }: ShellProps) {
     <div className={styles.stage}>
       <div className={styles.base} data-pushed={payee !== null ? "" : undefined}>
         <main ref={monthScreen} className={styles.screen} hidden={tab !== "month"}>
-          {tab === "month" && <MonthPhone />}
+          {tab === "month" && (
+            <>
+              <RecordControls />
+              <MonthPhone />
+            </>
+          )}
         </main>
         <main className={styles.screen} hidden={tab !== "trends"}>
-          {tab === "trends" && <Trends />}
+          {tab === "trends" && (
+            <>
+              <RecordControls />
+              <Trends />
+            </>
+          )}
         </main>
         <main className={styles.screen} hidden={tab !== "emails"}>
           {tab === "emails" && (
             <>
+              <RecordControls />
               <Emails />
-              <SignOut />
             </>
           )}
         </main>
-        <nav className={styles.tabbar} aria-label="Sections">
+        <main className={styles.screen} hidden={tab !== "settings"}>
+          {tab === "settings" && (
+            <>
+              <RecordControls />
+              <Settings onStart={() => go(`${tabHref("settings", live.month, base)}&setup=1`)} />
+            </>
+          )}
+        </main>
+        <nav className={styles.tabbar} aria-label="Navigasi Fud">
           <TabLinks className={styles.tab} />
         </nav>
       </div>
@@ -472,11 +537,12 @@ function Phone({ tab, payee, closePayee, monthScreen }: ShellProps) {
             >
               <main className={styles.screen}>
                 <div className={styles.backBar}>
-                  <button className={styles.iconButton} aria-label="Back" onClick={closePayee}>
+                  <button className={styles.iconButton} aria-label="Kembali" onClick={closePayee}>
                     <ChevronLeft />
                   </button>
                   {tabs.find(({ id }) => id === tab)?.label}
                 </div>
+                <RecordControls />
                 <PayeeView key={payee} name={payee} />
               </main>
             </motion.div>
@@ -487,13 +553,67 @@ function Phone({ tab, payee, closePayee, monthScreen }: ShellProps) {
   );
 }
 
+function Brand() {
+  return (
+    <span className={styles.brand} role="img" aria-label="Fud">
+      <span className={styles.brandText} aria-hidden="true">
+        fud
+      </span>
+      <Image
+        src="/mascot-hug-v1.png"
+        alt=""
+        width={68}
+        height={74}
+        sizes="68px"
+        loading="eager"
+        className={styles.brandMascot}
+      />
+    </span>
+  );
+}
+
+function RecordControls() {
+  const { live, wide } = useNota();
+  return (
+    <div className={styles.recordControls}>
+      {!wide && <Brand />}
+      <div className={styles.recordActions}>
+        {live.demo ? (
+          <>
+            <span>Demo · data contoh</span>
+            <button className={styles.chip} onClick={live.demo.reset}>
+              Atur ulang demo
+            </button>
+            <a className={styles.chip} href="/sign-in">
+              Masuk
+            </a>
+          </>
+        ) : (
+          <>
+            <button
+              className={styles.chip}
+              disabled={live.refreshing}
+              onClick={() => void live.refresh?.()}
+            >
+              {live.refreshing ? "Memuat…" : "Muat ulang"}
+            </button>
+            {live.refreshError && (
+              <span role="alert">Catatan belum dapat dimuat. Pilih Muat ulang.</span>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function SignOut() {
   const { live } = useNota();
+  if (live.demo) return null;
   return (
     <div className={styles.signOut}>
-      {live.alerts && <PushControl {...live.alerts} />}
       <a className={styles.chip} href="/sign-out">
-        Sign out
+        Keluar
       </a>
     </div>
   );
@@ -505,10 +625,10 @@ function Wide({ tab, payee, closePayee, monthScreen }: ShellProps) {
     payee !== null ? (
       <>
         <div className={styles.line} style={{ alignItems: "center", margin: "-8px 0 8px -4px" }}>
-          <button className={styles.iconButton} aria-label="Close Payee" onClick={closePayee}>
+          <button className={styles.iconButton} aria-label="Tutup penerima" onClick={closePayee}>
             <CloseIcon />
           </button>
-          <span className={styles.rowSub}>Payee</span>
+          <span className={styles.rowSub}>Penerima</span>
         </div>
         <PayeeView key={payee} name={payee} />
       </>
@@ -524,22 +644,23 @@ function Wide({ tab, payee, closePayee, monthScreen }: ShellProps) {
 
   return (
     <div className={styles.wide} data-single={panel === null ? "" : undefined}>
-      <nav className={styles.rail} aria-label="Sections">
-        <p className={styles.wordmark}>fud</p>
+      <nav className={styles.rail} aria-label="Navigasi Fud">
+        <Brand />
         <TabLinks className={styles.railItem} />
         <div className={styles.railFoot}>
           <SignOut />
         </div>
       </nav>
       <main ref={monthScreen} className={styles.column}>
+        <RecordControls />
         {tab === "month" && (
           <>
             <MonthBar />
             {live.data ? (
               <>
                 <div key={live.month} className={styles.reveal}>
-                  <Answer />
                   <TotalSlip />
+                  <Answer />
                 </div>
                 <Days />
               </>
@@ -550,9 +671,16 @@ function Wide({ tab, payee, closePayee, monthScreen }: ShellProps) {
         )}
         {tab === "trends" && <Trends />}
         {tab === "emails" && <Emails />}
+        {tab === "settings" && (
+          <Settings
+            onStart={() =>
+              go(`${tabHref("settings", live.month, live.demo ? "/demo" : "")}&setup=1`)
+            }
+          />
+        )}
       </main>
       {panel !== null && (
-        <aside className={styles.panel} aria-label={payee !== null ? "Payee" : "This month"}>
+        <aside className={styles.panel} aria-label={payee !== null ? "Penerima" : "Bulan ini"}>
           {panel}
         </aside>
       )}

@@ -10,8 +10,7 @@ import {
   paceSelectionReducer,
   type PaceSelectionEvent,
 } from "../pace";
-import { standing } from "../standing";
-import { cx } from "./context";
+import { cx, standing } from "./context";
 import { useWidth } from "./hooks";
 import styles from "./nota.module.css";
 
@@ -58,7 +57,7 @@ export function Pace({
   const valueText = (day: number) => {
     const spent = everyday[day - 1];
     const normal = usual?.[day - 1];
-    return `${dayLabel(date(day), false)}.${spent === undefined ? " No spending yet." : ` Everyday ${netAmount(spent)}.`} ${normal === undefined ? "No usual yet." : `Usual ${netAmount(normal)}.`}`;
+    return `${dayLabel(date(day), false)}.${spent === undefined ? " Belum ada pengeluaran." : ` Harian ${netAmount(spent)}.`} ${normal === undefined ? "Belum ada pembanding." : `Biasanya ${netAmount(normal)}.`}`;
   };
   const ticks = [1, 8, 15, 22, days];
 
@@ -91,12 +90,13 @@ export function Pace({
   return (
     <div>
       <p id={`${id}-how`} className={styles.srOnly}>
-        Drag to read each day, or use the arrow keys. Home and End select the first and last day.
+        Geser untuk membaca tiap hari, atau gunakan tombol panah. Home dan End memilih hari pertama
+        dan terakhir.
       </p>
       <div className={styles.paceReadout} aria-hidden="true">
         <div className={styles.line}>
           <span className={styles.paceDay}>
-            {current && day === shown ? "Today, " : ""}
+            {current && day === shown ? "Hari ini, " : ""}
             {dayLabel(date(day), false)}
           </span>
           <span className={styles.leader} />
@@ -104,18 +104,18 @@ export function Pace({
             className={cx(styles.num, styles.paceGap, styles.level)}
             data-level={against?.level ?? undefined}
           >
-            {against === null ? "Not yet" : against.text}
+            {against === null ? "Belum ada" : against.text}
           </span>
         </div>
         <p className={styles.paceKeys}>
           <span>
             <span className={styles.keyLine} />
-            Everyday <b className={styles.num}>{spent === null ? "—" : netAmount(spent)}</b>
+            Harian <b className={styles.num}>{spent === null ? "—" : netAmount(spent)}</b>
           </span>
           {normal !== null && (
             <span>
               <span className={styles.keyDash} />
-              Usual <b className={styles.num}>{formatUnsignedAmount(normal)}</b>
+              Biasanya <b className={styles.num}>{formatUnsignedAmount(normal)}</b>
             </span>
           )}
         </p>
@@ -127,7 +127,7 @@ export function Pace({
         data-noswipe=""
         role="slider"
         tabIndex={0}
-        aria-label={`Everyday pace through ${valueText(shown)}`}
+        aria-label={`Pengeluaran harian sampai ${valueText(shown)}`}
         aria-describedby={`${id}-how`}
         aria-valuemin={1}
         aria-valuemax={days}
@@ -221,7 +221,7 @@ export function Pace({
               <g className={styles.paceToday}>
                 <line x1={x(shown - 1)} x2={x(shown - 1)} y1={top - 4} y2={floor} />
                 <text x={x(shown - 1)} y={10} textAnchor="middle">
-                  Today
+                  Hari ini
                 </text>
               </g>
             )}

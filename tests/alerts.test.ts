@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { alertPayload, evaluateAlert } from "../convex/alertRules";
-import { signLevel } from "../convex/spendingRules";
+import { alertPayload, evaluateAlert } from "../domain/alertRules";
+import { signLevel } from "../domain/spendingRules";
 
 const payment = (date: string, amountMinor: number) => ({
   occurredAt: Date.parse(`${date}T12:00:00+07:00`),

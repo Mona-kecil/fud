@@ -78,3 +78,11 @@ export const BlocksIcon = () => (
     <rect x="15" y="15" width="5.5" height="5.5" rx="1" />
   </Icon>
 );
+
+export const SettingsIcon = () => (
+  <Icon>
+    <path d="M4 7h16M4 17h16" />
+    <circle cx="9" cy="7" r="3" fill="var(--paper)" />
+    <circle cx="15" cy="17" r="3" fill="var(--paper)" />
+  </Icon>
+);

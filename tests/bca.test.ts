@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import { bcaCashParser, bcaParser } from "../convex/bca";
-import { slimHtml } from "../convex/emailBody";
-import { parseEmail } from "../convex/parsers";
+import { bcaCashParser, bcaParser } from "../domain/bca";
+import { slimHtml } from "../domain/emailBody";
+import { parseEmail } from "../domain/parsers";
 import {
   bcaQrisEmail,
   bcaQrisTransaction,

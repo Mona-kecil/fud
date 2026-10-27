@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { RepeatingPayment } from "../../convex/spendingRules";
+import Image from "next/image";
+import { defaultPreferences } from "../../domain/preferences";
+import type { RepeatingPayment } from "../../domain/spendingRules";
 import { formatUnsignedAmount, netAmount } from "../money";
 import {
   dayLabel,
@@ -15,11 +17,10 @@ import {
   transactionName,
   type MonthTransaction,
 } from "../month";
-import { plural, standing } from "../standing";
-import { clock, cx, daysUntil, groupLabel, useMonth, useNota } from "./context";
+import { standing, clock, cx, daysUntil, groupLabel, useMonth, useNota } from "./context";
 import { ChevronLeft, ChevronRight } from "./icons";
 import { Pace } from "./pace";
-import { Dot, Rolling, Slip, SlipHead } from "./paper";
+import { BigPaymentHelp, Dot, Rolling, Slip, SlipHead } from "./paper";
 import styles from "./nota.module.css";
 
 export function MonthBar() {
@@ -27,10 +28,10 @@ export function MonthBar() {
   const { month, currentMonth, data } = live;
   const earliest = data?.earliestMonth ?? null;
   return (
-    <nav className={styles.monthBar} aria-label="Spending month">
+    <nav className={styles.monthBar} aria-label="Bulan pengeluaran">
       <button
         className={styles.iconButton}
-        aria-label="Previous month"
+        aria-label="Bulan sebelumnya"
         disabled={earliest === null || month <= earliest}
         onClick={() => showMonth(shiftMonth(month, -1))}
       >
@@ -41,7 +42,7 @@ export function MonthBar() {
       </h1>
       <button
         className={styles.iconButton}
-        aria-label="Next month"
+        aria-label="Bulan berikutnya"
         disabled={month >= currentMonth}
         onClick={() => showMonth(shiftMonth(month, 1))}
       >
@@ -56,27 +57,21 @@ export function Answer() {
   const data = useMonth();
   const current = live.month === live.currentMonth;
   if (data.normalMinor === null) {
-    return (
-      <p className={styles.answer}>No usual yet. fud needs three earlier months to compare.</p>
-    );
+    return <p className={styles.answer}>Pembanding tersedia setelah ada tiga bulan sebelumnya.</p>;
   }
   const { text, gap, level } = standing(data.everydayMinor, data.normalMinor);
-  const when = current ? `by ${dayLabel(live.today, false)}` : "for the month";
-  if (gap === null) return <p className={styles.answer}>Everyday: {text.toLowerCase()}.</p>;
-  if (text === "At usual") {
-    return (
-      <p className={styles.answer}>
-        Everyday {current ? "runs" : "ended"} at usual {when}.
-      </p>
-    );
+  const when = current ? `sampai ${dayLabel(live.today, false)}` : "sebulan";
+  if (gap === null) return <p className={styles.answer}>Harian: {text.toLowerCase()}.</p>;
+  if (text === "Sesuai kebiasaan") {
+    return <p className={styles.answer}>Pengeluaran harian sesuai kebiasaan {when}.</p>;
   }
   return (
     <p className={styles.answer}>
-      Everyday {current ? "runs" : "ran"}{" "}
+      Pengeluaran harian{" "}
       <span className={styles.level} data-level={level ?? undefined}>
         <Rolling value={Math.abs(gap)} />
       </span>{" "}
-      {gap > 0 ? "above" : "under"} usual {when}.
+      {gap > 0 ? "di atas" : "di bawah"} kebiasaan {when}.
     </p>
   );
 }
@@ -87,53 +82,59 @@ export function TotalSlip() {
   const [open, setOpen] = useState(false);
   const current = live.month === live.currentMonth;
   return (
-    <Slip>
-      <div className={styles.line}>
-        <span className={styles.name}>Everyday</span>
-        <span className={styles.leader} />
-        <Rolling value={data.everydayMinor} signed className={styles.amount} />
-      </div>
-      {data.normalMinor !== null && (
-        <div className={cx(styles.line, styles.muted)} style={{ fontSize: 13, marginTop: 2 }}>
-          <span>{current ? `Usual by ${dayLabel(live.today, false)}` : "Usual month"}</span>
-          <span className={styles.leader} />
-          <span className={cx(styles.num, styles.amount)} style={{ fontSize: 12.5 }}>
-            {formatUnsignedAmount(data.normalMinor)}
-          </span>
+    <section className={styles.totalSummary} aria-label="Ringkasan pengeluaran">
+      <p className={styles.totalLabel}>{current ? "Pengeluaran bulan ini" : "Total pengeluaran"}</p>
+      <Rolling value={data.spentMinor} signed className={styles.totalAmount} />
+      {data.spentMinor > 0 && data.everydayMinor >= 0 && data.bigMinor >= 0 && (
+        <div className={styles.splitBar} aria-hidden="true">
+          <span style={{ flexGrow: data.everydayMinor }} />
+          <span style={{ flexGrow: data.bigMinor }} />
         </div>
       )}
-      <div className={styles.line} style={{ marginTop: 8 }}>
-        <span className={styles.name}>Big Payments</span>
-        <span className={styles.leader} />
-        <Rolling
-          value={data.bigMinor}
-          signed
-          className={cx(styles.amount, data.bigMinor > 0 && styles.red)}
-        />
+      <div className={styles.totalBreakdown}>
+        <div>
+          <span className={styles.breakdownLabel}>Harian</span>
+          <Rolling value={data.everydayMinor} signed className={styles.amount} />
+        </div>
+        <div>
+          <div className={styles.breakdownHeading}>
+            <span className={styles.breakdownLabel}>Pembayaran besar</span>
+            <BigPaymentHelp
+              threshold={
+                live.preferences?.bigThresholdMinor ?? defaultPreferences.bigThresholdMinor
+              }
+            />
+          </div>
+          <Rolling value={data.bigMinor} signed className={styles.amount} />
+        </div>
       </div>
-      <hr className={styles.double} />
-      <div className={styles.totalLine}>
-        <span className={styles.totalLabel}>
-          {current ? `Spent so far in ${monthLabel(live.month, false)}` : "Total spent"}
-        </span>
-        <Rolling value={data.spentMinor} signed className={styles.totalAmount} />
-      </div>
+      {data.normalMinor !== null && (
+        <p className={styles.rule}>
+          {current
+            ? `Harian biasanya sampai ${dayLabel(live.today, false)}`
+            : "Harian biasanya sebulan"}
+          : <span className={styles.num}>{formatUnsignedAmount(data.normalMinor)}</span>
+        </p>
+      )}
       <button
         className={cx(styles.chip, styles.ruleToggle)}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {open ? "Hide the rules" : "How fud counts"}
+        {open ? "Tutup perhitungan" : "Cara Fud menghitung"}
       </button>
       {open && (
-        <p className={cx(styles.rule, styles.reveal)}>
-          Spent counts every IDR payment minus refunds, except transfers to My accounts. A Big
-          Payment is Rent, Education, Travel, or any payment of Rp 800.000 or more. Everyday is the
-          rest. Usual is the median Everyday of up to six earlier months at the same day, once there
-          are three.
+        <p className={styles.rule}>
+          Pengeluaran menghitung pembayaran IDR dikurangi pengembalian dana, di luar transfer ke
+          rekening sendiri. Pembayaran mulai{" "}
+          {formatUnsignedAmount(
+            live.preferences?.bigThresholdMinor ?? defaultPreferences.bigThresholdMinor,
+          )}{" "}
+          masuk pembayaran besar. Sisanya masuk harian. Kebiasaan memakai median harian dari hingga
+          enam bulan sebelumnya pada tanggal yang sama, setelah tersedia tiga bulan.
         </p>
       )}
-    </Slip>
+    </section>
   );
 }
 
@@ -142,7 +143,7 @@ export function PaceSlip() {
   const data = useMonth();
   return (
     <Slip>
-      <SlipHead title="Pace" meta="Everyday, day by day" />
+      <SlipHead title="Pengeluaran harian" />
       <Pace
         key={live.month}
         month={live.month}
@@ -158,14 +159,26 @@ export function PaceSlip() {
 const inline = 3;
 
 export function DecisionSlip() {
-  const { chooseGroups, saveGroup, openPayee } = useNota();
+  const { live, chooseGroups, saveGroup, openPayee } = useNota();
   const data = useMonth();
   const ungrouped = payeesFor(data.transactions).filter(({ group }) => group === null);
   if (ungrouped.length === 0) return null;
-  const suggestions = data.suggestions;
+  const suggestions = data.suggestions.filter(
+    ({ group }) => !live.preferences || live.preferences.groups.includes(group),
+  );
   return (
     <Slip>
-      <SlipHead title="Needs a Group" meta={ungrouped.length} />
+      <div className={styles.groupIntro}>
+        <SlipHead title="Perlu kategori" meta={ungrouped.length} />
+        <Image
+          src="/mascot-sorting-v1.png"
+          alt=""
+          width={96}
+          height={104}
+          sizes="96px"
+          className={styles.groupMascot}
+        />
+      </div>
       {ungrouped.slice(0, inline).map((payee) => {
         const suggestion = suggestions.find(({ name }) => name === payee.name)?.group;
         const count = data.transactions.filter(
@@ -177,7 +190,7 @@ export function DecisionSlip() {
               <span className={styles.rowText}>
                 <span className={styles.line}>
                   <span className={styles.name}>
-                    {displayName(payee.counterparty) || "No name provided"}
+                    {displayName(payee.counterparty) || "Tanpa nama"}
                   </span>
                   <span className={styles.leader} />
                   <span className={cx(styles.num, styles.amount)}>
@@ -187,15 +200,15 @@ export function DecisionSlip() {
                   </span>
                 </span>
                 <span className={styles.rowSub}>
-                  {plural(count, "payment")}
-                  {suggestion ? ` · looks like ${groupLabel(suggestion)}` : ""}
+                  {count} pembayaran
+                  {suggestion ? ` · saran: ${groupLabel(suggestion)}` : ""}
                 </span>
               </span>
             </button>
             <div className={styles.decisionActions}>
               {suggestion && (
                 <button className={styles.button} onClick={() => saveGroup(payee, suggestion)}>
-                  Add to {groupLabel(suggestion)}
+                  Pilih {groupLabel(suggestion)}
                 </button>
               )}
               <button
@@ -203,7 +216,7 @@ export function DecisionSlip() {
                 data-quiet=""
                 onClick={() => chooseGroups([payee], { suggestions })}
               >
-                {suggestion ? "Other Group" : "Choose a Group"}
+                {suggestion ? "Kategori lain" : "Pilih kategori"}
               </button>
             </div>
           </div>
@@ -214,7 +227,7 @@ export function DecisionSlip() {
           className={cx(styles.chip, styles.reviewAll)}
           onClick={() => chooseGroups(ungrouped, { suggestions })}
         >
-          Review all {ungrouped.length}
+          Periksa semua ({ungrouped.length})
         </button>
       )}
     </Slip>
@@ -229,7 +242,7 @@ function EndButton({ payment }: { payment: RepeatingPayment }) {
     const timer = setTimeout(() => setArmed(false), 3000);
     return () => clearTimeout(timer);
   }, [armed]);
-  const name = displayName(payment.counterparty) || "No name provided";
+  const name = displayName(payment.counterparty) || "Tanpa nama";
   return (
     <button
       className={styles.button}
@@ -238,8 +251,8 @@ function EndButton({ payment }: { payment: RepeatingPayment }) {
       disabled={ending(payment)}
       aria-label={
         armed
-          ? `Confirm: end repeating payment to ${name} in ${payment.currency}`
-          : `End repeating payment to ${name} in ${payment.currency}`
+          ? `Konfirmasi: akhiri pembayaran rutin ke ${name} dalam ${payment.currency}`
+          : `Akhiri pembayaran rutin ke ${name} dalam ${payment.currency}`
       }
       onClick={() => {
         // A second tap confirms, so a stray tap on a list row ends nothing.
@@ -248,7 +261,7 @@ function EndButton({ payment }: { payment: RepeatingPayment }) {
         endPayment(payment);
       }}
     >
-      {armed ? "Tap to end" : "End"}
+      {armed ? "Ketuk untuk akhiri" : "Akhiri"}
     </button>
   );
 }
@@ -263,7 +276,7 @@ export function RepeatingSlip() {
   );
   return (
     <Slip>
-      <SlipHead title="Repeating Payments" meta={`${formatUnsignedAmount(monthly)} a month`} />
+      <SlipHead title="Pembayaran rutin" meta={`${formatUnsignedAmount(monthly)}/bulan`} />
       {repeating.map((payment) => {
         const days = daysUntil(live.today, payment.nextDate);
         const soon = days >= 0 && days <= 7;
@@ -282,7 +295,7 @@ export function RepeatingSlip() {
                 <span className={styles.line}>
                   <span className={styles.name}>
                     <Dot group={payment.group} />
-                    {displayName(payment.counterparty) || "No name provided"}
+                    {displayName(payment.counterparty) || "Tanpa nama"}
                   </span>
                   <span className={styles.leader} />
                   <span className={cx(styles.num, styles.amount)}>
@@ -290,9 +303,9 @@ export function RepeatingSlip() {
                   </span>
                 </span>
                 <span className={cx(styles.rowSub, soon && styles.red)}>
-                  {payment.nextDate < live.today ? "Expected" : "Next"}{" "}
+                  {payment.nextDate < live.today ? "Perkiraan" : "Berikutnya"}{" "}
                   {dayLabel(payment.nextDate, false)}
-                  {soon ? ` · in ${plural(days, "day")}` : ""}
+                  {soon ? ` · ${days} hari lagi` : ""}
                 </span>
               </span>
             </button>
@@ -300,7 +313,7 @@ export function RepeatingSlip() {
           </div>
         );
       })}
-      <p className={styles.rowSub}>Same Payee and amount about a month apart.</p>
+      <p className={styles.rowSub}>Penerima dan jumlah sama, berselang sekitar sebulan.</p>
     </Slip>
   );
 }
@@ -312,14 +325,14 @@ export function BigSlip() {
   return (
     <Slip>
       <SlipHead
-        title="Big Payments"
+        title="Pembayaran besar"
         meta={
           big.length === 0 ? undefined : (
             <Rolling value={data.bigMinor} signed className={cx(data.bigMinor > 0 && styles.red)} />
           )
         }
       />
-      {big.length === 0 && <p className={styles.empty}>No Big Payments this month.</p>}
+      {big.length === 0 && <p className={styles.empty}>Tidak ada pembayaran besar bulan ini.</p>}
       {big.map((transaction) => {
         const credit = transaction.direction === "credit";
         return (
@@ -339,7 +352,7 @@ export function BigSlip() {
               </span>
               <span className={styles.rowSub}>
                 {dayLabel(jakartaDate(transaction.occurredAt))} · {groupLabel(transaction.group)}
-                {credit ? " · refund" : ""}
+                {credit ? " · pengembalian dana" : ""}
               </span>
             </span>
           </button>
@@ -354,23 +367,32 @@ export function Days() {
   const data = useMonth();
   const days = daysFor(data.transactions, filter);
   return (
-    <section id="nota-days" aria-label="Transactions" style={{ scrollMarginTop: 64 }}>
+    <section id="nota-days" aria-label="Transaksi" style={{ scrollMarginTop: 64 }}>
       {filter !== undefined && (
         <div className={styles.filterBar}>
           <span>
-            Showing <strong>{groupLabel(filter)}</strong>
+            Kategori <strong>{groupLabel(filter)}</strong>
           </span>
           <button className={styles.chip} onClick={() => showGroup(undefined)}>
-            Show all
+            Tampilkan semua
           </button>
         </div>
       )}
       {days.length === 0 && (
         <Slip>
+          {filter === undefined && (
+            <Image
+              className={styles.emptyMascot}
+              src="/mascot.png"
+              alt=""
+              width={110}
+              height={110}
+            />
+          )}
           <p className={styles.empty}>
             {filter === undefined
-              ? "No Transactions this month."
-              : "No Transactions in this Group."}
+              ? "Belum ada transaksi bulan ini."
+              : "Belum ada transaksi di kategori ini."}
           </p>
         </Slip>
       )}
@@ -440,7 +462,7 @@ function TransactionRow({ transaction }: { transaction: MonthTransaction }) {
       <span className={styles.rowText}>
         <span className={styles.line}>
           <span className={styles.name}>
-            {unseen && <span className={styles.mark} role="img" aria-label="New" />}
+            {unseen && <span className={styles.mark} role="img" aria-label="Baru" />}
             {transactionName(transaction)}
           </span>
           <span className={styles.leader} />
@@ -452,9 +474,9 @@ function TransactionRow({ transaction }: { transaction: MonthTransaction }) {
         <span className={styles.rowSub}>
           <Dot group={transaction.group} />
           {groupLabel(transaction.group)}
-          {credit ? " · refund" : ""}
-          {foreign ? ` · ${transaction.currency}, not counted` : ""}
-          {transaction.big ? " · Big Payment" : ""}
+          {credit ? " · pengembalian dana" : ""}
+          {foreign ? ` · ${transaction.currency}, tidak dihitung` : ""}
+          {transaction.big ? " · Pembayaran besar" : ""}
         </span>
       </span>
     </button>

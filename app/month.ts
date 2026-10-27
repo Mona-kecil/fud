@@ -1,6 +1,6 @@
-import type { GroupId } from "../convex/groups";
-import type { GrabTrip } from "../convex/grab";
-import { merchantName, payeeKey } from "../convex/payee";
+import type { GroupId } from "../domain/groups";
+import type { GrabTrip } from "../domain/grab";
+import { merchantName, payeeKey } from "../domain/payee";
 import {
   daysInMonth,
   isMonth,
@@ -10,7 +10,7 @@ import {
   spentMinor,
   type RepeatingPayment,
   type summarizeTrends,
-} from "../convex/spendingRules";
+} from "../domain/spendingRules";
 
 export { payeeKey, jakartaDate, shiftMonth, daysInMonth };
 export type { GroupId };
@@ -62,7 +62,7 @@ export type MonthTransaction = {
 };
 
 export function transactionName(transaction: MonthTransaction): string {
-  if (!transaction.trip) return displayName(transaction.counterparty) || "No name provided";
+  if (!transaction.trip) return displayName(transaction.counterparty) || "Tanpa nama";
   const { kind, from, to } = transaction.trip;
   return `${kind === "tip" ? "Tip · " : ""}${from} → ${to}`;
 }
@@ -89,7 +89,7 @@ export function payeeHref(name: string, month: string) {
 }
 
 export const monthLabel = (month: string, year = true) =>
-  new Intl.DateTimeFormat("en", {
+  new Intl.DateTimeFormat("id-ID", {
     month: "long",
     ...(year ? { year: "numeric" } : {}),
     timeZone: "Asia/Jakarta",
@@ -100,7 +100,7 @@ export type RepeatingPaymentEnd = Pick<
 >;
 
 export function dayLabel(date: string, weekday = true) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
+  const parts = new Intl.DateTimeFormat("id-ID", {
     ...(weekday ? { weekday: "short" } : {}),
     day: "numeric",
     month: "short",

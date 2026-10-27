@@ -1,0 +1,16 @@
+# Worker-only settings. Copy to .dev.vars; keep real values out of git.
+WORKOS_CLIENT_ID=client_placeholder
+# Exact issuer from this WorkOS environment's session token.
+WORKOS_ISSUER=https://api.workos.com/user_management/client_placeholder
+# Optional MCP: use this environment's AuthKit domain and exact public MCP URL.
+# WORKOS_AUTHKIT_ORIGIN=https://your-environment.authkit.app
+# MCP_RESOURCE_URL=http://127.0.0.1:8787/mcp
+GMAIL_CLIENT_ID=replace_with_google_oauth_client_id
+GMAIL_CLIENT_SECRET=replace_with_google_oauth_client_secret
+GMAIL_REDIRECT_URI=http://localhost:3100/api/fud/gmail/callback
+# 32 random bytes, encoded as base64url. Generate locally; do not reuse this placeholder.
+TOKEN_ENCRYPTION_KEY=replace_with_32_random_bytes_in_base64url
+# Optional per-device spending Alerts.
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=
+# VAPID_SUBJECT=mailto:you@example.com

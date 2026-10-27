@@ -1,23 +1,38 @@
 "use client";
 
 import { createContext, useContext, type CSSProperties } from "react";
-import type { FunctionReturnType } from "convex/server";
-import type { api } from "../../convex/_generated/api";
-import { groups, type GroupId } from "../../convex/groups";
+import type { OwnerPreferences, PreferencesInput } from "../../domain/preferences";
+import type { Ledger } from "../../worker/ledger";
+import type { GmailSettings, GmailStatus, GmailDisconnectResult } from "../../domain/gmail";
+import type { InboundEmail } from "../../domain/model";
+import { type GroupId } from "../../domain/groups";
 import type { GroupSuggestion, MonthData, Payee, RepeatingPaymentEnd, TrendsData } from "../month";
+import { standing as standingOf } from "../standing";
 import type { PushSettings } from "../push-control";
 
 // Two ways to read the Groups slip: each Group against its usual, or blocks sized by share.
 export type View = "tally" | "blocks";
 export const views: readonly View[] = ["tally", "blocks"];
 
-export type Tab = "month" | "trends" | "emails";
-export type PayeeData = NonNullable<FunctionReturnType<typeof api.spending.payee>>;
-export type InboundEmail = FunctionReturnType<typeof api.inboundEmails.recent>[number];
+export type Tab = "month" | "trends" | "emails" | "settings";
+export type PayeeData = NonNullable<Awaited<ReturnType<Ledger["payee"]>>>;
+export type { InboundEmail };
 
-/** What the screens read and write. Convex fills it in the app; tests fill it with fixtures. */
+/** What the screens read and write. HTTP or the demo fills the record. */
 export type Live = {
+  preferences?: OwnerPreferences;
+  setPreferences?: (input: PreferencesInput) => Promise<OwnerPreferences>;
   alerts?: PushSettings;
+  demo?: { reset: () => void };
+  refresh?: () => Promise<void>;
+  refreshing?: boolean;
+  refreshError?: boolean;
+  gmail?: {
+    status: GmailStatus | null | undefined;
+    connect: (settings: GmailSettings) => Promise<{ url: string }>;
+    import: () => Promise<unknown>;
+    disconnect: () => Promise<GmailDisconnectResult>;
+  };
   now: number;
   today: string;
   month: string;
@@ -81,17 +96,38 @@ export const ink = (group: GroupId | null): CSSProperties =>
 export const cx = (...names: (string | false | null | undefined)[]) =>
   names.filter(Boolean).join(" ");
 
+const groupLabels: Record<GroupId, string> = {
+  food: "Makan & minum",
+  groceries: "Belanja dapur",
+  transport: "Transportasi",
+  shopping: "Belanja",
+  personal: "Perawatan diri",
+  entertainment: "Hiburan",
+  subscriptions: "Langganan",
+  bills: "Tagihan",
+  rent: "Tempat tinggal",
+  insurance: "Asuransi",
+  health: "Kesehatan",
+  travel: "Perjalanan",
+  education: "Pendidikan",
+  gifts: "Hadiah & donasi",
+  fees: "Biaya & pajak",
+  wallets: "Tunai & dompet digital",
+  people: "Orang lain",
+  own: "Rekening sendiri",
+  other: "Lainnya",
+};
 export const groupLabel = (group: GroupId | null) =>
-  groups.find(({ id }) => id === group)?.label ?? "Not grouped";
+  group === null ? "Belum dikelompokkan" : groupLabels[group];
 
 export function ago(now: number, time: number) {
   const minutes = Math.round((now - time) / 60_000);
-  if (minutes < 2) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 2) return "baru saja";
+  if (minutes < 60) return `${minutes} menit lalu`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return `${hours} jam lalu`;
   const days = Math.round(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
+  return days === 1 ? "kemarin" : `${days} hari lalu`;
 }
 
 export function clock(time: number) {
@@ -104,4 +140,22 @@ export function clock(time: number) {
 
 export function daysUntil(today: string, date: string) {
   return Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000);
+}
+
+export function standing(...args: Parameters<typeof standingOf>) {
+  const result = standingOf(...args);
+  const labels: Record<string, string> = {
+    "No usual yet": "Belum ada pembanding",
+    "Usually nothing by now": "Biasanya belum ada pengeluaran",
+    "Nothing yet": "Belum ada pengeluaran",
+    "At usual": "Sesuai kebiasaan",
+  };
+  return {
+    ...result,
+    text:
+      labels[result.text] ??
+      result.text
+        .replace("under usual", "di bawah kebiasaan")
+        .replace("above usual", "di atas kebiasaan"),
+  };
 }

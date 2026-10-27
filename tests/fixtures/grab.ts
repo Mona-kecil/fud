@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { ParsedGrabReceipt } from "../../convex/parsers";
+import type { ParsedGrabReceipt } from "../../domain/parsers";
 
 const address = (number: number) =>
   `Jl. Fable ${number}, Lantern District, Story City, Indonesia, 99999`;

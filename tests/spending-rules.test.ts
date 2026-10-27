@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { groups, type GroupId } from "../convex/groups";
+import { groups, type GroupId } from "../domain/groups";
 import {
   groupsAgainstUsual,
   isBigPayment,
@@ -9,7 +9,7 @@ import {
   summarizeMonth,
   summarizePayee,
   summarizeTrends,
-} from "../convex/spendingRules";
+} from "../domain/spendingRules";
 
 const day = 24 * 60 * 60 * 1000;
 const asOf = Date.parse("2026-10-02T12:00:00+07:00");
@@ -274,19 +274,15 @@ test("an empty Payee or one without IDR debits has no average", () => {
 });
 
 test.each(["debit", "credit"] as const)(
-  "Big classification uses the same rule for %s",
+  "categories cannot override the Owner threshold for %s",
   (direction) => {
     const row = { amountMinor: 100, currency: "IDR", direction };
-    for (const group of ["rent", "education", "travel"] as const)
-      expect(isBigPayment({ ...row, group })).toBe(true);
-    for (const group of [
-      null,
-      ...groups.map(({ id }) => id).filter((id) => !["rent", "education", "travel"].includes(id)),
-    ])
+    for (const group of [null, ...groups.map(({ id }) => id)]) {
       expect(isBigPayment({ ...row, group })).toBe(false);
-    for (const group of [null, "shopping"] as const) {
       expect(isBigPayment({ ...row, group, amountMinor: 79_999_999 })).toBe(false);
-      expect(isBigPayment({ ...row, group, amountMinor: 80_000_000 })).toBe(true);
+      expect(isBigPayment({ ...row, group, amountMinor: 80_000_000 })).toBe(group !== "own");
+      expect(isBigPayment({ ...row, group }, 100)).toBe(group !== "own");
+      expect(isBigPayment({ ...row, group }, 101)).toBe(false);
     }
     expect(isBigPayment({ ...row, group: "own", amountMinor: 900_000_000 })).toBe(false);
     expect(
@@ -330,27 +326,27 @@ test("Everyday and Big net their refunds, exclude own and foreign amounts, and a
     "2026-10",
     2,
   );
-  expect(summary.everydayMinor).toBe(79_999_969);
-  expect(summary.bigMinor).toBe(150);
+  expect(summary.everydayMinor).toBe(80_000_119);
+  expect(summary.bigMinor).toBe(0);
   expect(summary.spentMinor).toBe(80_000_119);
   expect(summary.spentMinor).toBe(summary.everydayMinor + summary.bigMinor);
   expect(summary.normalMinor).toBeNull();
-  expect(summary.pace.everydayMinor).toEqual([79_999_999, 79_999_969]);
+  expect(summary.pace.everydayMinor).toEqual([79_999_999, 80_000_119]);
   expect(summary.pace.normalMinor).toBeNull();
   expect(summary.transactions.map(({ big }) => big)).toEqual([
     false,
     false,
     false,
     true,
-    true,
-    true,
+    false,
+    false,
     true,
     false,
   ]);
   expect(rows).toEqual(original);
 });
 
-test("Big Payments in prior months leave normal Everyday and Pace unchanged", () => {
+test("prior Big Payments leave Pace unchanged while small Education stays Everyday", () => {
   const everyday = ["07", "08", "09"].map((month, index) =>
     transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 10_000),
   );
@@ -363,10 +359,9 @@ test("Big Payments in prior months leave normal Everyday and Pace unchanged", ()
     transaction("2026-10-02T00:00:00+07:00", 500_000_000),
   ];
   const map = new Map<string, GroupId>([["FICTIONAL TUITION", "education"]]);
-  const base = summarizeMonth([...everyday, ...current], map, "2026-10", 2);
   const summary = summarizeMonth([...everyday, ...big, ...current], map, "2026-10", 2);
-  expect(summary.normalMinor).toBe(20_000);
-  expect(summary.pace.normalMinor).toEqual(base.pace.normalMinor);
+  expect(summary.normalMinor).toBe(20_100);
+  expect(summary.pace.normalMinor).toEqual([20_000, ...Array(30).fill(20_100)]);
   expect(summary.pace.everydayMinor).toEqual([15_000, 15_000]);
   expect(summary.spentMinor).toBe(500_015_000);
 });
@@ -396,8 +391,8 @@ test("Trends contains twelve calendar months, keeps gaps, and cuts the current J
   expect(trends.months.at(-1)).toEqual({
     month: "2026-10",
     spentMinor: 320,
-    everydayMinor: 20,
-    bigMinor: 300,
+    everydayMinor: 320,
+    bigMinor: 0,
     partial: true,
   });
   for (const month of trends.months)
@@ -534,7 +529,7 @@ test("Trends counts prior months with Transactions after the cut day even when t
   expect(summarizeTrends(rows, payees, "2026-10-09").groups[0].usualMinor).toBe(0);
 });
 
-test("Trends same-day Group Spent includes Big Payments and their credits", () => {
+test("Trends Group Spent stays whole when the threshold changes Everyday history", () => {
   const rows = ["07", "08", "09"].flatMap((month, index) => [
     transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 100, "Fictional rent"),
     transaction(`2026-${month}-09T23:59:59.999+07:00`, 10, "Fictional rent", {
@@ -547,7 +542,9 @@ test("Trends same-day Group Spent includes Big Payments and their credits", () =
     group: "rent",
     usualMinor: 190,
   });
-  expect(summarizeMonth(rows, map, "2026-10", 9).normalMinor).toBe(0);
+  expect(summarizeMonth(rows, map, "2026-10", 9).normalMinor).toBe(190);
+  expect(summarizeMonth(rows, map, "2026-10", 9, 100).normalMinor).toBe(-10);
+  expect(summarizeTrends(rows, map, "2026-10-09", undefined, 100).groups[0].usualMinor).toBe(190);
 });
 
 test.each([0, 1])("Trends usual is null with %i qualifying months", (count) => {
@@ -838,7 +835,10 @@ test("ungrouped Payees and every other Group count with the latest counterparty 
   };
   expect(repeatingPayments(transactions, payees, asOf)).toEqual([expected]);
   for (const { id } of groups.filter(
-    ({ id }) => !["own", "food", "groceries", "transport", "shopping", "wallets"].includes(id),
+    ({ id }) =>
+      !["own", "food", "groceries", "transport", "shopping", "wallets", "entertainment"].includes(
+        id,
+      ),
   ))
     expect(repeatingPayments(transactions, new Map([["FICTIONAL SERVICE", id]]), asOf)).toEqual([
       { ...expected, group: id },

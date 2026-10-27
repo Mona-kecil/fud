@@ -1,0 +1,11 @@
+.env*
+.dev.vars*
+.verify/
+.design-system/
+.wrangler/
+.convex/
+.git/
+.DS_Store
+.agents/
+.claude/
+.impeccable/

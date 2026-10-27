@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { suggestGroup } from "../convex/groupSuggestion";
-import type { GroupId } from "../convex/groups";
+import { suggestGroup } from "../domain/groupSuggestion";
+import type { GroupId } from "../domain/groups";
 
 test("similar Payees cast one vote each and a sole winner takes precedence over keywords", () => {
   const payees = new Map<string, GroupId>([
@@ -50,6 +50,12 @@ test.each([
   ["LANTERN PLN", "bills"],
   ["LANTERN HOTEL", "travel"],
   ["LANTERN UNIQLO", "shopping"],
+  ["LANTERN NETFLIX", "subscriptions"],
+  ["LANTERN BARBER", "personal"],
+  ["LANTERN CINEMA", "entertainment"],
+  ["LANTERN ASURANSI", "insurance"],
+  ["LANTERN ZAKAT", "gifts"],
+  ["LANTERN PAJAK", "fees"],
 ] as const)("keyword boundaries in %s suggest %s", (name, group) => {
   expect(suggestGroup(name, new Map())).toBe(group);
 });

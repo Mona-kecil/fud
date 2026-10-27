@@ -1,0 +1,913 @@
+// @vitest-environment node
+import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { build } from "esbuild";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { Miniflare } from "miniflare";
+import webpush from "web-push";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { defaultPreferences } from "../domain/preferences";
+import { payeeKey } from "../domain/payee";
+import { jakartaDate, monthStart, shiftMonth } from "../domain/spendingRules";
+import type { Job } from "../worker/env";
+import { Ledger } from "../worker/ledger";
+import { bcaQrisEmail } from "./fixtures/bca";
+import { appleFixtures } from "./fixtures/apple";
+
+let runtime: Miniflare;
+let db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
+let privateKey: CryptoKey;
+const requests: { url: URL; headers: Headers; body: string }[] = [];
+const jobs: Job[] = [];
+let messages: Record<
+  string,
+  {
+    from: string;
+    subject: string;
+    receivedAt?: number;
+    labels?: string[];
+    size?: number;
+    html?: string;
+    fail?: boolean;
+    attachment?: string;
+  }
+> = {};
+let nextPage: string | undefined;
+let pageIds: Record<string, string[]> = {};
+let beforeBody: (() => Promise<void>) | undefined;
+let tokenExpired = false;
+let quotaLimited = false;
+let revokeFails = false;
+const address = (user: string) => `${user}@gmail.example.com`;
+const json = (value: unknown, status = 200) => Response.json(value, { status });
+
+beforeAll(async () => {
+  const vapid = webpush.generateVAPIDKeys();
+  const pair = await generateKeyPair("RS256", { extractable: true });
+  privateKey = pair.privateKey;
+  const jwk = { ...(await exportJWK(pair.publicKey)), kid: "fixture", alg: "RS256", use: "sig" };
+  const bundle = await build({
+    stdin: {
+      contents: `import app from './worker/index';
+        export default {
+          ...app,
+          async fetch(request, env) {
+            const url = new URL(request.url);
+            if (url.pathname === '/__job') {
+              const result = { acked: 0, retried: 0 };
+              await app.queue({messages:[{body:await request.json(),ack(){result.acked++},retry(){result.retried++}}]},env);
+              return Response.json(result);
+            }
+            if (url.pathname === '/__cron') {await app.scheduled(null,env);return Response.json({ok:true});}
+            return app.fetch(request,env);
+          },
+          async queue(batch) {
+            for (const message of batch.messages) await fetch('https://jobs.fixture/',{method:'POST',body:JSON.stringify(message.body)});
+          }
+        }`,
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
+    bundle: true,
+    write: false,
+    platform: "node",
+    format: "esm",
+    banner: {
+      js: 'import { createRequire } from "node:module"; const require = createRequire("/");',
+    },
+    external: ["node:*", "crypto", "https", "http", "url", "stream", "buffer", "util"],
+  });
+  runtime = new Miniflare({
+    modules: true,
+    script: bundle.outputFiles[0].text,
+    compatibilityDate: "2026-07-30",
+    compatibilityFlags: ["nodejs_compat"],
+    d1Databases: ["DB"],
+    queueProducers: { JOBS: "gmail" },
+    queueConsumers: { gmail: { maxBatchSize: 1, maxBatchTimeout: 0 } },
+    bindings: {
+      WORKOS_CLIENT_ID: "client_fixture",
+      WORKOS_ISSUER: "https://api.workos.com",
+      APP_ORIGIN: "https://fud.fixture",
+      GMAIL_CLIENT_ID: "google_fixture",
+      GMAIL_CLIENT_SECRET: "fixture-client-secret",
+      GMAIL_REDIRECT_URI: "https://fud.fixture/api/fud/gmail/callback",
+      TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
+      VAPID_PUBLIC_KEY: vapid.publicKey,
+      VAPID_PRIVATE_KEY: vapid.privateKey,
+      VAPID_SUBJECT: "mailto:fictional@example.com",
+    },
+    outboundService: async (request: Request) => {
+      const url = new URL(request.url);
+      const body = await request.text();
+      requests.push({ url, headers: new Headers(request.headers), body });
+      if (url.hostname === "jobs.fixture") {
+        jobs.push(JSON.parse(body));
+        return json({});
+      }
+      if (url.hostname === "api.workos.com") return json({ keys: [jwk] });
+      if (url.pathname === "/token") {
+        const form = new URLSearchParams(body);
+        const user = (form.get("code") ?? form.get("refresh_token") ?? "alice").split("-")[0];
+        return json({
+          access_token: `${user}-access-sensitive`,
+          refresh_token: `${user}-refresh-sensitive`,
+          expires_in: tokenExpired ? 1 : 3600,
+          token_type: "Bearer",
+          scope: "https://www.googleapis.com/auth/gmail.readonly",
+        });
+      }
+      if (url.pathname === "/revoke") return json({}, revokeFails ? 503 : 200);
+      const user =
+        request.headers.get("authorization")?.replace("Bearer ", "").split("-")[0] ?? "alice";
+      if (url.pathname.endsWith("/profile")) return json({ emailAddress: address(user) });
+      if (url.pathname.endsWith("/messages") && quotaLimited)
+        return json({ error: { errors: [{ reason: "rateLimitExceeded" }] } }, 403);
+      if (url.pathname.endsWith("/messages")) {
+        const ids = pageIds[url.searchParams.get("pageToken") ?? ""] ?? Object.keys(messages);
+        if (ids.length === 0 && !(nextPage && !url.searchParams.has("pageToken")))
+          return new Response(null, { status: 204 });
+        return json({
+          messages: ids.map((id) => ({ id })),
+          ...(nextPage && !url.searchParams.has("pageToken") ? { nextPageToken: nextPage } : {}),
+        });
+      }
+      const id = url.pathname.split("/").at(-1)!;
+      const message = messages[id];
+      if (!message) return json({}, 404);
+      const payload = {
+        mimeType: "multipart/mixed",
+        headers: [
+          { name: "From", value: message.from },
+          { name: "Subject", value: message.subject },
+        ],
+        parts: [
+          {
+            mimeType: "text/html",
+            headers: [{ name: "Content-Type", value: "text/html; charset=utf-8" }],
+            body: { data: Buffer.from(message.html ?? bcaQrisEmail.html!).toString("base64url") },
+          },
+          ...(message.attachment
+            ? [
+                {
+                  mimeType: "text/plain",
+                  filename: "private.txt",
+                  body: {
+                    attachmentId: "private-attachment",
+                    data: Buffer.from(message.attachment).toString("base64url"),
+                  },
+                },
+              ]
+            : []),
+        ],
+      };
+      if (url.searchParams.get("format") === "full") {
+        if (beforeBody) {
+          const hook = beforeBody;
+          beforeBody = undefined;
+          await hook();
+        }
+        if (message.fail) return json({ error: "private provider detail" }, 503);
+      }
+      return json({
+        id,
+        internalDate: String(message.receivedAt ?? Date.now() - 1000),
+        sizeEstimate: message.size ?? 12_000,
+        ...(message.labels?.length === 0 ? {} : { labelIds: message.labels ?? ["INBOX"] }),
+        payload:
+          url.searchParams.get("format") === "metadata" ? { headers: payload.headers } : payload,
+      });
+    },
+  });
+  db = await runtime.getD1Database("DB");
+  for (const file of ["0001.sql", "0002_preferences.sql", "0004_ai_access.sql"]) {
+    const migration = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
+    await db.batch(
+      migration
+        .split(";")
+        .filter((sql) => sql.trim())
+        .map((sql) => db.prepare(sql)),
+    );
+  }
+}, 30_000);
+
+afterAll(async () => runtime?.dispose());
+beforeEach(async () => {
+  await db.batch(
+    [
+      "groupChangeBatches",
+      "mcpGrants",
+      "ownerGroupVersions",
+      "transactions",
+      "grabReceipts",
+      "inboundEmails",
+      "payees",
+      "ownerPreferences",
+      "repeatingPaymentEnds",
+      "pushSubscriptions",
+      "monthAlerts",
+      "gmailConnections",
+      "gmailStates",
+    ].map((table) => db.prepare(`DELETE FROM ${table}`)),
+  );
+  requests.length = 0;
+  jobs.length = 0;
+  messages = {};
+  nextPage = undefined;
+  pageIds = {};
+  beforeBody = undefined;
+  tokenExpired = false;
+  quotaLimited = false;
+  revokeFails = false;
+});
+
+async function jwt(
+  user = "alice",
+  session = `session-${user}`,
+  claims: Record<string, unknown> = {},
+) {
+  return new SignJWT({ sid: session, client_id: "client_fixture", ...claims })
+    .setProtectedHeader({ alg: "RS256", kid: "fixture" })
+    .setIssuer("https://api.workos.com")
+    .setSubject(user)
+    .setIssuedAt()
+    .setExpirationTime("10m")
+    .sign(privateKey);
+}
+
+async function call(path: string, user = "alice", body?: unknown, token?: string) {
+  return runtime.dispatchFetch(`https://worker.fixture${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      Authorization: `Bearer ${token ?? (await jwt(user))}`,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function connect(user = "alice", sources = ["bca"], days = 30) {
+  const begin = await call("/gmail/connect", user, { sources, days });
+  expect(begin.status).toBe(200);
+  const authorization = await authorizationUrl(begin);
+  expect(authorization.searchParams.get("scope")).toBe(
+    "https://www.googleapis.com/auth/gmail.readonly",
+  );
+  expect(authorization.searchParams.get("code_challenge_method")).toBe("S256");
+  const state = authorization.searchParams.get("state")!;
+  const callback = await call("/gmail/callback", user, { state, code: `${user}-code` });
+  expect(callback.status).toBe(200);
+  const exchange = requests.filter(({ url }) => url.pathname === "/token").at(-1)!;
+  const verifier = new URLSearchParams(exchange.body).get("code_verifier")!;
+  expect(createHash("sha256").update(verifier).digest("base64url")).toBe(
+    authorization.searchParams.get("code_challenge"),
+  );
+  const row = await db
+    .prepare("SELECT id, tokens FROM gmailConnections WHERE userId=?")
+    .bind(user)
+    .first<{ id: string; tokens: string }>();
+  expect(row!.tokens).not.toContain("sensitive");
+  expect(row!.tokens).toMatch(/^v1\./);
+  return { kind: "gmail" as const, userId: user, connectionId: row!.id };
+}
+
+async function run(job: Job) {
+  const response = await runtime.dispatchFetch("https://worker.fixture/__job", {
+    method: "POST",
+    body: JSON.stringify(job),
+  });
+  return response.json();
+}
+
+async function authorizationUrl(response: { json(): Promise<unknown> }) {
+  const value = await response.json();
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("url" in value) ||
+    typeof value.url !== "string"
+  )
+    throw new Error("Expected an authorization URL.");
+  return new URL(value.url);
+}
+
+const receipt = (fields: Partial<(typeof messages)[string]> = {}) => ({
+  from: "PRIVATE DISPLAY NAME <bca@bca.co.id>",
+  subject: "Internet Transaction Journal",
+  ...fields,
+});
+
+async function dashboard(user: string) {
+  const response = await call("/dashboard?month=2026-10&today=2026-10-09", user);
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+test("untrusted preferences cannot choose an Owner, skip onboarding, or persist invalid amounts and Groups", async () => {
+  expect(await dashboard("alice")).toMatchObject({ preferences: defaultPreferences });
+  expect(await dashboard("bob")).toMatchObject({ preferences: defaultPreferences });
+  const input = { bigThresholdMinor: 80_000_000, groups: ["food"] };
+  expect(
+    (
+      await runtime.dispatchFetch("https://worker.fixture/preferences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      })
+    ).status,
+  ).toBe(401);
+  expect((await call("/preferences", "alice", input, "forged.token.here")).status).toBe(401);
+  for (const value of [
+    null,
+    [],
+    {},
+    { groups: ["food"] },
+    { bigThresholdMinor: 1 },
+    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "80000000", null].map((bigThresholdMinor) => ({
+      ...input,
+      bigThresholdMinor,
+    })),
+    ...[[], ["food", "food"], ["unknown"], ["food", 1], "food", null].map((groups) => ({
+      ...input,
+      groups,
+    })),
+    { ...input, userId: "bob" },
+    { ...input, onboarded: false },
+    { ...input, onboarded: true },
+    { ...input, extra: true },
+  ])
+    expect((await call("/preferences", "alice", value)).status).toBe(400);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM ownerPreferences").first("n")).toBe(0);
+
+  for (const bigThresholdMinor of [1, Number.MAX_SAFE_INTEGER]) {
+    const saved = await call("/preferences?userId=bob", "alice", { ...input, bigThresholdMinor });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ ...input, bigThresholdMinor, onboarded: true });
+    expect(await dashboard("alice")).toMatchObject({
+      preferences: { ...input, bigThresholdMinor, onboarded: true },
+    });
+    expect(await dashboard("bob")).toMatchObject({ preferences: defaultPreferences });
+  }
+  const bobInput = { bigThresholdMinor: 25_000_000, groups: defaultPreferences.groups };
+  expect((await call("/preferences", "bob", bobInput)).status).toBe(200);
+  expect(await dashboard("bob")).toMatchObject({ preferences: { ...bobInput, onboarded: true } });
+  expect(await dashboard("alice")).toHaveProperty(
+    "preferences.bigThresholdMinor",
+    Number.MAX_SAFE_INTEGER,
+  );
+  expect((await call("/preferences", "alice", { ...input, groups: ["food", "food"] })).status).toBe(
+    400,
+  );
+  expect(await dashboard("alice")).toHaveProperty(
+    "preferences.bigThresholdMinor",
+    Number.MAX_SAFE_INTEGER,
+  );
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM ownerPreferences").first("n")).toBe(2);
+  expect(requests.every(({ url }) => url.hostname === "api.workos.com")).toBe(true);
+  expect(jobs).toEqual([]);
+});
+
+test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts without hiding unselected history", async () => {
+  const rows = [
+    ...["07", "08", "09"].flatMap((month) => [
+      { date: `2026-${month}-01`, name: "Fictional cafe", amount: 40_000_000 },
+      { date: `2026-${month}-01`, name: "Fictional cafe", amount: 10_000_000, credit: true },
+      { date: `2026-${month}-01`, name: "Fictional rent", amount: 90_000_000 },
+    ]),
+    { date: "2026-10-01", name: "Fictional cafe", amount: 65_000_000 },
+    { date: "2026-10-01", name: "Fictional cafe", amount: 5_000_000, credit: true },
+    { date: "2026-10-01", name: "Fictional rent", amount: 100_000_000 },
+    { date: "2026-10-09", name: "Fictional rent", amount: 90_000_000, credit: true },
+    { date: "2026-10-01", name: "Fictional account", amount: 200_000_000 },
+    { date: "2026-10-01", name: "Fictional foreign", amount: 200_000_000, currency: "USD" },
+  ];
+  for (const user of ["alice", "bob"]) {
+    await db
+      .prepare(
+        `INSERT INTO inboundEmails (userId, _id, _creationTime, mailbox, gmailMessageId, "from", subject, receivedAt, parse) VALUES (?, 'fixture', 0, 'fixture@example.com', 'fixture', 'fixture@example.com', 'fixture', 0, '{"status":"unrecognized"}')`,
+      )
+      .bind(user)
+      .run();
+    await db.batch(
+      rows.map((row, index) =>
+        db
+          .prepare(
+            "INSERT INTO transactions (userId, _id, _creationTime, emailId, amountMinor, currency, direction, counterparty, payeeKey, occurredAt, parserId) VALUES (?, ?, 0, 'fixture', ?, ?, ?, ?, ?, ?, 'fixture')",
+          )
+          .bind(
+            user,
+            String(index),
+            row.amount,
+            "currency" in row ? row.currency : "IDR",
+            "credit" in row && row.credit ? "credit" : "debit",
+            row.name,
+            payeeKey(row.name),
+            Date.parse(`${row.date}T23:59:59.999+07:00`),
+          ),
+      ),
+    );
+    for (const [counterparty, group] of [
+      ["Fictional cafe", "food"],
+      ["Fictional rent", "rent"],
+      ["Fictional account", "own"],
+      ["Fictional foreign", "travel"],
+    ])
+      expect((await call("/payee-group", user, { counterparty, group })).status).toBe(200);
+  }
+  const monthRows = rows.filter(({ date }) => date.startsWith("2026-10"));
+  const groupTotals = [
+    { group: "own", amountMinor: 200_000_000, count: 1 },
+    { group: "food", amountMinor: 60_000_000, count: 2 },
+    { group: "rent", amountMinor: 10_000_000, count: 2 },
+    { group: "travel", amountMinor: 0, count: 1 },
+  ];
+  const against = [
+    { group: "food", amountMinor: 60_000_000, usualMinor: 30_000_000 },
+    { group: "rent", amountMinor: 10_000_000, usualMinor: 90_000_000 },
+  ];
+  const before = await dashboard("alice");
+  expect(before).toMatchObject({
+    preferences: defaultPreferences,
+    data: {
+      spentMinor: 70_000_000,
+      everydayMinor: 60_000_000,
+      bigMinor: 10_000_000,
+      normalMinor: 30_000_000,
+      pace: { normalMinor: Array(31).fill(30_000_000) },
+      groups: groupTotals,
+      against,
+      transactions: expect.arrayContaining(
+        monthRows.map((row) =>
+          expect.objectContaining({
+            counterparty: row.name,
+            amountMinor: row.amount,
+            direction: "credit" in row && row.credit ? "credit" : "debit",
+            big: row.name === "Fictional rent",
+          }),
+        ),
+      ),
+    },
+    trends: {
+      months: [
+        ...["07", "08", "09"].map((month) => ({
+          month: `2026-${month}`,
+          spentMinor: 120_000_000,
+          everydayMinor: 30_000_000,
+          bigMinor: 90_000_000,
+        })),
+        {
+          month: "2026-10",
+          spentMinor: 70_000_000,
+          everydayMinor: 60_000_000,
+          bigMinor: 10_000_000,
+        },
+      ],
+    },
+  });
+  expect(before).toHaveProperty("data.transactions.length", 6);
+  const payeeMonths = [
+    ...["07", "08", "09"].map((month) => ({ month: `2026-${month}`, amountMinor: 90_000_000 })),
+    { month: "2026-10", amountMinor: 10_000_000 },
+  ];
+  const beforePayee = await call("/payee?name=FICTIONAL%20RENT&today=2026-10-09");
+  expect(beforePayee.status).toBe(200);
+  expect(await beforePayee.json()).toMatchObject({
+    spentMinor: 280_000_000,
+    months: payeeMonths,
+    transactions: Array(5).fill(expect.objectContaining({ big: true })),
+  });
+  const now = Date.parse("2026-10-09T23:59:59.999+07:00");
+  expect(await new Ledger(db, "alice").alert(now)).toEqual({
+    today: "2026-10-09",
+    everydayMinor: 60_000_000,
+    usualMinor: 30_000_000,
+  });
+
+  const input = { bigThresholdMinor: 120_000_000, groups: ["food"] };
+  expect((await call("/preferences", "alice", input)).status).toBe(200);
+  const after = await dashboard("alice");
+  expect(after).toMatchObject({
+    preferences: { ...input, onboarded: true },
+    data: {
+      spentMinor: 70_000_000,
+      everydayMinor: 70_000_000,
+      bigMinor: 0,
+      normalMinor: 120_000_000,
+      pace: {
+        normalMinor: Array(31).fill(120_000_000),
+        everydayMinor: [...Array(8).fill(160_000_000), 70_000_000],
+      },
+      groups: groupTotals,
+      against,
+      transactions: expect.arrayContaining(
+        monthRows.map((row) =>
+          expect.objectContaining({
+            counterparty: row.name,
+            amountMinor: row.amount,
+            direction: "credit" in row && row.credit ? "credit" : "debit",
+            big: false,
+          }),
+        ),
+      ),
+    },
+    trends: {
+      months: [
+        ...["07", "08", "09"].map((month) => ({
+          month: `2026-${month}`,
+          everydayMinor: 120_000_000,
+          bigMinor: 0,
+          spentMinor: 120_000_000,
+        })),
+        { month: "2026-10", everydayMinor: 70_000_000, bigMinor: 0, spentMinor: 70_000_000 },
+      ],
+      groups: [
+        {
+          group: "food",
+          amountMinor: 60_000_000,
+          usualMinor: 30_000_000,
+          months: [30_000_000, 30_000_000, 30_000_000, 60_000_000],
+        },
+        {
+          group: "rent",
+          amountMinor: 10_000_000,
+          usualMinor: 90_000_000,
+          months: [90_000_000, 90_000_000, 90_000_000, 10_000_000],
+        },
+      ],
+    },
+  });
+  expect(after).toHaveProperty("data.transactions.length", 6);
+  const pastResponse = await call("/dashboard?month=2026-08&today=2026-10-09");
+  expect(pastResponse.status).toBe(200);
+  expect(await pastResponse.json()).toMatchObject({
+    data: { spentMinor: 120_000_000, everydayMinor: 120_000_000, bigMinor: 0 },
+  });
+  const afterPayee = await call("/payee?name=FICTIONAL%20RENT&today=2026-10-09");
+  expect(afterPayee.status).toBe(200);
+  expect(await afterPayee.json()).toMatchObject({
+    spentMinor: 280_000_000,
+    months: payeeMonths,
+    transactions: Array(5).fill(expect.objectContaining({ big: false })),
+  });
+  expect(await new Ledger(db, "alice").alert(now)).toBeNull();
+  expect(await dashboard("bob")).toEqual(before);
+  expect(await new Ledger(db, "bob").alert(now)).not.toBeNull();
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM monthAlerts").first("n")).toBe(0);
+  expect(requests.every(({ url }) => url.hostname === "api.workos.com")).toBe(true);
+  expect(jobs).toEqual([]);
+});
+
+test("forged or wrong-client sessions cannot select another user's data; user query parameters carry no authority", async () => {
+  expect((await runtime.dispatchFetch("https://worker.fixture/gmail")).status).toBe(401);
+  expect(
+    (
+      await call(
+        "/gmail",
+        "alice",
+        undefined,
+        await jwt("alice", "session-alice", { client_id: "other_client" }),
+      )
+    ).status,
+  ).toBe(401);
+  expect((await call("/gmail", "alice", undefined, "forged.token.here")).status).toBe(401);
+  await connect("alice");
+  const bob = await call("/gmail?userId=alice", "bob");
+  expect(await bob.json()).toEqual({ configured: true, connection: null });
+  expect(
+    (
+      await call("/gmail/connect", "bob", {
+        sources: ["bca"],
+        days: 30,
+        userId: "alice",
+        q: "in:anywhere",
+      })
+    ).status,
+  ).toBe(400);
+  expect((await call("/inbound/email", "alice", {})).status).toBe(404);
+});
+
+test("OAuth state rejects another session, another user, expiry and replay before exchanging a code", async () => {
+  const begin = await call("/gmail/connect", "alice", { sources: ["bca"], days: 30 });
+  const state = (await authorizationUrl(begin)).searchParams.get("state")!;
+  expect((await call("/gmail/callback", "bob", { state, code: "bob-code" })).status).toBe(400);
+  expect(
+    (
+      await call(
+        "/gmail/callback",
+        "alice",
+        { state, code: "alice-code" },
+        await jwt("alice", "other-session"),
+      )
+    ).status,
+  ).toBe(400);
+  expect(requests.some(({ url }) => url.pathname === "/token")).toBe(false);
+  expect((await call("/gmail/callback", "alice", { state, code: "alice-code" })).status).toBe(200);
+  expect((await call("/gmail/callback", "alice", { state, code: "alice-code" })).status).toBe(400);
+  expect(requests.filter(({ url }) => url.pathname === "/token")).toHaveLength(1);
+  const again = await call("/gmail/connect", "alice", { sources: ["bca"], days: 30 });
+  const expired = (await authorizationUrl(again)).searchParams.get("state")!;
+  await db.prepare("UPDATE gmailStates SET expiresAt=0").run();
+  expect(
+    (await call("/gmail/callback", "alice", { state: expired, code: "alice-code" })).status,
+  ).toBe(400);
+});
+
+test("metadata admission reads selected archived receipts and blocks unrelated or oversized bodies", async () => {
+  const job = await connect();
+  messages = {
+    valid: receipt({ labels: [], attachment: "PRIVATE ATTACHMENT CONTENT" }),
+    lookalike: receipt({ from: "bca@bca.co.id.attacker.example" }),
+    marketing: receipt({ subject: "Internet Transaction Journal promotion" }),
+    unselected: receipt({ from: "no-reply@grab.com", subject: "Your Grab E-Receipt" }),
+    old: receipt({ receivedAt: Date.now() - 100 * 86_400_000 }),
+    large: receipt({ size: 300_000 }),
+    spam: receipt({ labels: ["SPAM"] }),
+  };
+  expect(await run(job)).toEqual({ acked: 1, retried: 0 });
+  const full = requests.filter(({ url }) => url.searchParams.get("format") === "full");
+  expect(full.map(({ url }) => url.pathname.split("/").at(-1))).toEqual(["valid"]);
+  expect(requests.some(({ url }) => url.pathname.includes("/attachments/"))).toBe(false);
+  const list = requests.find(({ url }) => url.pathname.endsWith("/messages"))!;
+  expect(list.url.searchParams.get("q")).toContain("from:bca@bca.co.id");
+  expect(list.url.searchParams.get("q")).not.toContain("grab.com");
+  const stored = await db.prepare('SELECT "from",subject,parse FROM inboundEmails').all();
+  expect(stored.results).toHaveLength(1);
+  expect(stored.results[0]).toMatchObject({
+    from: "bca@bca.co.id",
+    subject: "Internet Transaction Journal",
+  });
+  expect(JSON.stringify(stored.results)).not.toContain("PRIVATE");
+  expect(
+    (
+      await db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='emailBodies'")
+        .all()
+    ).results,
+  ).toEqual([]);
+  expect(
+    (
+      await db
+        .prepare(
+          "SELECT name FROM pragma_table_info('inboundEmails') WHERE name IN ('text','html','body')",
+        )
+        .all()
+    ).results,
+  ).toEqual([]);
+  expect(
+    (await db.prepare("SELECT COUNT(*) AS n FROM transactions").first<{ n: number }>())!.n,
+  ).toBe(1);
+});
+
+test("Apple body reads require the connected sender, SENT label and forwarded subject", async () => {
+  const job = await connect("alice", ["apple"]);
+  const apple = appleFixtures[0].email;
+  messages = {
+    own: { from: address("alice"), subject: apple.subject, labels: ["SENT"], html: apple.html },
+    other: { from: address("bob"), subject: apple.subject, labels: ["SENT"], html: apple.html },
+    received: {
+      from: address("alice"),
+      subject: apple.subject,
+      labels: ["INBOX"],
+      html: apple.html,
+    },
+  };
+  await run(job);
+  expect(
+    requests
+      .filter(({ url }) => url.searchParams.get("format") === "full")
+      .map(({ url }) => url.pathname.split("/").at(-1)),
+  ).toEqual(["own"]);
+  expect(
+    (await db.prepare("SELECT COUNT(*) AS n FROM transactions").first<{ n: number }>())!.n,
+  ).toBe(1);
+});
+
+test("empty Gmail windows advance the Sync Cursor so Cron can import later receipts", async () => {
+  const job = await connect();
+  const before = await db
+    .prepare("SELECT syncedThrough FROM gmailConnections WHERE userId='alice'")
+    .first<{ syncedThrough: number }>();
+  expect(await run(job)).toEqual({ acked: 1, retried: 0 });
+  const complete = await db
+    .prepare(
+      "SELECT syncedThrough,runId,lastError,lastImportedAt FROM gmailConnections WHERE userId='alice'",
+    )
+    .first<{ syncedThrough: number; lastImportedAt: number }>();
+  expect(complete).toMatchObject({ runId: null, lastError: null });
+  expect(complete!.syncedThrough).toBeGreaterThan(before!.syncedThrough);
+  expect(complete!.lastImportedAt).toBeGreaterThanOrEqual(complete!.syncedThrough);
+  expect(requests.filter(({ url }) => url.searchParams.has("format"))).toHaveLength(0);
+
+  await expect.poll(() => jobs).toEqual([job]);
+  jobs.length = 0;
+  await db
+    .prepare("UPDATE gmailConnections SET lastImportedAt=? WHERE userId='alice'")
+    .bind(Date.now() - 5 * 60_000)
+    .run();
+  messages = { fresh: receipt() };
+  await runtime.dispatchFetch("https://worker.fixture/__cron");
+  await expect.poll(() => jobs).toEqual([job]);
+  expect(await run(jobs[0])).toEqual({ acked: 1, retried: 0 });
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(1);
+  expect(await (await call("/gmail")).json()).toMatchObject({
+    connection: { status: "idle", error: null },
+  });
+});
+
+test("quota and body failures keep the page cursor; retry skips committed bodies and completes pagination", async () => {
+  const job = await connect();
+  messages = { first: receipt(), second: receipt({ fail: true }), third: receipt() };
+  pageIds = { "": ["first", "second"], "page-two": ["third"] };
+  nextPage = "page-two";
+  quotaLimited = true;
+  expect(await run(job)).toEqual({ acked: 0, retried: 1 });
+  expect(
+    (await db.prepare("SELECT lastError FROM gmailConnections WHERE userId='alice'").first())!
+      .lastError,
+  ).toBe("temporary");
+  quotaLimited = false;
+  expect(await run(job)).toEqual({ acked: 0, retried: 1 });
+  const paused = await db
+    .prepare("SELECT runFrom,syncedThrough,pageToken FROM gmailConnections WHERE userId='alice'")
+    .first();
+  expect(paused).toMatchObject({ pageToken: null });
+  expect(paused!.runFrom).toBe(paused!.syncedThrough);
+  messages.second.fail = false;
+  expect(await run(job)).toEqual({ acked: 1, retried: 0 });
+  expect(
+    (await db.prepare("SELECT pageToken FROM gmailConnections WHERE userId='alice'").first())!
+      .pageToken,
+  ).toBe("page-two");
+  await run(job);
+  const complete = await db
+    .prepare(
+      "SELECT runId,runFrom,runThrough,syncedThrough,lastImportedAt FROM gmailConnections WHERE userId='alice'",
+    )
+    .first();
+  expect(complete).toMatchObject({ runId: null, runFrom: null, runThrough: null });
+  expect(Number(complete!.lastImportedAt)).toBeGreaterThan(Number(paused!.syncedThrough));
+  expect(
+    requests.filter(
+      ({ url }) => url.pathname.endsWith("/first") && url.searchParams.get("format") === "full",
+    ),
+  ).toHaveLength(1);
+  expect(
+    (await db.prepare("SELECT COUNT(*) AS n FROM transactions").first<{ n: number }>())!.n,
+  ).toBe(3);
+  requests.length = 0;
+  await call("/gmail/import", "alice", {});
+  await run(job);
+  expect(requests.filter(({ url }) => url.searchParams.get("format") === "full")).toHaveLength(0);
+});
+
+test("reparsing failed receipts adds money without Alerts; a new receipt can still queue one", async () => {
+  const month = jakartaDate(Date.now()).slice(0, 7);
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const receiptHtml = (month: string, amount: string) =>
+    bcaQrisEmail.html
+      .replace(
+        "03 Sep 2025 08:09:10",
+        `01 ${months[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)} 00:00:00`,
+      )
+      .replace("IDR 42,750.25", `IDR ${amount}`);
+  const job = await connect("alice", ["bca"], 365);
+  expect(
+    (
+      await call("/push/subscribe", "alice", {
+        endpoint: "https://push.fixture/device",
+        p256dh: "fixture-p256dh",
+        auth: "fixture-auth",
+      })
+    ).status,
+  ).toBe(200);
+  const repairedHtml = receiptHtml(month, "650,000.00");
+  messages = Object.fromEntries(
+    [-3, -2, -1].map((offset) => {
+      const previous = shiftMonth(month, offset);
+      return [
+        previous,
+        receipt({ receivedAt: monthStart(previous), html: receiptHtml(previous, "400,000.00") }),
+      ];
+    }),
+  );
+  messages.repaired = receipt({ html: repairedHtml.replace("00:00:00", "invalid-time") });
+  expect(await run(job)).toEqual({ acked: 1, retried: 0 });
+  const ledger = new Ledger(db, "alice");
+  expect(await ledger.isParsed("repaired", address("alice"))).toBe(false);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(3);
+  expect(
+    await db
+      .prepare(
+        "SELECT json_extract(parse, '$.status') AS status FROM inboundEmails WHERE gmailMessageId = 'repaired'",
+      )
+      .first("status"),
+  ).toBe("failed");
+
+  messages.repaired.html = repairedHtml;
+  expect((await call("/gmail/import", "alice", {})).status).toBe(200);
+  expect(await run(job)).toEqual({ acked: 1, retried: 0 });
+  expect(await ledger.isParsed("repaired", address("alice"))).toBe(true);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM inboundEmails").first("n")).toBe(4);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(4);
+  expect((await ledger.month({ month })).spentMinor).toBe(65_000_000);
+  expect(await ledger.alert(Date.now())).toMatchObject({
+    everydayMinor: 65_000_000,
+    usualMinor: 40_000_000,
+  });
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM monthAlerts").first("n")).toBe(0);
+  expect(jobs.filter(({ kind }) => kind === "alert")).toEqual([]);
+
+  messages.fresh = receipt({ html: repairedHtml });
+  expect((await call("/gmail/import", "alice", {})).status).toBe(200);
+  expect(await run(job)).toEqual({ acked: 1, retried: 0 });
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(5);
+  expect((await ledger.month({ month })).spentMinor).toBe(130_000_000);
+  expect(await db.prepare("SELECT userId, month FROM monthAlerts").all()).toMatchObject({
+    results: [{ userId: "alice", month }],
+  });
+  await expect
+    .poll(() => jobs.filter(({ kind }) => kind === "alert"))
+    .toEqual([{ kind: "alert", userId: "alice", month }]);
+  expect(requests.filter(({ url }) => url.searchParams.get("format") === "full")).toHaveLength(6);
+});
+
+test("disconnect during a body fetch blocks its commit and stale jobs cannot read Gmail again", async () => {
+  const job = await connect();
+  messages = { receipt: receipt() };
+  beforeBody = async () => {
+    revokeFails = true;
+    const result = await call("/gmail/disconnect", "alice", {});
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ disconnected: true, revoked: false });
+  };
+  await run(job);
+  expect(
+    (await db.prepare("SELECT COUNT(*) AS n FROM transactions").first<{ n: number }>())!.n,
+  ).toBe(0);
+  expect(await db.prepare("SELECT userId FROM gmailConnections").first()).toBeNull();
+  requests.length = 0;
+  await run(job);
+  expect(requests).toEqual([]);
+  expect((await call("/gmail", "alice")).status).toBe(200);
+});
+
+test("token ciphertext is bound to its user and connection; Cron recovers queued work without broadening filters", async () => {
+  tokenExpired = true;
+  const alice = await connect("alice");
+  const bob = await connect("bob", ["grab"], 90);
+  await expect
+    .poll(
+      () =>
+        jobs.filter(
+          (job) =>
+            job.kind === "gmail" &&
+            (job.connectionId === alice.connectionId || job.connectionId === bob.connectionId),
+        ).length,
+    )
+    .toBe(2);
+  jobs.length = 0;
+  await runtime.dispatchFetch("https://worker.fixture/__cron");
+  await expect
+    .poll(
+      () =>
+        jobs.filter(
+          (job) =>
+            job.kind === "gmail" &&
+            (job.connectionId === alice.connectionId || job.connectionId === bob.connectionId),
+        ).length,
+    )
+    .toBe(2);
+  const aliceTokens = await db
+    .prepare("SELECT tokens FROM gmailConnections WHERE userId='alice'")
+    .first<{ tokens: string }>();
+  await db
+    .prepare("UPDATE gmailConnections SET tokens=? WHERE userId='bob'")
+    .bind(aliceTokens!.tokens)
+    .run();
+  await run(bob);
+  expect(
+    (await db.prepare("SELECT lastError FROM gmailConnections WHERE userId='bob'").first())!
+      .lastError,
+  ).toBe("reconnect");
+  const before = requests.filter(({ url }) => url.pathname === "/token").length;
+  await run(alice);
+  expect(requests.filter(({ url }) => url.pathname === "/token").length).toBe(before + 1);
+  expect(
+    requests
+      .filter(({ url }) => url.pathname.endsWith("/messages"))
+      .every(({ url }) => url.searchParams.get("q")!.includes("from:bca@bca.co.id")),
+  ).toBe(true);
+});

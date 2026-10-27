@@ -1,0 +1,22 @@
+import type { D1Database, Queue } from "@cloudflare/workers-types";
+
+export type Job =
+  | { kind: "gmail"; userId: string; connectionId: string }
+  | { kind: "alert"; userId: string; month: string };
+
+export type Env = {
+  DB: D1Database;
+  JOBS: Queue<Job>;
+  WORKOS_CLIENT_ID: string;
+  WORKOS_ISSUER: string;
+  APP_ORIGIN: string;
+  WORKOS_AUTHKIT_ORIGIN?: string;
+  MCP_RESOURCE_URL?: string;
+  GMAIL_CLIENT_ID?: string;
+  GMAIL_CLIENT_SECRET?: string;
+  GMAIL_REDIRECT_URI?: string;
+  TOKEN_ENCRYPTION_KEY?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+};

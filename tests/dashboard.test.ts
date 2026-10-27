@@ -1,175 +1,583 @@
 // @vitest-environment happy-dom
 
-import { createElement, type ReactNode } from "react";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, expect, test, vi } from "vitest";
-import { getFunctionName } from "convex/server";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Dashboard } from "../app/dashboard";
+import { Demo } from "../app/demo";
 import { OwnerPage } from "../app/owner-page";
-import Home from "../app/page";
-import Trends from "../app/trends/page";
-import Payee from "../app/payee/page";
-import Emails from "../app/emails/page";
 import { SignedOutView } from "../app/signed-out";
-import { api } from "../convex/_generated/api";
-import { payeeData } from "./fixtures/payee";
+import { defaultPreferences, type OwnerPreferences } from "../domain/preferences";
+import type { GroupId } from "../domain/groups";
+import type { GmailStatus } from "../domain/gmail";
 import { monthData } from "./fixtures/nota";
+import { payeeData } from "./fixtures/payee";
 
-const mocks = vi.hoisted(() => ({
-  auth: vi.fn(),
-  query: vi.fn(),
-  withAuth: vi.fn(),
-  cookies: vi.fn(),
-  params: "month=2026-08",
-  pathname: "/",
-}));
-vi.mock("convex/react", () => ({
-  useConvexAuth: mocks.auth,
-  useQuery: mocks.query,
-  useMutation: () => vi.fn(),
-}));
-vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(mocks.params),
-  usePathname: () => mocks.pathname,
-}));
+const mocks = vi.hoisted(() => ({ withAuth: vi.fn(), cookies: vi.fn() }));
 vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: mocks.withAuth }));
 vi.mock("next/headers", () => ({ cookies: mocks.cookies }));
-vi.mock("../app/providers", () => ({
-  Providers: ({ children }: { children: ReactNode }) => children,
+vi.mock("next/navigation", () => ({
+  usePathname: () => window.location.pathname,
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
-afterEach(() => {
-  vi.resetAllMocks();
-  vi.restoreAllMocks();
-  mocks.params = "month=2026-08";
-  mocks.pathname = "/";
+let root: Root;
+let container: HTMLDivElement;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: media === "(prefers-reduced-motion)",
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
+  vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-08T17:00:00Z"));
+  localStorage.clear();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/?month=2026-08");
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
 });
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+const mount = async (component = Dashboard, url = "/?month=2026-08") => {
+  window.history.replaceState(null, "", url);
+  await act(async () => root.render(createElement(component)));
+};
+const button = (label: string) => {
+  const found = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+    (element) => element.textContent === label || element.getAttribute("aria-label") === label,
+  );
+  expect(found, `button ${label}`).toBeDefined();
+  return found!;
+};
+const click = async (element: HTMLElement) => act(async () => element.click());
 
-const routes = [
-  { pathname: "/", Page: Home },
-  { pathname: "/trends", Page: Trends },
-  { pathname: "/payee", Page: Payee },
-  { pathname: "/emails", Page: Emails },
-];
-
-const renderDashboard = () =>
-  renderToStaticMarkup(createElement(Dashboard, { workosUserId: "user_owner" }));
-
-function ownerQueries() {
-  mocks.auth.mockReturnValue({ isAuthenticated: true, isLoading: false });
-  mocks.query.mockImplementation((query) => {
-    switch (getFunctionName(query)) {
-      case "owner:get":
-        return { isOwner: true };
-      case "spending:month":
-        return monthData();
-      case "spending:trends":
-        return { today: "2026-10-09", months: [], groups: [] };
-      case "spending:payee":
-        return payeeData();
-      case "inboundEmails:recent":
-        return [];
-      case "inboundEmails:latestReceivedAt":
-        return null;
-    }
-  });
+function record() {
+  return {
+    data: monthData(),
+    trends: { today: "2026-10-09", months: [], groups: [] },
+    emails: [],
+    latestEmailAt: null,
+    publicKey: null,
+    preferences: { ...defaultPreferences, onboarded: true },
+  };
 }
 
-test.each([
-  {
-    auth: { isAuthenticated: false, isLoading: true },
-    owner: undefined,
-    text: "Opening your record…",
-  },
-  {
-    auth: { isAuthenticated: true, isLoading: false },
-    owner: undefined,
-    text: "Opening your record…",
-  },
-  {
-    auth: { isAuthenticated: false, isLoading: false },
-    owner: undefined,
-    text: "We couldn&#x27;t check your sign-in.",
-  },
-  {
-    auth: { isAuthenticated: true, isLoading: false },
-    owner: null,
-    text: "This fud belongs to someone else.",
-  },
-])("every route shares the gate state: $text", ({ auth, owner, text }) => {
-  mocks.auth.mockReturnValue(auth);
-  mocks.query.mockReturnValue(owner);
-  const html = routes.map(({ pathname }) => {
-    mocks.pathname = pathname;
-    return renderDashboard();
+test("a second signed-in user reaches their record without the removed singleton Owner gate", async () => {
+  mocks.withAuth.mockResolvedValue({ user: null });
+  expect(renderToStaticMarkup(await OwnerPage())).toBe(
+    renderToStaticMarkup(createElement(SignedOutView)),
+  );
+  expect(mocks.cookies).not.toHaveBeenCalled();
+  expect(renderToStaticMarkup(createElement(SignedOutView))).toContain('href="/demo"');
+  mocks.withAuth.mockResolvedValue({ user: { id: "a-different-user" } });
+  mocks.cookies.mockResolvedValue({ get: () => ({ value: "blocks" }) });
+  const page = await OwnerPage();
+  expect(page.type).toBe(Dashboard);
+  expect(page.props).toEqual({ initialView: "blocks" });
+});
+
+test("saving a Group reloads the dashboard and open Payee instead of waiting for a live subscription", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let group: GroupId | null = null;
+  const fetch = vi.fn(async (input: string, init?: RequestInit) => {
+    if (input.startsWith("/api/fud/payee?")) return Response.json(payeeData(group));
+    if (input === "/api/fud/payee-group") {
+      group = JSON.parse(String(init?.body)).group;
+      return Response.json({ ok: true });
+    }
+    return Response.json(record());
   });
-  for (const screen of html) {
-    expect(screen).toBe(html[0]);
-    expect(screen).toContain(text);
-    if (owner === null) expect(screen).toContain("user_owner");
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/payee?name=GRAB&month=2026-08");
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/dashboard?month=2026-08&today=2026-10-09",
+    expect.anything(),
+  );
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/payee?name=GRAB&today=2026-10-09",
+    expect.anything(),
+  );
+  await click(button("Pilih Transportasi"));
+  expect(group).toBe("transport");
+  expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"))).toHaveLength(
+    2,
+  );
+  expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/payee?"))).toHaveLength(2);
+  expect(container.textContent).toContain("Transportasi");
+  await click(button("Muat ulang"));
+  expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/payee?"))).toHaveLength(3);
+  const requestCount = fetch.mock.calls.length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(600_000);
+  });
+  expect(fetch).toHaveBeenCalledTimes(requestCount);
+  await mount(Dashboard, "/trends?month=2026-08");
+  expect(container.querySelector("h1")?.textContent).toBe("Tren");
+  expect(container.querySelector('a[href="/?month=2026-08"]')).not.toBeNull();
+});
+
+test("Gmail consent starts with no sources and sends only selected sources and history before Google navigation", async () => {
+  const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    if (path === "/api/fud/gmail/connect")
+      return Response.json({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=opaque" });
+    return Response.json(record());
+  });
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/emails");
+  expect(
+    [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every(
+      (input) => !input.checked,
+    ),
+  ).toBe(true);
+  expect(container.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value).toBe(
+    "30",
+  );
+  expect(button("Sambungkan Gmail").disabled).toBe(true);
+  const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  await click(checkbox);
+  await click(container.querySelector<HTMLInputElement>('input[value="365"]')!);
+  await act(async () =>
+    container
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/gmail/connect",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ sources: ["bca"], days: 365 }),
+    }),
+  );
+  expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?state=opaque");
+  expect(container.textContent).toContain("izin baca seluruh kotak surat");
+  expect(container.textContent).toContain("Isi email dibuang setelah diproses, tidak disimpan");
+
+  fetch.mockImplementation(async () =>
+    Response.json({ url: "https://evil.example/?token=private" }),
+  );
+  await act(async () =>
+    container
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(assign).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain("Permintaan Gmail belum selesai");
+  expect(container.textContent).not.toContain("evil.example");
+});
+
+test("Gmail errors stay private and failed Google revocation still leaves Fud disconnected", async () => {
+  let status: GmailStatus = {
+    configured: true,
+    connection: {
+      emailAddress: "fictional@example.com",
+      sources: ["grab"],
+      days: 90,
+      lastImportedAt: null,
+      status: "error",
+      error: "raw private Google token",
+    },
+  };
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail") return Response.json(status);
+    if (path === "/api/fud/gmail/import")
+      return Response.json({ error: "raw private Google token" }, { status: 500 });
+    if (path === "/api/fud/gmail/disconnect") {
+      status = { configured: true, connection: null };
+      return Response.json({ disconnected: true, revoked: false });
+    }
+    return Response.json(record());
+  });
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/emails?gmail=error");
+  expect(container.textContent).not.toContain("raw private");
+  await click(button("Impor sekarang"));
+  expect(container.textContent).not.toContain("raw private");
+  expect(container.textContent).toContain("Permintaan Gmail belum selesai");
+  await click(button("Putuskan Gmail"));
+  expect(container.textContent).toContain("Catatan keuanganmu tetap tersimpan");
+  expect(container.textContent).toContain("pengaturan Akun Google");
+  expect(button("Sambungkan Gmail").disabled).toBe(true);
+});
+
+test("demo edits survive reload, Reset restores samples, and navigation never calls private services", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  await mount(Demo, "/demo");
+  expect(container.textContent).toContain("data contoh");
+  expect(container.textContent).toContain("Lantern Gate → Maple Court");
+  await click(button("Pilih Makan & minum"));
+  expect(sessionStorage.getItem("fud.demo.v1")).toContain('"NASI BLOSSOM","food"');
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await mount(Demo, "/demo/payee?name=NASI%20BLOSSOM&month=2026-08");
+  expect(container.textContent).toContain("Makan & minum");
+  for (const link of container.querySelectorAll<HTMLAnchorElement>('a[href*="month="]'))
+    expect(link.getAttribute("href")).toMatch(/^\/demo(?:[/?])/);
+  await mount(Demo, "/demo/trends?month=2026-08");
+  expect(container.querySelector("h1")?.textContent).toBe("Tren");
+  await mount(Demo, "/demo/emails");
+  expect(container.querySelector('button[type="submit"]')).toBeNull();
+  expect(container.querySelector('a[href="/sign-out"]')).toBeNull();
+  await click(button("Atur ulang demo"));
+  expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
+  await mount(Demo, "/demo");
+  expect(button("Pilih Makan & minum")).toBeDefined();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(mocks.withAuth).not.toHaveBeenCalled();
+});
+
+const setAmount = async (value: string) => {
+  const input = container.querySelector<HTMLInputElement>("#big-threshold")!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+};
+const submitPreferences = () =>
+  act(async () => {
+    container
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+
+test("first-use setup saves selected Groups and exact rupiah cents, offers Gmail, and reopens persisted settings", async () => {
+  let preferences: OwnerPreferences = { ...defaultPreferences };
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    if (path === "/api/fud/preferences") {
+      preferences = { ...JSON.parse(String(init?.body)), onboarded: true };
+      return Response.json(preferences);
+    }
+    return Response.json({ ...record(), preferences });
+  });
+  vi.stubGlobal("fetch", fetch);
+  await mount();
+  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
+  expect(container.querySelector<HTMLInputElement>("#big-threshold")?.value).toBe("800.000");
+  for (const input of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+    if (!input.parentElement?.textContent?.includes("Transportasi")) await click(input);
   }
-  expect(mocks.query).toHaveBeenCalledWith(api.owner.get, auth.isAuthenticated ? {} : "skip");
-});
-
-test("the Owner opens a Payee with Jakarta's date and retains the return month", () => {
-  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-08T17:00:00Z"));
-  mocks.pathname = "/payee";
-  mocks.params = "name=GRAB&month=2026-08";
-  ownerQueries();
-  const html = renderDashboard();
-  expect(html).toMatch(/<h1[^>]*>Grab<\/h1>/);
-  expect(html).toContain('href="/?month=2026-08"');
-  expect(mocks.query).toHaveBeenCalledWith(api.spending.payee, {
-    name: "GRAB",
-    today: "2026-10-09",
-  });
-});
-
-test.each(["month=2026-08", "name=&month=2026-08", "name=%20%09", `name=${"X".repeat(201)}`])(
-  "an empty or invalid Payee URL %s skips its query",
-  (params) => {
-    mocks.pathname = "/payee";
-    mocks.params = params;
-    ownerQueries();
-    expect(renderDashboard()).toContain("This record is unavailable.");
-    expect(mocks.query).toHaveBeenCalledWith(api.spending.payee, "skip");
-    const payeeCalls = mocks.query.mock.calls.filter(
-      ([query]) => getFunctionName(query) === "spending:payee",
+  for (const invalid of ["0", "2.5", "1,234", "9007199254740992", "800.000,001"]) {
+    await setAmount(invalid);
+    await submitPreferences();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Masukkan batas rupiah",
     );
-    expect(payeeCalls).toHaveLength(1);
-    expect(payeeCalls[0][1]).toBe("skip");
+  }
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/fud/preferences")).toHaveLength(0);
+  await setAmount("1.250.000,50");
+  await submitPreferences();
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/preferences",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ bigThresholdMinor: 125_000_050, groups: ["transport"] }),
+    }),
+  );
+  expect(preferences.onboarded).toBe(true);
+  expect(container.querySelector("h1")?.textContent).toBe("Sambungkan Gmail");
+  expect(container.textContent).toContain("izin baca seluruh kotak surat");
+  expect(button("Sambungkan Gmail").disabled).toBe(true);
+  await click(button("Lewati, buka Fud"));
+  expect(container.textContent).toContain("Total pengeluaran");
+  await mount(Dashboard, "/settings");
+  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
+  expect(container.querySelector<HTMLInputElement>("#big-threshold")?.value).toBe("1.250.000,5");
+  expect(
+    [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:checked')].map(
+      (input) => input.parentElement?.textContent?.trim(),
+    ),
+  ).toEqual(["Transportasi"]);
+  await click(container.querySelector<HTMLInputElement>('input[type="checkbox"]:checked')!);
+  await submitPreferences();
+  expect(container.textContent).toContain("Pilih setidaknya satu kategori.");
+  expect(fetch.mock.calls.filter(([path]) => path === "/api/fud/preferences")).toHaveLength(1);
+});
+
+test("demo preference edits recompute Month, Trends and Payee without hiding history, and Reset restores persisted defaults", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  await mount(Demo, "/demo");
+  const total = container.querySelector('[aria-label="Ringkasan pengeluaran"]')?.textContent;
+  await mount(Demo, "/demo/settings");
+  await setAmount("1.000");
+  for (const input of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+    if (input.parentElement?.textContent?.trim() !== "Makan & minum") await click(input);
+  }
+  await submitPreferences();
+  expect(JSON.parse(sessionStorage.getItem("fud.demo.v1")!).preferences).toEqual({
+    bigThresholdMinor: 100_000,
+    groups: ["food"],
+    onboarded: true,
+  });
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await mount(Demo, "/demo");
+  const summary = container.querySelector('[aria-label="Ringkasan pengeluaran"]')!;
+  expect(summary.textContent).toContain("HarianRp 0");
+  expect(summary.textContent).toContain("Rp 3.197.000");
+  expect(total).toContain("Rp 3.197.000");
+  expect(container.textContent).toContain("Lantern House Rent");
+  await mount(Demo, "/demo/trends");
+  expect(container.textContent).toContain("Harian Rp 0");
+  await mount(Demo, "/demo/payee?name=LANTERN%20HOUSE%20RENT");
+  expect(container.querySelector('[aria-label="Transaksi penerima"]')?.textContent).toContain(
+    "Pembayaran besar",
+  );
+  await click(button("Ubah"));
+  const sheet = document.querySelector('[role="dialog"]')!;
+  expect(sheet.textContent).toContain("Tempat tinggal");
+  expect(sheet.textContent).toContain("Rekening sendiri");
+  expect(sheet.textContent).toContain("Makan & minum");
+  expect(sheet.textContent).not.toContain("Belanja dapur");
+  await click(
+    [...sheet.querySelectorAll<HTMLButtonElement>("button")].find(
+      (element) => element.textContent === "Tempat tinggal",
+    )!,
+  );
+  await mount(Demo, "/demo/settings");
+  await click(button("Atur ulang demo"));
+  expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
+  expect(container.querySelector<HTMLInputElement>("#big-threshold")?.value).toBe("800.000");
+  expect(container.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(
+    defaultPreferences.groups.length,
+  );
+  await mount(Demo, "/demo/settings?setup=1");
+  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
+  await submitPreferences();
+  expect(container.textContent).toContain("Demo memakai transaksi contoh");
+  await click(button("Buka demo"));
+  await mount(Demo, window.location.pathname + window.location.search);
+  expect(container.textContent).toContain("Pengeluaran bulan ini");
+  expect(container.querySelector('a[href="/demo/settings?month=2026-10"]')).not.toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["blocked", "Izin notifikasi diblokir"],
+  ["ios", "Tambahkan ke Layar Utama"],
+  ["unsupported", "Browser ini belum mendukung Web Push"],
+  ["missing", "Konfigurasi notifikasi Fud belum tersedia"],
+])(
+  "notification control explains %s without requesting forbidden permission or sending a subscription",
+  async (kind, instructions) => {
+    const requestPermission = vi.fn();
+    const subscribe = vi.fn();
+    const registration = { pushManager: { getSubscription: vi.fn(async () => null), subscribe } };
+    vi.stubGlobal("Notification", {
+      permission: kind === "blocked" ? "denied" : "default",
+      requestPermission,
+    });
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("navigator", {
+      ...(kind === "unsupported"
+        ? {}
+        : {
+            serviceWorker: {
+              register: vi.fn(async () => registration),
+              ready: Promise.resolve(registration),
+            },
+          }),
+      userAgent: kind === "ios" ? "iPhone" : "Chrome",
+      platform: "",
+      maxTouchPoints: 0,
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(record()));
+    vi.stubGlobal("fetch", fetch);
+    await mount(Dashboard, "/settings");
+    const label =
+      kind === "blocked"
+        ? "Izin notifikasi diblokir"
+        : kind === "ios"
+          ? "Pasang Fud untuk notifikasi"
+          : kind === "unsupported"
+            ? "Dukungan notifikasi"
+            : "Aktifkan notifikasi";
+    expect(button(label).disabled).toBe(false);
+    await click(button(label));
+    expect(container.textContent).toContain(instructions);
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.every(([path]) => !String(path).includes("push/"))).toBe(true);
   },
 );
 
-test("the Owner sees Trends through the route and retains the month", () => {
-  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-08T17:00:00Z"));
-  mocks.pathname = "/trends";
-  ownerQueries();
-  const html = renderDashboard();
-  expect(html).toMatch(/<h1[^>]*>Trends<\/h1>/);
-  expect(html).toContain('href="/?month=2026-08"');
-  expect(html).toContain("No Transactions yet.");
-  expect(mocks.query).toHaveBeenCalledWith(api.spending.trends, { today: "2026-10-09" });
+test("an Owner switch revokes the previous browser endpoint before Settings and the demo never checks private push state", async () => {
+  const subscription = {
+    endpoint: "https://push.example.invalid/previous-owner",
+    unsubscribe: vi.fn(async () => true),
+  };
+  const requestPermission = vi.fn();
+  const registration = {
+    pushManager: {
+      getSubscription: vi.fn(async () => subscription),
+      subscribe: vi.fn(),
+    },
+  };
+  const register = vi.fn(async () => registration);
+  vi.stubGlobal("navigator", {
+    serviceWorker: { register, ready: Promise.resolve(registration) },
+    userAgent: "Chrome",
+    platform: "",
+    maxTouchPoints: 0,
+  });
+  vi.stubGlobal("PushManager", class {});
+  vi.stubGlobal("Notification", { permission: "granted", requestPermission });
+  const fetch = vi.fn(async (path: string) =>
+    path === "/api/fud/push/status"
+      ? Response.json({ active: false })
+      : Response.json({ ...record(), publicKey: "AQID" }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/");
+  expect(subscription.unsubscribe).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/push/status",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+    }),
+  );
+  await mount(Dashboard, "/settings");
+  expect(button("Aktifkan notifikasi").disabled).toBe(false);
+  expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
+  expect(subscription.unsubscribe).toHaveBeenCalledOnce();
+  expect(requestPermission).not.toHaveBeenCalled();
+  expect(registration.pushManager.subscribe).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.some(([path]) => path === "/api/fud/push/subscribe")).toBe(false);
+  fetch.mockClear();
+  register.mockClear();
+  await mount(Demo, "/demo/settings");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(register).not.toHaveBeenCalled();
 });
 
-test.each(routes)("$pathname renders the shared OwnerPage", ({ Page }) => {
-  expect(Page().type).toBe(OwnerPage);
+test("a failed reload check can recover through Settings without losing the saved subscription", async () => {
+  const subscription = {
+    endpoint: "https://push.example.invalid/device",
+    unsubscribe: vi.fn(async () => true),
+  };
+  const requestPermission = vi.fn();
+  const registration = {
+    pushManager: { getSubscription: vi.fn(async () => subscription) },
+  };
+  vi.stubGlobal("navigator", {
+    serviceWorker: {
+      register: vi.fn(async () => registration),
+      ready: Promise.resolve(registration),
+    },
+    userAgent: "Chrome",
+    platform: "",
+    maxTouchPoints: 0,
+  });
+  vi.stubGlobal("PushManager", class {});
+  vi.stubGlobal("Notification", { permission: "granted", requestPermission });
+  let failed = true;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/ai") return Response.json({ grants: [], batches: [], mcpUrl: null });
+    return path === "/api/fud/push/status"
+      ? failed
+        ? new Response(null, { status: 503 })
+        : Response.json({ active: true })
+      : Response.json({ ...record(), publicKey: "AQID" });
+  });
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/settings");
+  expect(subscription.unsubscribe).not.toHaveBeenCalled();
+  expect(button("Periksa lagi").disabled).toBe(false);
+  expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
+  failed = false;
+  await click(button("Periksa lagi"));
+  expect(button("Matikan notifikasi").disabled).toBe(false);
+  expect(container.textContent).toContain("Notifikasi aktif di perangkat ini.");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(requestPermission).not.toHaveBeenCalled();
+  expect(subscription.unsubscribe).not.toHaveBeenCalled();
 });
 
-test.each(routes)("$pathname uses OwnerPage's signed-out screen", async ({ Page }) => {
-  expect(Page().type).toBe(OwnerPage);
-  mocks.withAuth.mockResolvedValue({ user: null });
-  const html = renderToStaticMarkup(await OwnerPage());
-  expect(html).toBe(renderToStaticMarkup(createElement(SignedOutView)));
-  expect(html).toContain('href="/sign-in"');
-  expect(html).toContain("Continue with Google");
-  expect(mocks.cookies).not.toHaveBeenCalled();
-});
-
-test("OwnerPage passes the Owner id and stored Groups view to Dashboard", async () => {
-  mocks.withAuth.mockResolvedValue({ user: { id: "user_owner" } });
-  mocks.cookies.mockResolvedValue({ get: () => ({ value: "blocks" }) });
-  const page = await OwnerPage();
-  expect(page.props.children.type).toBe(Dashboard);
-  expect(page.props.children.props).toEqual({ workosUserId: "user_owner", initialView: "blocks" });
+test("notification enable and disable preserve subscription payloads and only report device subscription state", async () => {
+  const subscription = {
+    endpoint: "https://push.example.invalid/device",
+    toJSON: () => ({
+      endpoint: "https://push.example.invalid/device",
+      keys: { p256dh: "fixture-key", auth: "fixture-auth" },
+    }),
+    unsubscribe: vi.fn(async () => true),
+  };
+  const requestPermission = vi.fn(async () => "granted");
+  const registration = {
+    pushManager: {
+      getSubscription: vi.fn(async () => null),
+      subscribe: vi.fn(async () => subscription),
+    },
+  };
+  vi.stubGlobal("navigator", {
+    serviceWorker: {
+      register: vi.fn(async () => registration),
+      ready: Promise.resolve(registration),
+    },
+    userAgent: "Chrome",
+    platform: "",
+    maxTouchPoints: 0,
+  });
+  vi.stubGlobal("PushManager", class {});
+  vi.stubGlobal("Notification", { permission: "default", requestPermission });
+  const fetch = vi.fn(async (path: string) =>
+    path.includes("push/")
+      ? new Response(null, { status: 204 })
+      : Response.json({ ...record(), publicKey: "AQID" }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/settings");
+  await click(button("Aktifkan notifikasi"));
+  expect(requestPermission).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/push/subscribe",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        endpoint: subscription.endpoint,
+        p256dh: "fixture-key",
+        auth: "fixture-auth",
+      }),
+    }),
+  );
+  expect(container.textContent).toContain("Notifikasi aktif di perangkat ini.");
+  await click(button("Matikan notifikasi"));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/push/unsubscribe",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+    }),
+  );
+  expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
+  expect(button("Aktifkan notifikasi")).toBeDefined();
+  expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
 });

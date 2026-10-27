@@ -1,10 +1,10 @@
 "use client";
 
-import type { GroupId } from "../../convex/groups";
+import type { GroupId } from "../../domain/groups";
 import { formatUnsignedAmount } from "../money";
 import type { Against } from "../month";
-import { compact, plural, standing as standingOf } from "../standing";
-import { cx, groupLabel, ink, useNota } from "./context";
+import { compact } from "../standing";
+import { standing as standingOf, cx, groupLabel, ink, useNota } from "./context";
 import { useWidth } from "./hooks";
 import { Dot, Sign } from "./paper";
 import styles from "./nota.module.css";
@@ -66,7 +66,7 @@ function squarify<T extends { area: number }>(items: T[], width: number, height:
 
 const gap = 4;
 
-// Martian Mono at 87.5% width runs near 0.68em a glyph; the sans near 0.56em. 20px is the tile's padding.
+// Conservative character widths keep amounts inside tiles after reserving 20px for padding.
 const room = (width: number, characters: number, em: number) => (width - 20) / (characters * em);
 
 export function Mosaic({ groups, against }: { groups: Group[]; against: Against[] }) {
@@ -105,7 +105,7 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
         data-filtered={filter === undefined ? undefined : ""}
         style={{ height: shown.length ? height : "auto" }}
       >
-        {shown.length === 0 && <p className={styles.empty}>No spending this month.</p>}
+        {shown.length === 0 && <p className={styles.empty}>Belum ada pengeluaran bulan ini.</p>}
         {tiles.map((tile) => {
           const w = tile.w - gap;
           const h = tile.h - gap;
@@ -142,7 +142,7 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
               key={tile.group ?? "none"}
               className={cx(styles.tile, tile.group === null && styles.tileNone)}
               aria-pressed={filter === tile.group}
-              aria-label={`${label}, ${formatUnsignedAmount(tile.amountMinor)}, ${share}% of the blocks, ${standing.text}`}
+              aria-label={`${label}, ${formatUnsignedAmount(tile.amountMinor)}, ${share}% dari blok, ${standing.text}`}
               onClick={() => showGroup(filter === tile.group ? undefined : tile.group)}
               style={{
                 ...ink(tile.group),
@@ -168,7 +168,7 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
                   {roomy && (
                     <span className={styles.tileMeta}>
                       {share}% ·{" "}
-                      {standing.gap === null ? plural(tile.count, "payment") : standing.text}
+                      {standing.gap === null ? `${tile.count} pembayaran` : standing.text}
                     </span>
                   )}
                   <span className={cx(styles.num, styles.tileAmount)} style={{ fontSize: size }}>

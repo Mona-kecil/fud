@@ -1,23 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { FunctionArgs } from "convex/server";
-import type { api } from "../convex/_generated/api";
 import styles from "./nota/nota.module.css";
 
 export type PushSettings = {
   publicKey: string | null | undefined;
-  subscribe: (
-    subscription: FunctionArgs<typeof api.pushSubscriptions.subscribe>,
-  ) => Promise<unknown>;
-  unsubscribe: (
-    subscription: FunctionArgs<typeof api.pushSubscriptions.unsubscribe>,
-  ) => Promise<unknown>;
+  readState: () => Promise<PushState>;
+  subscribe: (subscription: { endpoint: string; p256dh: string; auth: string }) => Promise<unknown>;
+  unsubscribe: (subscription: { endpoint: string }) => Promise<unknown>;
 };
 
 type PushState =
   | { kind: "loading" }
+  | { kind: "failed" }
   | { kind: "homeScreen" }
+  | { kind: "unsupported" }
   | { kind: "blocked" }
   | { kind: "ready"; subscription: PushSubscription | null };
 
@@ -32,7 +29,9 @@ function subscriptionFields(subscription: PushSubscription) {
   return { endpoint, p256dh: keys.p256dh, auth: keys.auth };
 }
 
-async function readPushState(subscribe: PushSettings["subscribe"]): Promise<PushState> {
+export async function readPushState(
+  owns: (endpoint: string) => Promise<boolean>,
+): Promise<PushState> {
   const standalone =
     window.matchMedia("(display-mode: standalone)").matches ||
     ("standalone" in navigator && navigator.standalone === true);
@@ -40,36 +39,48 @@ async function readPushState(subscribe: PushSettings["subscribe"]): Promise<Push
   const ios =
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  if (
-    !("serviceWorker" in navigator) ||
-    !("PushManager" in window) ||
-    !("Notification" in window) ||
-    (ios && !standalone)
-  )
-    return { kind: "homeScreen" };
+  if (ios && !standalone) return { kind: "homeScreen" };
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window))
+    return { kind: "unsupported" };
   if (Notification.permission === "denied") return { kind: "blocked" };
   await navigator.serviceWorker.register("/sw.js");
   const registration = await navigator.serviceWorker.ready;
   const subscription = await registration.pushManager.getSubscription();
-  if (subscription) await subscribe(subscriptionFields(subscription));
-  return { kind: "ready", subscription };
+  if (subscription) {
+    if (await owns(subscription.endpoint)) return { kind: "ready", subscription };
+    // Browser permission survives sign-out; it is not consent for the next Owner.
+    await subscription.unsubscribe();
+  }
+  return { kind: "ready", subscription: null };
 }
 
-export function PushControl({ publicKey, subscribe, unsubscribe }: PushSettings) {
+export function PushControl({ publicKey, readState, subscribe, unsubscribe }: PushSettings) {
   const [state, setState] = useState<PushState>({ kind: "loading" });
+  const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const check = async () => {
+    setState({ kind: "loading" });
+    setError(null);
+    try {
+      setState(await readState());
+    } catch {
+      setState({ kind: "failed" });
+      setError("Notifikasi belum dapat diperiksa. Periksa koneksi lalu coba lagi.");
+    }
+  };
 
   useEffect(() => {
     let active = true;
     const refresh = async () => {
       try {
-        const state = await readPushState(subscribe);
+        const state = await readState();
         if (active) setState(state);
       } catch {
         if (active) {
-          setState({ kind: "ready", subscription: null });
-          setError("Couldn’t check the Alert. Try again.");
+          setState({ kind: "failed" });
+          setError("Notifikasi belum dapat diperiksa. Periksa koneksi lalu coba lagi.");
         }
       }
     };
@@ -77,10 +88,15 @@ export function PushControl({ publicKey, subscribe, unsubscribe }: PushSettings)
     return () => {
       active = false;
     };
-  }, [subscribe]);
+  }, [readState]);
 
   const toggle = async () => {
-    if (state.kind !== "ready" || busy) return;
+    if (busy) return;
+    if (state.kind === "failed") return check();
+    if (state.kind !== "ready" || (!state.subscription && !publicKey)) {
+      setHelp((current) => !current);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -108,7 +124,7 @@ export function PushControl({ publicKey, subscribe, unsubscribe }: PushSettings)
         setState({ kind: "ready", subscription });
       }
     } catch {
-      setError("Couldn’t change the Alert. Try again.");
+      setError("Notifikasi belum berubah. Periksa koneksi lalu coba lagi.");
     } finally {
       setBusy(false);
     }
@@ -116,27 +132,68 @@ export function PushControl({ publicKey, subscribe, unsubscribe }: PushSettings)
 
   return (
     <div className={styles.alertControl}>
-      {state.kind === "homeScreen" ? (
-        <p>Add fud to your Home Screen for Alerts.</p>
-      ) : state.kind === "blocked" ? (
-        <p>Notifications are blocked in Settings.</p>
-      ) : state.kind === "loading" ? (
-        <p role="status">Checking Alerts…</p>
-      ) : (
-        <>
-          <button
-            className={styles.chip}
-            disabled={busy || (!state.subscription && !publicKey)}
-            aria-busy={busy}
-            onClick={() => {
-              void toggle();
-            }}
-          >
-            {state.subscription ? "Far above Alert on · Turn off" : "Alert me when far above usual"}
-          </button>
-          {publicKey === null && !state.subscription && <p>Alerts are not set up yet.</p>}
-        </>
+      <button
+        className={styles.button}
+        data-quiet=""
+        disabled={busy || state.kind === "loading"}
+        aria-busy={busy || state.kind === "loading"}
+        aria-expanded={
+          state.kind === "blocked" ||
+          state.kind === "homeScreen" ||
+          state.kind === "unsupported" ||
+          (state.kind === "ready" && !state.subscription && !publicKey)
+            ? help
+            : undefined
+        }
+        onClick={() => void toggle()}
+      >
+        {state.kind === "loading"
+          ? "Memeriksa notifikasi…"
+          : state.kind === "failed"
+            ? "Periksa lagi"
+            : busy
+              ? "Menyimpan…"
+              : state.kind === "blocked"
+                ? "Izin notifikasi diblokir"
+                : state.kind === "homeScreen"
+                  ? "Pasang Fud untuk notifikasi"
+                  : state.kind === "unsupported"
+                    ? "Dukungan notifikasi"
+                    : state.kind === "ready" && state.subscription
+                      ? "Matikan notifikasi"
+                      : "Aktifkan notifikasi"}
+      </button>
+      {state.kind === "ready" && state.subscription && (
+        <p role="status">Notifikasi aktif di perangkat ini.</p>
       )}
+      {help && state.kind === "blocked" && (
+        <p role="status">
+          Izin notifikasi diblokir. Buka pengaturan situs di browser, izinkan notifikasi untuk Fud,
+          lalu muat ulang halaman.
+        </p>
+      )}
+      {help && state.kind === "homeScreen" && (
+        <p role="status">
+          Di iPhone atau iPad dengan iOS 16.4 ke atas, buka Fud di Safari, pilih Bagikan → Tambahkan
+          ke Layar Utama, lalu buka Fud dari sana.
+        </p>
+      )}
+      {help && state.kind === "unsupported" && (
+        <p role="status">
+          Browser ini belum mendukung Web Push. Buka Fud di browser yang mendukung notifikasi,
+          seperti Chrome, Edge, atau Safari yang diperbarui.
+        </p>
+      )}
+      {help && state.kind === "ready" && !state.subscription && !publicKey && (
+        <p role="status">
+          Konfigurasi notifikasi Fud belum tersedia. Muat ulang halaman untuk memeriksa lagi. Jika
+          tetap muncul, hubungi pengelola Fud.
+        </p>
+      )}
+      <p>
+        Fud memberi tahu saat pengeluaran harian jauh di atas kebiasaan. Izin berlaku untuk
+        perangkat ini.
+      </p>
       {error && <p role="alert">{error}</p>}
     </div>
   );

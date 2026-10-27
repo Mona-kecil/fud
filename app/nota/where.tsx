@@ -2,8 +2,7 @@
 
 import { formatUnsignedAmount } from "../money";
 import { dayLabel, type Against } from "../month";
-import { standing } from "../standing";
-import { cx, groupLabel, ink, useMonth, useNota, type View } from "./context";
+import { standing, cx, groupLabel, ink, useMonth, useNota, type View } from "./context";
 import { BlocksIcon, TallyIcon } from "./icons";
 import { Mosaic } from "./mosaic";
 import { Dot, Rolling, Sign, Slip } from "./paper";
@@ -14,7 +13,7 @@ export function AgainstRow({
   row,
   top,
   pressed,
-  usualLabel = "usual",
+  usualLabel = "biasanya",
   onClick,
   children,
 }: {
@@ -70,8 +69,8 @@ export function AgainstRow({
 }
 
 const choices: { id: View; label: string; Icon: () => React.ReactNode }[] = [
-  { id: "tally", label: "Usual", Icon: TallyIcon },
-  { id: "blocks", label: "Blocks", Icon: BlocksIcon },
+  { id: "tally", label: "Kebiasaan", Icon: TallyIcon },
+  { id: "blocks", label: "Blok", Icon: BlocksIcon },
 ];
 
 const steps: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -93,7 +92,7 @@ export function ViewSwitch() {
     <div
       className={styles.segment}
       role="radiogroup"
-      aria-label="Show Groups as"
+      aria-label="Tampilan kategori"
       data-view={view}
       onKeyDown={onKeyDown}
     >
@@ -121,11 +120,11 @@ function SignKey() {
     <span className={styles.signKey} aria-hidden="true">
       <span>
         <Sign level="above" />
-        Above usual
+        Di atas kebiasaan
       </span>
       <span>
         <Sign level="far" />
-        Far above
+        Jauh di atas kebiasaan
       </span>
     </span>
   );
@@ -137,8 +136,9 @@ function OwnLine() {
   return (
     <p className={cx(styles.rowSub, styles.ownLine)}>
       <Dot group="own" />
-      My accounts moved <span className={styles.num}>{formatUnsignedAmount(own.amountMinor)}</span>.
-      Not in Spent.
+      Rekening sendiri memindahkan{" "}
+      <span className={styles.num}>{formatUnsignedAmount(own.amountMinor)}</span>. Di luar
+      pengeluaran.
     </p>
   );
 }
@@ -152,7 +152,7 @@ function TallyRows() {
     1,
     ...rows.flatMap(({ amountMinor, usualMinor }) => [amountMinor, usualMinor ?? 0]),
   );
-  if (rows.length === 0) return <p className={styles.empty}>No spending this month.</p>;
+  if (rows.length === 0) return <p className={styles.empty}>Belum ada pengeluaran bulan ini.</p>;
   return rows.map((row) => (
     <AgainstRow
       key={row.group ?? "none"}
@@ -177,30 +177,31 @@ export function WhereSlip() {
     view === "blocks" ? (
       back > 0 ? (
         <>
-          Share of <span className={styles.num}>{formatUnsignedAmount(paid)}</span> before{" "}
-          <span className={styles.num}>{formatUnsignedAmount(back)}</span> back
+          Bagian dari <span className={styles.num}>{formatUnsignedAmount(paid)}</span> sebelum{" "}
+          <span className={styles.num}>{formatUnsignedAmount(back)}</span> dikembalikan
         </>
       ) : (
         <>
-          Share of <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span> Spent
+          Bagian dari <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span>{" "}
+          pengeluaran
         </>
       )
     ) : current ? (
-      `Against usual by ${dayLabel(today, false)}`
+      `Dibanding kebiasaan sampai ${dayLabel(today, false)}`
     ) : (
-      "Against a usual month"
+      "Dibanding kebiasaan sebulan"
     );
   return (
     <Slip>
       <header className={styles.slipHead} style={{ alignItems: "center", marginBottom: 0 }}>
-        <h2 className={styles.slipTitle}>Groups</h2>
+        <h2 className={styles.slipTitle}>Kategori</h2>
         <ViewSwitch />
       </header>
       <div className={styles.whereNote}>
         <span>{note}</span>
         {filter !== undefined ? (
           <button className={styles.chip} onClick={() => showGroup(undefined)}>
-            Show all
+            Tampilkan semua
           </button>
         ) : (
           <SignKey />
