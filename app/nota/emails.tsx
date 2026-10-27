@@ -3,12 +3,13 @@
 import { ago, cx, useNota, type InboundEmail } from "./context";
 import { Slip, SlipHead } from "./paper";
 import styles from "./nota.module.css";
+import { GmailControl } from "./gmail";
 
 const statusLabel: Record<InboundEmail["parse"]["status"], string> = {
-  parsed: "Read",
-  grabReceipt: "Grab receipt",
-  unrecognized: "Unknown format",
-  failed: "Couldn't read",
+  parsed: "Terbaca",
+  grabReceipt: "Struk Grab",
+  unrecognized: "Format belum dikenal",
+  failed: "Gagal dibaca",
 };
 
 export function Emails() {
@@ -19,45 +20,48 @@ export function Emails() {
 
   return (
     <>
-      <h1 className={styles.screenTitle}>Emails</h1>
+      <h1 className={styles.screenTitle}>Email</h1>
+      <GmailControl />
       <p className={styles.lead}>
         {latestEmailAt === undefined ? (
-          "Checking the inbox…"
+          "Memeriksa email…"
         ) : latestEmailAt === null ? (
-          "No emails yet."
+          "Belum ada email."
         ) : (
           <>
-            Last email{" "}
+            Email terakhir{" "}
             <time dateTime={new Date(latestEmailAt).toISOString()}>
               <strong>{ago(now, latestEmailAt)}</strong>
             </time>
             .{" "}
             {failed > 0
-              ? `${failed} could not be read.`
+              ? `${failed} gagal dibaca.`
               : unknown > 0
-                ? `${unknown} in a format fud does not know.`
-                : "Every email was read."}
+                ? `${unknown} memakai format yang belum dikenal.`
+                : "Semua email terbaca."}
           </>
         )}
       </p>
       {emails === undefined ? (
         <p className={styles.lead} role="status">
-          Loading bank emails…
+          Memuat email bank…
         </p>
       ) : emails === null || emails.length === 0 ? (
         <Slip>
           <p className={styles.empty}>
-            Waiting for your first email. Connect Gmail to bring your bank emails here.
+            {live.demo
+              ? "This demo has no mailbox. Masuk and Gmail connection."
+              : "Sambungkan Gmail untuk mengimpor email bank milikmu."}
           </p>
         </Slip>
       ) : (
         <Slip>
-          <SlipHead title="Inbound Emails" meta="latest 50" />
+          <SlipHead title="Email masuk" meta="50 terbaru" />
           <ul className={styles.list}>
             {emails.map((email) => (
               <li key={email._id} className={styles.email}>
                 <div className={styles.line}>
-                  <span className={styles.name}>{email.subject || "(No subject)"}</span>
+                  <span className={styles.name}>{email.subject || "(Tanpa subjek)"}</span>
                   <span className={styles.leader} />
                   <time
                     className={cx(styles.num, styles.rowSub)}

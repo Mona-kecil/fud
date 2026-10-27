@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { slimHtml } from "../convex/emailBody";
+import { slimHtml } from "../domain/emailBody";
 
 test("slimHtml drops hidden markup and attributes while keeping tags and text", () => {
   const html = `

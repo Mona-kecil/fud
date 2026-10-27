@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import type { EmailPayload } from "../../convex/emailPayload";
-import type { ParsedTransaction } from "../../convex/parsers";
+import type { EmailPayload } from "../../domain/emailPayload";
+import type { ParsedTransaction } from "../../domain/parsers";
 
 function fixture(name: string, subject: string, month: number): EmailPayload {
   return {

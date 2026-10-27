@@ -1,13 +1,42 @@
 "use client";
 
-import type { ReactNode } from "react";
-import type { GroupId } from "../../convex/groups";
+import { useId, type ReactNode } from "react";
+import type { GroupId } from "../../domain/groups";
 import { formatUnsignedAmount, netAmount } from "../money";
 import { displayName } from "../month";
 import type { Level } from "../standing";
 import { cx, ink } from "./context";
 import { useRolling } from "./hooks";
 import styles from "./nota.module.css";
+
+export function BigPaymentHelp({ threshold }: { threshold: number }) {
+  const id = useId();
+  return (
+    <details
+      className={styles.bigPaymentHelp}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") event.currentTarget.open = false;
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+      }}
+    >
+      <summary aria-label="Tentang pembayaran besar" aria-describedby={id}>
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M10 9v5" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="10" cy="6" r="1" fill="currentColor" />
+        </svg>
+      </summary>
+      <p id={id} role="tooltip">
+        Transaksi IDR mulai {formatUnsignedAmount(threshold)} masuk pembayaran besar, terlepas dari
+        kategorinya. Pengembalian dana dengan batas yang sama mengurangi total ini. Transfer ke
+        rekening sendiri tidak dihitung. Transaksi IDR di bawah batas masuk harian. Ubah batas di
+        Pengaturan.
+      </p>
+    </details>
+  );
+}
 
 export function Slip({
   children,
@@ -63,7 +92,7 @@ export function Sign({ level, className }: { level: Level; className?: string })
       data-level={level}
       viewBox="0 0 16 16"
       role="img"
-      aria-label={level === "far" ? "Far above usual" : "Above usual"}
+      aria-label={level === "far" ? "Jauh di atas kebiasaan" : "Di atas kebiasaan"}
     >
       {level === "far" ? (
         <circle cx="8" cy="8" r="7" />
@@ -85,7 +114,7 @@ export function Dot({ group }: { group: GroupId | null }) {
 export function SaveErrors<T extends { counterparty: string; request: number }>({
   errors,
   onRetry,
-  action = "save",
+  action = "menyimpan",
 }: {
   errors: T[];
   onRetry: (error: T) => void;
@@ -93,9 +122,9 @@ export function SaveErrors<T extends { counterparty: string; request: number }>(
 }) {
   return errors.map((error) => (
     <p className={styles.failure} role="alert" key={error.request}>
-      Couldn&apos;t {action} {displayName(error.counterparty) || "No name provided"}.
+      Gagal {action} {displayName(error.counterparty) || "Tanpa nama"}.
       <button className={styles.chip} onClick={() => onRetry(error)}>
-        Try again
+        Coba lagi
       </button>
     </p>
   ));

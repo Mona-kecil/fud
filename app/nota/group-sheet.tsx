@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Drawer } from "vaul";
-import { groups, type GroupId } from "../../convex/groups";
+import { groups, type GroupId } from "../../domain/groups";
 import { netAmount } from "../money";
 import { displayName, type GroupSuggestion, type SheetState } from "../month";
 import { cx, groupLabel, useNota } from "./context";
@@ -24,8 +24,9 @@ export function GroupSheet({
   onClose: () => void;
   onSave: (name: string, group: GroupId | null, advance: boolean) => void;
 }) {
-  const { wide } = useNota();
+  const { wide, live } = useNota();
   const heading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
   const current = sheet.payees[sheet.index];
   const errors = sheet.errors.filter(({ request }) => sheet.requests.includes(request));
   const pending = sheet.pending.filter(({ request }) => sheet.requests.includes(request));
@@ -33,7 +34,10 @@ export function GroupSheet({
   const saving = pending.length > 0 && (!current || sheet.remove);
   const suggestion =
     current?.group === null
-      ? suggestions.find(({ name }) => name === current.name)?.group
+      ? suggestions.find(
+          ({ name, group }) =>
+            name === current.name && (!live.preferences || live.preferences.groups.includes(group)),
+        )?.group
       : undefined;
 
   // Each step moves focus to the next Payee's name, so a screen reader hears the new question.
@@ -52,24 +56,34 @@ export function GroupSheet({
         <Drawer.Content
           className={cx(styles.theme, styles.sheet)}
           data-side={wide ? "" : undefined}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current =
+              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            heading.current?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current?.focus();
+          }}
         >
           {!wide && <Drawer.Handle className={styles.handle} />}
           {(!payee || sheet.payees.length > 1) && (
             <p className={cx(styles.rowSub, styles.num)}>
               {payee
-                ? `${Math.min(sheet.index + 1, sheet.payees.length)} of ${sheet.payees.length}`
-                : "Done"}
+                ? `${Math.min(sheet.index + 1, sheet.payees.length)} dari ${sheet.payees.length}`
+                : "Selesai"}
             </p>
           )}
           <Drawer.Title ref={heading} tabIndex={-1} className={styles.sheetTitle}>
-            {payee ? displayName(payee.counterparty) || "No name provided" : "Payees reviewed"}
+            {payee ? displayName(payee.counterparty) || "Tanpa nama" : "Penerima sudah diperiksa"}
           </Drawer.Title>
           <Drawer.Description
             className={styles.rowSub}
             style={{ whiteSpace: "normal" }}
             hidden={!payee}
           >
-            The choice applies to every payment to this Payee.
+            Kategori berlaku untuk semua transaksi penerima ini.
           </Drawer.Description>
           {payee ? (
             <div className={styles.sheetBody}>
@@ -79,7 +93,7 @@ export function GroupSheet({
               </p>
               {payee.otherAmounts.map(({ currency, amountMinor }) => (
                 <p className={cx(styles.rowSub, styles.num)} key={currency}>
-                  {netAmount(amountMinor, currency)} · not counted
+                  {netAmount(amountMinor, currency)} · tidak dihitung
                 </p>
               ))}
               {current && (
@@ -92,36 +106,44 @@ export function GroupSheet({
                     >
                       <span className={styles.name}>
                         <Dot group={suggestion} />
-                        {groupLabel(suggestion)} · Suggested
+                        {groupLabel(suggestion)} · Saran
                       </span>
                     </button>
                   )}
-                  {groups.map(({ id }) => (
-                    <button
-                      key={id}
-                      className={styles.row}
-                      aria-pressed={current.group === id}
-                      disabled={saving}
-                      onClick={() => onSave(current.name, id, true)}
-                    >
-                      <span className={styles.rowText}>
-                        <span className={styles.name}>
-                          <Dot group={id} />
-                          {groupLabel(id)}
+                  {groups
+                    .filter(
+                      ({ id }) =>
+                        !live.preferences ||
+                        live.preferences.groups.includes(id) ||
+                        id === "own" ||
+                        id === current.group,
+                    )
+                    .map(({ id }) => (
+                      <button
+                        key={id}
+                        className={styles.row}
+                        aria-pressed={current.group === id}
+                        disabled={saving}
+                        onClick={() => onSave(current.name, id, true)}
+                      >
+                        <span className={styles.rowText}>
+                          <span className={styles.name}>
+                            <Dot group={id} />
+                            {groupLabel(id)}
+                          </span>
+                          {id === "own" && (
+                            <span className={styles.rowSub}>
+                              Transfer antar rekening sendiri. Di luar pengeluaran.
+                            </span>
+                          )}
                         </span>
-                        {id === "own" && (
-                          <span className={styles.rowSub}>
-                            Transfers between your accounts. Not in Spent.
+                        {current.group === id && (
+                          <span className={styles.check}>
+                            <CheckIcon />
                           </span>
                         )}
-                      </span>
-                      {current.group === id && (
-                        <span className={styles.check}>
-                          <CheckIcon />
-                        </span>
-                      )}
-                    </button>
-                  ))}
+                      </button>
+                    ))}
                   {sheet.remove && (
                     <button
                       className={styles.button}
@@ -129,26 +151,26 @@ export function GroupSheet({
                       disabled={saving}
                       onClick={() => onSave(current.name, null, true)}
                     >
-                      Remove group
+                      Hapus kategori
                     </button>
                   )}
                 </>
               )}
               {saving && (
                 <p className={styles.rowSub} role="status">
-                  Saving groups…
+                  Menyimpan kategori…
                 </p>
               )}
             </div>
           ) : (
             <p className={styles.rowSub} role="status">
-              {saving ? "Saving groups…" : "Some groups could not be saved."}
+              {saving ? "Menyimpan kategori…" : "Ada kategori yang belum tersimpan."}
             </p>
           )}
           <SaveErrors errors={errors} onRetry={(error) => onSave(error.name, error.group, false)} />
           {!payee && (
             <button className={styles.button} onClick={onClose}>
-              Done
+              Selesai
             </button>
           )}
         </Drawer.Content>

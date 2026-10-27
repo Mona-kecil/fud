@@ -4,11 +4,14 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Demo } from "../app/demo";
+import { AiControl } from "../app/nota/ai";
 import { Nota } from "../app/nota/nota";
-import type { InboundEmail, Live, PayeeData } from "../app/nota/context";
+import { groupLabel, type InboundEmail, type Live, type PayeeData } from "../app/nota/context";
 import { netAmount } from "../app/money";
-import { groups } from "../convex/groups";
-import { summarizePayee } from "../convex/spendingRules";
+import { groups } from "../domain/groups";
+import { defaultPreferences } from "../domain/preferences";
+import { summarizePayee } from "../domain/spendingRules";
 import { payeeData } from "./fixtures/payee";
 import { liveData, monthData } from "./fixtures/nota";
 
@@ -39,6 +42,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(() => {});
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   localStorage.clear();
+  sessionStorage.clear();
   document.cookie = "nota.view=; path=/; max-age=0";
   window.history.replaceState(null, "", "/?month=2026-10");
   container = document.createElement("div");
@@ -49,6 +53,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   localStorage.clear();
+  sessionStorage.clear();
   document.cookie = "nota.view=; path=/; max-age=0";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -84,10 +89,102 @@ const dialog = () => {
 const paragraphs = () => [...container.querySelectorAll("p")].map(text);
 const click = async (element: HTMLElement) => act(async () => element.click());
 
+test("demo onboarding does not stay open after Back removes setup, and Forward reopens it", async () => {
+  window.history.replaceState(null, "", "/demo/settings?month=2026-10");
+  const render = () => act(async () => root.render(createElement(Demo)));
+  await render();
+  await click(button("Coba pengenalan"));
+  await render();
+  expect(window.location.search).toContain("setup=1");
+  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
+  const travel = async (direction: "back" | "forward") => {
+    await act(async () => {
+      const changed = new Promise<void>((resolve) =>
+        window.addEventListener("popstate", () => resolve(), { once: true }),
+      );
+      window.history[direction]();
+      await changed;
+      // Supply the router notification that Next sends to these hooks.
+      root.render(createElement(Demo));
+    });
+  };
+  await travel("back");
+  expect(window.location.search).not.toContain("setup=1");
+  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
+  await travel("forward");
+  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
+});
+
+test("required Owner onboarding survives a URL without setup and stays through Gmail after preferences save", async () => {
+  const live = liveData({
+    preferences: { ...defaultPreferences, onboarded: false },
+    setPreferences: vi.fn(async (input) => {
+      const saved = { ...input, onboarded: true };
+      live.preferences = saved;
+      return saved;
+    }),
+  });
+  await mount(live, "/?month=2026-10&setup=1");
+  await mount(live);
+  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
+  await act(async () => container.querySelector("form")?.requestSubmit());
+  expect(live.setPreferences).toHaveBeenCalledExactlyOnceWith({
+    bigThresholdMinor: defaultPreferences.bigThresholdMinor,
+    groups: defaultPreferences.groups,
+  });
+  await mount(live);
+  expect(container.querySelector("h1")?.textContent).toBe("Sambungkan Gmail");
+  await click(button("Lewati, buka Fud"));
+  expect(container.querySelector('nav[aria-label="Navigasi Fud"]')).not.toBeNull();
+});
+
+test("Group sheet cannot leave keyboard focus behind it and restores its opener on Escape", async () => {
+  const live = liveData();
+  await mount(live, "/payee?name=GRAB&month=2026-10");
+  const opener = button("Ubah");
+  opener.focus();
+  await click(opener);
+  const sheet = dialog();
+  expect(document.activeElement).toBe(sheet.querySelector("h2"));
+  const choices = [...sheet.querySelectorAll("button")];
+  const first = choices[0];
+  const last = choices.at(-1)!;
+  last.focus();
+  await act(async () =>
+    last.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })),
+  );
+  expect(document.activeElement).toBe(first);
+  await act(async () =>
+    first.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }),
+    ),
+  );
+  expect(document.activeElement).toBe(last);
+  const background = container.querySelector<HTMLAnchorElement>('a[href="/?month=2026-10"]')!;
+  background.focus();
+  expect(document.activeElement).toBe(last);
+  expect(window.location.pathname).toBe("/payee");
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  // Happy DOM reads Vaul's CSS but does not run its closing animation.
+  await act(async () =>
+    sheet.dispatchEvent(
+      new AnimationEvent("animationend", { animationName: getComputedStyle(sheet).animationName }),
+    ),
+  );
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(live.setPayeeGroup).not.toHaveBeenCalled();
+});
+
 test.each([
-  [60_000_000, 40_000_000, "Everyday runs Rp 200.000 above usual by 9 Oct."],
-  [20_000_000, 40_000_000, "Everyday runs Rp 200.000 under usual by 9 Oct."],
-  [40_000_000, null, "No usual yet. fud needs three earlier months to compare."],
+  [60_000_000, 40_000_000, "Pengeluaran harian Rp 200.000 di atas kebiasaan sampai 9 Okt."],
+  [20_000_000, 40_000_000, "Pengeluaran harian Rp 200.000 di bawah kebiasaan sampai 9 Okt."],
+  [40_000_000, null, "Pembanding tersedia setelah ada tiga bulan sebelumnya."],
 ])(
   "Month answers with spending %i against usual %s",
   async (everydayMinor, normalMinor, answer) => {
@@ -100,20 +197,20 @@ test("Groups Usual/Blocks switch persists to storage and the cookie, survives re
   const live = liveData();
   await mount(live);
   expect(
-    container.querySelector('[role="radiogroup"][aria-label="Show Groups as"]'),
+    container.querySelector('[role="radiogroup"][aria-label="Tampilan kategori"]'),
   ).not.toBeNull();
-  expect(radio("Usual").getAttribute("aria-checked")).toBe("true");
-  await click(radio("Blocks"));
-  expect(radio("Blocks").getAttribute("aria-checked")).toBe("true");
-  expect(radio("Usual").getAttribute("aria-checked")).toBe("false");
+  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
+  await click(radio("Blok"));
+  expect(radio("Blok").getAttribute("aria-checked")).toBe("true");
+  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("false");
   expect(localStorage.getItem("nota.view")).toBe("blocks");
   expect(document.cookie).toContain("nota.view=blocks");
   await act(async () => root.unmount());
   root = createRoot(container);
   await mount(live);
-  expect(radio("Blocks").getAttribute("aria-checked")).toBe("true");
-  await click(radio("Usual"));
-  expect(radio("Usual").getAttribute("aria-checked")).toBe("true");
+  expect(radio("Blok").getAttribute("aria-checked")).toBe("true");
+  await click(radio("Kebiasaan"));
+  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
   expect(localStorage.getItem("nota.view")).toBe("tally");
   expect(document.cookie).toContain("nota.view=tally");
 });
@@ -121,33 +218,31 @@ test("Groups Usual/Blocks switch persists to storage and the cookie, survives re
 test("the server paints the cookie's Groups view, and an unknown stored view falls back to Usual", async () => {
   window.history.replaceState(null, "", "/?month=2026-10");
   const html = renderToString(createElement(Nota, { live: liveData(), initialView: "blocks" }));
-  expect(html).toMatch(/aria-checked="true"[^>]*>(?:(?!<\/button>).)*Blocks/);
+  expect(html).toMatch(/aria-checked="true"[^>]*>(?:(?!<\/button>).)*Blok/);
   localStorage.setItem("nota.view", "bogus");
   await mount(liveData());
-  expect(radio("Usual").getAttribute("aria-checked")).toBe("true");
-  expect(radio("Blocks").getAttribute("aria-checked")).toBe("false");
+  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
+  expect(radio("Blok").getAttribute("aria-checked")).toBe("false");
 });
 
 test("arrow keys move the Groups switch and its focus", async () => {
   await mount(liveData());
-  expect(radio("Usual").tabIndex).toBe(0);
-  expect(radio("Blocks").tabIndex).toBe(-1);
-  radio("Usual").focus();
+  expect(radio("Kebiasaan").tabIndex).toBe(0);
+  expect(radio("Blok").tabIndex).toBe(-1);
+  radio("Kebiasaan").focus();
   await act(async () =>
-    radio("Usual").dispatchEvent(
+    radio("Kebiasaan").dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
     ),
   );
-  expect(radio("Blocks").getAttribute("aria-checked")).toBe("true");
-  expect(document.activeElement).toBe(radio("Blocks"));
-  expect(radio("Blocks").tabIndex).toBe(0);
+  expect(radio("Blok").getAttribute("aria-checked")).toBe("true");
+  expect(document.activeElement).toBe(radio("Blok"));
+  expect(radio("Blok").tabIndex).toBe(0);
   await act(async () =>
-    radio("Blocks").dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
-    ),
+    radio("Blok").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })),
   );
-  expect(radio("Usual").getAttribute("aria-checked")).toBe("true");
-  expect(document.activeElement).toBe(radio("Usual"));
+  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
+  expect(document.activeElement).toBe(radio("Kebiasaan"));
 });
 
 test("a refund-only Group keeps its row and its sign in both Groups views", async () => {
@@ -163,11 +258,11 @@ test("a refund-only Group keeps its row and its sign in both Groups views", asyn
     ],
   });
   await mount(liveData({ data }));
-  expect(text(button(/^Travel/))).toContain("−Rp 50.000");
-  await click(radio("Blocks"));
-  expect(paragraphs().join(" ")).not.toContain("Share of Rp 50.000 Spent");
-  expect(text(container)).toContain("Share of Rp 100.000 before Rp 50.000 back");
-  expect(text(button(/^Travel/))).toContain("+Rp 50 rb");
+  expect(text(button(/^Perjalanan/))).toContain("−Rp 50.000");
+  await click(radio("Blok"));
+  expect(paragraphs().join(" ")).not.toContain("Bagian dari Rp 50.000 pengeluaran");
+  expect(text(container)).toContain("Bagian dari Rp 100.000 sebelum Rp 50.000 dikembalikan");
+  expect(text(button(/^Perjalanan/))).toContain("+Rp 50 rb");
 });
 
 test("a Big Payment refund reads as money back", async () => {
@@ -178,15 +273,15 @@ test("a Big Payment refund reads as money back", async () => {
   });
   await mount(liveData({ data }));
   const slip = [...container.querySelectorAll("section")].find(
-    (section) => section.querySelector("h2")?.textContent === "Big Payments",
+    (section) => section.querySelector("h2")?.textContent === "Pembayaran besar",
   )!;
   expect(text(slip)).toContain("+Rp 2.000.000");
-  expect(text(slip)).toContain("refund");
+  expect(text(slip)).toContain("pengembalian dana");
   const heads = [...container.querySelectorAll("span")].filter(
-    (span) => span.textContent === "Big Payments",
+    (span) => span.textContent === "Pembayaran besar",
   );
   for (const head of heads) {
-    const amount = head.parentElement!.lastElementChild!;
+    const amount = head.closest("div")!.nextElementSibling!;
     expect(text(amount)).toBe("−Rp 2.000.000");
     expect(amount.className).not.toMatch(/red/);
   }
@@ -204,17 +299,17 @@ test("opening a Payee from a Month row shows its name; Change opens the Group sh
   await act(async () => root.render(createElement(Nota, { live })));
   expect([...container.querySelectorAll("h1")].map(text)).toContain("Grab");
   expect(live.usePayee).toHaveBeenCalledWith("GRAB", "2026-10-09");
-  await click(button("Change"));
+  await click(button("Ubah"));
   const sheet = dialog();
   expect(text(sheet)).toContain("Grab");
-  expect(text(sheet)).toContain("all time");
+  expect(text(sheet)).toContain("sepanjang waktu");
   const titleId = sheet.getAttribute("aria-labelledby");
   expect(titleId).toBeTruthy();
   expect(document.getElementById(titleId!)?.textContent).toBe("Grab");
-  for (const { label } of groups) {
-    expect(button(label === "My accounts" ? /^My accounts/ : label, sheet)).toBeDefined();
+  for (const { id } of groups) {
+    expect(button(id === "own" ? /^Rekening sendiri/ : groupLabel(id), sheet)).toBeDefined();
   }
-  await click(button("Food & drink", sheet));
+  await click(button("Makan & minum", sheet));
   expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith(
     data.transactions[0].counterparty,
     "food",
@@ -226,8 +321,8 @@ test("a suggested Group saves the Payee counterparty and closes the sheet", asyn
   const data = payeeData();
   const live = liveData({ usePayee: () => data });
   await mount(live, "/payee?name=GRAB&month=2026-08");
-  await click(button("Change"));
-  await click(button("Transport · Suggested", dialog()));
+  await click(button("Ubah"));
+  await click(button("Transportasi · Saran", dialog()));
   expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith(
     data.transactions[0].counterparty,
     "transport",
@@ -239,19 +334,19 @@ test("Payee renders its stats, Jakarta dates, monthly links, trip label, and for
   await mount(liveData(), "/payee?name=GRAB&month=2026-08");
   expect([...container.querySelectorAll("h1")].map(text)).toContain("Grab");
   const facts = [...container.querySelectorAll("dl > div")].map(text);
-  expect(facts).toContain("Payments4");
-  expect(facts).toContain("Average paymentRp 152");
-  expect(facts).toContain("First payment1 Jan 2024");
-  expect(facts).toContain("Latest payment2 Oct 2026");
-  expect(container.querySelector('ul[aria-label="Spent each month"]')).not.toBeNull();
+  expect(facts).toContain("Pembayaran4");
+  expect(facts).toContain("Rata-rata pembayaranRp 152");
+  expect(facts).toContain("Pembayaran pertama1 Jan 2024");
+  expect(facts).toContain("Pembayaran terakhir2 Okt 2026");
+  expect(container.querySelector('ul[aria-label="Pengeluaran tiap bulan"]')).not.toBeNull();
   expect(
-    container.querySelector(`a[aria-label="October 2026: ${netAmount(9100)}"]`),
+    container.querySelector(`a[aria-label="Oktober 2026: ${netAmount(9100)}"]`),
   ).not.toBeNull();
-  const transactions = container.querySelector('section[aria-label="Payee Transactions"]')!;
+  const transactions = container.querySelector('section[aria-label="Transaksi penerima"]')!;
   expect(text(transactions)).toContain("Lantern Gate → Maple Court");
   expect(text(transactions)).toContain("+Rp 10");
   expect(text(transactions)).toContain("US$5,00");
-  expect(text(container)).toContain("IDR only");
+  expect(text(container)).toContain("Hanya IDR");
   for (const month of ["2026-10", "2026-09", "2024-01"]) {
     expect(transactions.querySelector(`h2 a[href="/?month=${month}"]`)).not.toBeNull();
   }
@@ -259,14 +354,14 @@ test("Payee renders its stats, Jakarta dates, monthly links, trip label, and for
 
 test("My accounts calls spending Moved and does not count it", async () => {
   await mount(liveData({ usePayee: () => payeeData("own") }), "/payee?name=GRAB");
-  expect(text(container)).toContain("Moved · not counted");
-  expect(container.querySelector('ul[aria-label="Moved each month"]')).not.toBeNull();
-  expect(container.querySelector('ul[aria-label="Spent each month"]')).toBeNull();
+  expect(text(container)).toContain("Dipindahkan · tidak dihitung");
+  expect(container.querySelector('ul[aria-label="Perpindahan tiap bulan"]')).not.toBeNull();
+  expect(container.querySelector('ul[aria-label="Pengeluaran tiap bulan"]')).toBeNull();
 });
 
 test.each([
-  { value: undefined, message: "Loading this Payee…" },
-  { value: null, message: "This record is unavailable." },
+  { value: undefined, message: "Memuat penerima…" },
+  { value: null, message: "Catatan belum dapat dimuat. Coba muat ulang." },
 ])("Payee handles $message", async ({ value, message }) => {
   await mount(liveData({ usePayee: () => value }), "/payee?name=GRAB");
   expect(paragraphs()).toContain(message);
@@ -285,10 +380,10 @@ test("an empty Payee omits earlier payments and the foreign notice", async () =>
     latestDate: null,
   };
   await mount(liveData({ usePayee: () => value }), "/payee?name=GRAB");
-  expect(paragraphs()).toContain("No Transactions for this Payee.");
-  expect(text(container)).not.toContain("Show earlier payments");
-  expect(text(container)).not.toContain("IDR only");
-  expect([...container.querySelectorAll("dl > div")].map(text)).toContain("Average payment—");
+  expect(paragraphs()).toContain("Belum ada transaksi untuk penerima ini.");
+  expect(text(container)).not.toContain("Tampilkan pembayaran sebelumnya");
+  expect(text(container)).not.toContain("Hanya IDR");
+  expect([...container.querySelectorAll("dl > div")].map(text)).toContain("Rata-rata pembayaran—");
 });
 
 const historyMonths = [
@@ -315,7 +410,7 @@ function historyData(): PayeeData {
   return { ...data, ...summarizePayee(transactions, data.group, data.today) };
 }
 const headings = () => [
-  ...container.querySelectorAll<HTMLHeadingElement>('section[aria-label="Payee Transactions"] h2'),
+  ...container.querySelectorAll<HTMLHeadingElement>('section[aria-label="Transaksi penerima"] h2'),
 ];
 const shownMonths = () =>
   headings().map((heading) => heading.querySelector("a")?.getAttribute("href"));
@@ -324,13 +419,13 @@ test("Payee reveals six occupied months per press and focuses the first new mont
   await mount(liveData({ usePayee: () => historyData() }), "/payee?name=GRAB");
   const hrefs = historyMonths.map((month) => `/?month=${month}`);
   expect(shownMonths()).toEqual(hrefs.slice(0, 3));
-  await click(button("Show earlier payments"));
+  await click(button("Tampilkan pembayaran sebelumnya"));
   expect(shownMonths()).toEqual(hrefs.slice(0, 9));
   expect(document.activeElement).toBe(headings()[3]);
-  await click(button("Show earlier payments"));
+  await click(button("Tampilkan pembayaran sebelumnya"));
   expect(shownMonths()).toEqual(hrefs);
   expect(document.activeElement).toBe(headings()[9]);
-  expect(text(container)).not.toContain("Show earlier payments");
+  expect(text(container)).not.toContain("Tampilkan pembayaran sebelumnya");
 });
 
 test("Payee reveal resets when the URL selects another Payee", async () => {
@@ -338,7 +433,7 @@ test("Payee reveal resets when the URL selects another Payee", async () => {
   const other = { ...data, name: "FICTIONAL CAFE", counterparty: "Fictional cafe" };
   const live = liveData({ usePayee: (name) => (name === "GRAB" ? data : other) });
   await mount(live, "/payee?name=GRAB");
-  await click(button("Show earlier payments"));
+  await click(button("Tampilkan pembayaran sebelumnya"));
   expect(headings()).toHaveLength(9);
   await mount(live, "/payee?name=FICTIONAL%20CAFE");
   expect(shownMonths()).toEqual(historyMonths.slice(0, 3).map((month) => `/?month=${month}`));
@@ -367,12 +462,14 @@ test("Emails lists each Parse Status and leads with the last email and failed co
     receivedAt: now - 5 * 60_000,
   }));
   await mount(liveData({ now, emails, latestEmailAt: now - 5 * 60_000 }), "/emails");
-  expect(paragraphs()).toContain("Last email 5 min ago. 1 could not be read.");
+  expect(paragraphs()).toContain("Email terakhir 5 menit lalu. 1 gagal dibaca.");
   const rows = [...container.querySelectorAll("li")].map(text);
-  expect(rows).toContain("Fictional payment5 min agoRead · Fictional Bank");
-  expect(rows).toContain("Fictional unknown email5 min agoUnknown format · Fictional Bank");
+  expect(rows).toContain("Fictional payment5 menit laluTerbaca · Fictional Bank");
   expect(rows).toContain(
-    "Fictional unreadable email5 min agoCouldn't read · Fictional BankFictional missing amount",
+    "Fictional unknown email5 menit laluFormat belum dikenal · Fictional Bank",
+  );
+  expect(rows).toContain(
+    "Fictional unreadable email5 menit laluGagal dibaca · Fictional BankFictional missing amount",
   );
 });
 
@@ -380,25 +477,25 @@ test.each([
   {
     amountMinor: 60_000_000,
     usualMinor: 40_000_000,
-    answer: "Food & drink runs Rp 200.000 above usual.",
-    lead: "Rp 600.000 by 9 Oct, against a usual Rp 400.000.",
+    answer: "Makan & minum mencapai Rp 200.000 di atas kebiasaan.",
+    lead: "Rp 600.000 sampai 9 Okt, biasanya Rp 400.000.",
   },
   {
     amountMinor: 60_000_000,
     usualMinor: 0,
-    answer: "Food & drink has Rp 600.000 by 9 Oct.",
-    lead: "It usually has nothing by now.",
+    answer: "Makan & minum mencapai Rp 600.000 sampai 9 Okt.",
+    lead: "Biasanya belum ada pengeluaran pada tanggal ini.",
   },
   {
     amountMinor: 20_000_000,
     usualMinor: 40_000_000,
-    answer: "Every Group runs at or under usual by 9 Oct.",
+    answer: "Semua kategori tidak melebihi kebiasaan sampai 9 Okt.",
     lead: null,
   },
   {
     amountMinor: 60_000_000,
     usualMinor: null,
-    answer: "Every Group with a usual runs at or under it by 9 Oct.",
+    answer: "Kategori dengan pembanding tidak melebihi kebiasaan sampai 9 Okt.",
     lead: null,
   },
 ])("Trends leads with $answer", async ({ amountMinor, usualMinor, answer, lead }) => {
@@ -421,4 +518,61 @@ test.each([
   await mount(liveData({ trends }), "/trends");
   expect(paragraphs()).toContain(answer);
   if (lead) expect(paragraphs()).toContain(lead);
+});
+
+test("AI access starts with reads, saves explicit permission changes, and reports a stale Undo without claiming success", async () => {
+  const state = {
+    mcpUrl: "https://api.example.com/mcp",
+    grants: [
+      {
+        consentId: "consent-example",
+        clientId: "client-example",
+        access: "read",
+        generation: 0,
+        createdAt: 0,
+      },
+    ],
+    batches: [
+      {
+        id: "batch-example",
+        consentId: "consent-example",
+        status: "applied",
+        expectedVersion: 1,
+        appliedVersion: 2,
+        createdAt: 0,
+        expiresAt: 1,
+        changes: [{ payeeKey: "FICTIONAL CAFE", from: null, to: "food" }],
+      },
+    ],
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/access")) {
+      const body: unknown = JSON.parse(String(init?.body));
+      expect(body).toEqual({ consentId: "consent-example", access: "write" });
+      state.grants[0].access = "write";
+      return Response.json({ saved: true });
+    }
+    if (path.endsWith("/undo")) return Response.json({ error: "conflict" }, { status: 409 });
+    return Response.json(state);
+  });
+  vi.stubGlobal("fetch", fetch);
+  await act(async () => {
+    root.render(createElement(AiControl));
+  });
+  const select = container.querySelector("select");
+  expect(select?.value).toBe("read");
+  expect(fetch.mock.calls).toHaveLength(1);
+  expect(container.textContent).toContain("transaksi lama dan baru");
+  await act(async () => {
+    if (!select) throw new Error("AI access selector is missing.");
+    select.value = "write";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(select?.value).toBe("write");
+  await act(async () => button("Batalkan perubahan").click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+    "Kategori sudah berubah",
+  );
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
 });

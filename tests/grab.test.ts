@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { slimHtml } from "../convex/emailBody";
-import { grabBookingCode, grabParser, grabTrip } from "../convex/grab";
-import { parseEmail, registry, type ParsedGrabReceipt } from "../convex/parsers";
+import { slimHtml } from "../domain/emailBody";
+import { grabBookingCode, grabParser, grabTrip } from "../domain/grab";
+import { parseEmail, registry, type ParsedGrabReceipt } from "../domain/parsers";
 import { grabEmail, grabFixtures } from "./fixtures/grab";
 
 afterEach(() => vi.restoreAllMocks());

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import { slimHtml } from "../convex/emailBody";
-import { klikbcaParser } from "../convex/klikbca";
-import { parseEmail } from "../convex/parsers";
+import { slimHtml } from "../domain/emailBody";
+import { klikbcaParser } from "../domain/klikbca";
+import { parseEmail } from "../domain/parsers";
 import {
   klikbcaFailedEmail,
   klikbcaPurchaseEmail,

@@ -1,0 +1,71 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fud-api",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-07-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fud",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "fud-jobs" }],
+    "consumers": [
+      {
+        "queue": "fud-jobs",
+        "max_batch_size": 1,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "retry_delay": 60,
+      },
+    ],
+  },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    "APP_ORIGIN": "http://localhost:3100",
+    "WORKOS_CLIENT_ID": "client_placeholder",
+    "WORKOS_ISSUER": "https://api.workos.com/user_management/client_placeholder",
+  },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "invocation_logs": false },
+  },
+  "env": {
+    "production": {
+      "name": "fud-api",
+      "vars": {
+        "APP_ORIGIN": "https://fud-beta.vercel.app",
+        "WORKOS_CLIENT_ID": "client_01JWWYFBHCE5D3N2HZETMTSXSK",
+        "WORKOS_ISSUER": "https://api.workos.com/user_management/client_01JWWYFBHCE5D3N2HZETMTSXSK",
+        "WORKOS_AUTHKIT_ORIGIN": "https://qualified-tranquility-43.authkit.app",
+        "MCP_RESOURCE_URL": "https://fud-api.flowyourminds.workers.dev/mcp",
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "fud",
+          "database_id": "3f084e37-15a0-4507-85ae-f633d1788a90",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "fud-jobs" }],
+        "consumers": [
+          {
+            "queue": "fud-jobs",
+            "max_batch_size": 1,
+            "max_batch_timeout": 5,
+            "max_retries": 3,
+            "retry_delay": 60,
+          },
+        ],
+      },
+      "triggers": { "crons": ["*/5 * * * *"] },
+    },
+  },
+}

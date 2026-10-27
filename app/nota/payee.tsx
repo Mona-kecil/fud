@@ -10,7 +10,6 @@ import {
   payeesFor,
   transactionName,
 } from "../month";
-import { plural } from "../standing";
 import { clock, cx, groupLabel, ink, useNota, type PayeeData } from "./context";
 import { Dot, Slip, SlipHead } from "./paper";
 import styles from "./nota.module.css";
@@ -19,11 +18,12 @@ export function PayeeView({ name }: { name: string }) {
   const { live } = useNota();
   const valid = name.trim().length > 0 && name.length <= 200;
   const payee = live.usePayee(valid ? name : "", live.today);
-  if (!valid || payee === null) return <p className={styles.lead}>This record is unavailable.</p>;
+  if (!valid || payee === null)
+    return <p className={styles.lead}>Catatan belum dapat dimuat. Coba muat ulang.</p>;
   if (payee === undefined) {
     return (
       <p className={styles.lead} role="status">
-        Loading this Payee…
+        Memuat penerima…
       </p>
     );
   }
@@ -40,10 +40,15 @@ function Payee({ payee }: { payee: PayeeData }) {
   }, [revealed]);
 
   const own = payee.group === "own";
-  const chartLabel = own ? "Moved each month" : "Spent each month";
+  const chartLabel = own ? "Perpindahan tiap bulan" : "Pengeluaran tiap bulan";
   const foreign = payee.transactions.some(({ currency }) => currency !== "IDR");
   const peak = Math.max(1, ...payee.months.map(({ amountMinor }) => Math.abs(amountMinor)));
-  const suggestion = payee.group === null ? payee.suggestedGroup : null;
+  const suggestion =
+    payee.group === null &&
+    payee.suggestedGroup &&
+    (!live.preferences || live.preferences.groups.includes(payee.suggestedGroup))
+      ? payee.suggestedGroup
+      : null;
   const sheetPayee = payeesFor(payee.transactions)[0] ?? {
     name: payee.name,
     counterparty: payee.counterparty,
@@ -58,7 +63,7 @@ function Payee({ payee }: { payee: PayeeData }) {
   }
   const monthRows = [...months];
   const monthLink = (month: string) => ({
-    href: `/?month=${month}`,
+    href: `${live.demo ? "/demo" : "/"}?month=${month}`,
     onClick: (event: React.MouseEvent) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey) return;
       event.preventDefault();
@@ -68,20 +73,20 @@ function Payee({ payee }: { payee: PayeeData }) {
 
   return (
     <>
-      <h1 className={styles.screenTitle}>
-        {displayName(payee.counterparty) || "No name provided"}
-      </h1>
+      <h1 className={styles.screenTitle}>{displayName(payee.counterparty) || "Tanpa nama"}</h1>
       <p className={styles.lead}>
-        <span className={styles.rowSub}>{own ? "Moved · not counted" : "Spent"}</span>
+        <span className={styles.rowSub}>
+          {own ? "Dipindahkan · tidak dihitung" : "Pengeluaran"}
+        </span>
         <br />
         <strong className={cx(styles.num, styles.payeeTotal)}>{netAmount(payee.spentMinor)}</strong>
-        {foreign && <span className={styles.rowSub}> IDR only</span>}
+        {foreign && <span className={styles.rowSub}> Hanya IDR</span>}
       </p>
 
       <Slip>
         <div className={styles.line} style={{ alignItems: "center" }}>
           <span className={styles.rowText}>
-            <span className={styles.rowSub}>Group</span>
+            <span className={styles.rowSub}>Kategori</span>
             <span className={styles.name} style={{ fontWeight: 650 }}>
               <Dot group={payee.group} />
               {groupLabel(payee.group)}
@@ -91,7 +96,7 @@ function Payee({ payee }: { payee: PayeeData }) {
         <div className={styles.decisionActions}>
           {suggestion !== null && (
             <button className={styles.button} onClick={() => saveGroup(payee, suggestion)}>
-              Add to {groupLabel(suggestion)}
+              Pilih {groupLabel(suggestion)}
             </button>
           )}
           <button
@@ -100,19 +105,19 @@ function Payee({ payee }: { payee: PayeeData }) {
             onClick={() =>
               chooseGroups([sheetPayee], {
                 remove: true,
-                period: "all time",
+                period: "sepanjang waktu",
                 suggestions: suggestion ? [{ name: payee.name, group: suggestion }] : [],
               })
             }
           >
-            Change
+            Ubah
           </button>
         </div>
       </Slip>
 
       {payee.months.length > 0 && (
         <Slip>
-          <SlipHead title={chartLabel} meta={`to ${dayLabel(payee.today, false)}`} />
+          <SlipHead title={chartLabel} meta={`sampai ${dayLabel(payee.today, false)}`} />
           <ul className={styles.bars} style={ink(payee.group)} aria-label={chartLabel}>
             {payee.months.map(({ month, amountMinor }) => (
               <li key={month} className={styles.bar}>
@@ -140,11 +145,11 @@ function Payee({ payee }: { payee: PayeeData }) {
       <Slip>
         <dl className={styles.facts}>
           <div>
-            <dt>Payments</dt>
+            <dt>Pembayaran</dt>
             <dd className={styles.num}>{payee.count}</dd>
           </div>
           <div>
-            <dt>Average payment</dt>
+            <dt>Rata-rata pembayaran</dt>
             <dd className={styles.num}>
               {payee.averageDebitMinor === null
                 ? "—"
@@ -152,7 +157,7 @@ function Payee({ payee }: { payee: PayeeData }) {
             </dd>
           </div>
           <div>
-            <dt>First payment</dt>
+            <dt>Pembayaran pertama</dt>
             <dd className={styles.num}>
               {payee.firstDate ? (
                 <time dateTime={payee.firstDate}>{fullDate(payee.firstDate)}</time>
@@ -162,7 +167,7 @@ function Payee({ payee }: { payee: PayeeData }) {
             </dd>
           </div>
           <div>
-            <dt>Latest payment</dt>
+            <dt>Pembayaran terakhir</dt>
             <dd className={styles.num}>
               {payee.latestDate ? (
                 <time dateTime={payee.latestDate}>{fullDate(payee.latestDate)}</time>
@@ -174,10 +179,10 @@ function Payee({ payee }: { payee: PayeeData }) {
         </dl>
       </Slip>
 
-      <section aria-label="Payee Transactions">
+      <section aria-label="Transaksi penerima">
         {monthRows.length === 0 && (
           <Slip>
-            <p className={styles.empty}>No Transactions for this Payee.</p>
+            <p className={styles.empty}>Belum ada transaksi untuk penerima ini.</p>
           </Slip>
         )}
         {monthRows.slice(0, visible).map(([month, transactions]) => (
@@ -190,7 +195,7 @@ function Payee({ payee }: { payee: PayeeData }) {
               <a className={styles.headLink} {...monthLink(month)}>
                 {monthLabel(month)}
               </a>
-              <span className={styles.num}>{plural(transactions.length, "payment")}</span>
+              <span className={styles.num}>{transactions.length} pembayaran</span>
             </h2>
             {transactions.map((transaction) => (
               <div key={transaction._id} className={cx(styles.line, styles.payment)}>
@@ -209,7 +214,7 @@ function Payee({ payee }: { payee: PayeeData }) {
                   >
                     {dayLabel(jakartaDate(transaction.occurredAt), false)} ·{" "}
                     {clock(transaction.occurredAt)}
-                    {transaction.big ? " · Big Payment" : ""}
+                    {transaction.big ? " · Pembayaran besar" : ""}
                   </time>
                 </span>
               </div>
@@ -224,7 +229,7 @@ function Payee({ payee }: { payee: PayeeData }) {
               setVisible((count) => count + 6);
             }}
           >
-            Show earlier payments
+            Tampilkan pembayaran sebelumnya
           </button>
         )}
       </section>
@@ -233,7 +238,7 @@ function Payee({ payee }: { payee: PayeeData }) {
 }
 
 function fullDate(date: string) {
-  return new Intl.DateTimeFormat("en-GB", {
+  return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
     month: "short",
     year: "numeric",

@@ -3,8 +3,7 @@
 import { useState } from "react";
 import { formatUnsignedAmount, netAmount } from "../money";
 import { dayLabel, daysInMonth, monthLabel, type TrendsData } from "../month";
-import { standing } from "../standing";
-import { cx, groupLabel, useNota } from "./context";
+import { standing, cx, groupLabel, useNota } from "./context";
 import { Rolling, Slip, SlipHead } from "./paper";
 import { AgainstRow } from "./where";
 import styles from "./nota.module.css";
@@ -32,19 +31,20 @@ function Lead({ trends }: { trends: TrendsData }) {
     )
     .sort((a, b) => b.gap - a.gap);
   const lead = ranked[0];
-  if (!lead) return <p className={styles.answer}>No usual yet. Trends needs three past months.</p>;
+  if (!lead)
+    return <p className={styles.answer}>Pembanding tersedia setelah ada tiga bulan sebelumnya.</p>;
   const by = dayLabel(trends.today, false);
   const { text, level } = standing(lead.amountMinor, lead.usualMinor);
-  if (lead.gap <= 0 || text === "At usual") {
+  if (lead.gap <= 0 || text === "Sesuai kebiasaan") {
     const fresh = trends.groups.some(
       ({ usualMinor, amountMinor }) => usualMinor === null && amountMinor > 0,
     );
     return (
       <p className={styles.answer}>
         {fresh
-          ? "Every Group with a usual runs at or under it"
-          : "Every Group runs at or under usual"}{" "}
-        by {by}.
+          ? "Kategori dengan pembanding tidak melebihi kebiasaan"
+          : "Semua kategori tidak melebihi kebiasaan"}{" "}
+        sampai {by}.
       </p>
     );
   }
@@ -52,24 +52,24 @@ function Lead({ trends }: { trends: TrendsData }) {
     return (
       <>
         <p className={styles.answer}>
-          {groupLabel(lead.group)} has <Rolling value={lead.amountMinor} /> by {by}.
+          {groupLabel(lead.group)} mencapai <Rolling value={lead.amountMinor} /> sampai {by}.
         </p>
-        <p className={styles.lead}>It usually has nothing by now.</p>
+        <p className={styles.lead}>Biasanya belum ada pengeluaran pada tanggal ini.</p>
       </>
     );
   }
   return (
     <>
       <p className={styles.answer}>
-        {groupLabel(lead.group)} runs{" "}
+        {groupLabel(lead.group)} mencapai{" "}
         <span className={styles.level} data-level={level ?? undefined}>
           <Rolling value={lead.gap} />
         </span>{" "}
-        above usual.
+        di atas kebiasaan.
       </p>
       <p className={styles.lead}>
-        <strong className={styles.num}>{netAmount(lead.amountMinor)}</strong> by {by}, against a
-        usual <strong className={styles.num}>{formatUnsignedAmount(lead.usualMinor)}</strong>.
+        <strong className={styles.num}>{netAmount(lead.amountMinor)}</strong> sampai {by}, biasanya{" "}
+        <strong className={styles.num}>{formatUnsignedAmount(lead.usualMinor)}</strong>.
       </p>
     </>
   );
@@ -84,14 +84,14 @@ function MonthsSlip({ trends, usual }: { trends: TrendsData; usual: number | nul
   if (!chosen) return null;
   return (
     <Slip>
-      <SlipHead title="Spent each month" meta="tap a month" />
-      <div className={styles.monthBars} role="group" aria-label="Months" data-noswipe="">
+      <SlipHead title="Pengeluaran tiap bulan" />
+      <div className={styles.monthBars} role="group" aria-label="Bulan" data-noswipe="">
         {usual !== null && (
           <span
             className={styles.usualLine}
             style={{ bottom: `calc(24px + (100% - 24px) * ${usual / top})` }}
           >
-            <span>usual</span>
+            <span>biasanya</span>
           </span>
         )}
         {months.map((month, index) => (
@@ -99,7 +99,7 @@ function MonthsSlip({ trends, usual }: { trends: TrendsData; usual: number | nul
             key={month.month}
             className={cx(styles.barCol, index === picked && styles.barPicked)}
             aria-pressed={index === picked}
-            aria-label={`${monthLabel(month.month)}${month.partial ? " so far" : ""}: ${netAmount(month.spentMinor)}`}
+            aria-label={`${monthLabel(month.month)}${month.partial ? " sejauh ini" : ""}: ${netAmount(month.spentMinor)}`}
             onClick={() => setPicked(index)}
           >
             <span className={styles.stackTrack}>
@@ -125,7 +125,7 @@ function MonthsSlip({ trends, usual }: { trends: TrendsData; usual: number | nul
         <div className={styles.line}>
           <span className={styles.name}>
             {monthLabel(chosen.month)}
-            {chosen.partial ? ` to ${dayLabel(trends.today, false)}` : ""}
+            {chosen.partial ? ` sampai ${dayLabel(trends.today, false)}` : ""}
           </span>
           <span className={styles.leader} />
           <Rolling value={chosen.spentMinor} className={styles.amount} />
@@ -133,27 +133,27 @@ function MonthsSlip({ trends, usual }: { trends: TrendsData; usual: number | nul
         <p className={styles.paceKeys}>
           <span>
             <span className={styles.keyBlock} aria-hidden="true" />
-            Everyday <b className={styles.num}>{netAmount(chosen.everydayMinor)}</b>
+            Harian <b className={styles.num}>{netAmount(chosen.everydayMinor)}</b>
           </span>
           <span>
             <span className={cx(styles.keyBlock, styles.keyHatch)} aria-hidden="true" />
-            Big <b className={styles.num}>{netAmount(chosen.bigMinor)}</b>
+            Besar <b className={styles.num}>{netAmount(chosen.bigMinor)}</b>
           </span>
         </p>
         <div className={styles.line} style={{ alignItems: "center", marginTop: 2 }}>
           <span className={styles.rowSub}>
             {usual === null ? (
-              "No usual month yet"
+              "Belum ada pembanding bulanan"
             ) : (
               <>
                 <span className={styles.keyDash} aria-hidden="true" />
-                Usual month <span className={styles.num}>{formatUnsignedAmount(usual)}</span>
+                Biasanya sebulan <span className={styles.num}>{formatUnsignedAmount(usual)}</span>
               </>
             )}
           </span>
           <span className={styles.leader} style={{ visibility: "hidden" }} />
           <button className={styles.chip} onClick={() => showMonth(chosen.month)}>
-            Open {monthLabel(chosen.month, false)}
+            Buka {monthLabel(chosen.month, false)}
           </button>
         </div>
       </div>
@@ -177,8 +177,10 @@ function AgainstSlip({ trends }: { trends: TrendsData }) {
   );
   return (
     <Slip>
-      <SlipHead title="Groups against usual" meta={partial ? `by ${by}` : undefined} />
-      {rows.length === 0 && <p className={styles.empty}>No IDR spending in these months.</p>}
+      <SlipHead title="Kategori dibanding kebiasaan" meta={partial ? `sampai ${by}` : undefined} />
+      {rows.length === 0 && (
+        <p className={styles.empty}>Belum ada pengeluaran IDR pada bulan-bulan ini.</p>
+      )}
       {rows.map((row) => {
         const peak = Math.max(1, ...row.months);
         return (
@@ -186,7 +188,7 @@ function AgainstSlip({ trends }: { trends: TrendsData }) {
             key={row.group ?? "none"}
             row={row}
             top={top}
-            usualLabel={partial ? `Usual by ${by}` : "Usual"}
+            usualLabel={partial ? `Biasanya sampai ${by}` : "Kebiasaan"}
             onClick={() => showMonth(live.currentMonth, row.group)}
           >
             <span className={styles.spark} aria-hidden="true">
@@ -199,7 +201,7 @@ function AgainstSlip({ trends }: { trends: TrendsData }) {
               ))}
             </span>
             <span className={styles.srOnly}>
-              {`Each month: ${trends.months.map(({ month, partial }, index) => `${monthLabel(month)}${partial ? " so far" : ""} ${netAmount(row.months[index])}`).join("; ")}`}
+              {`Tiap bulan: ${trends.months.map(({ month, partial }, index) => `${monthLabel(month)}${partial ? " sejauh ini" : ""} ${netAmount(row.months[index])}`).join("; ")}`}
             </span>
           </AgainstRow>
         );
@@ -214,9 +216,9 @@ export function Trends() {
   if (trends === undefined) {
     return (
       <>
-        <h1 className={styles.screenTitle}>Trends</h1>
+        <h1 className={styles.screenTitle}>Tren</h1>
         <p className={styles.lead} role="status">
-          Loading Trends…
+          Memuat tren…
         </p>
       </>
     );
@@ -224,9 +226,11 @@ export function Trends() {
   if (trends === null || trends.months.length === 0) {
     return (
       <>
-        <h1 className={styles.screenTitle}>Trends</h1>
+        <h1 className={styles.screenTitle}>Tren</h1>
         <p className={styles.lead}>
-          {trends === null ? "This record is unavailable." : "No Transactions yet."}
+          {trends === null
+            ? "Catatan belum dapat dimuat. Coba muat ulang."
+            : "Belum ada transaksi."}
         </p>
       </>
     );
@@ -236,7 +240,7 @@ export function Trends() {
   );
   return (
     <>
-      <h1 className={styles.screenTitle}>Trends</h1>
+      <h1 className={styles.screenTitle}>Tren</h1>
       <Lead trends={trends} />
       <MonthsSlip trends={trends} usual={usual} />
       <AgainstSlip trends={trends} />

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import { appleParser } from "../convex/apple";
-import { slimHtml } from "../convex/emailBody";
-import { parseEmail, registry } from "../convex/parsers";
+import { appleParser } from "../domain/apple";
+import { slimHtml } from "../domain/emailBody";
+import { parseEmail, registry } from "../domain/parsers";
 import { appleFixtures } from "./fixtures/apple";
 
 const first = appleFixtures[0];

@@ -1,13 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import { withAuth } from "@workos-inc/authkit-nextjs";
-import { AuthKitProvider } from "@workos-inc/authkit-nextjs/components";
-import { mono, sans } from "./nota/fonts";
+import { sans } from "./nota/fonts";
 import "./globals.css";
 import { ServiceWorker } from "./service-worker";
 
 export const metadata: Metadata = {
-  title: "fud · Financial Buddy",
-  description: "Bank emails in. Your money in view.",
+  title: "fud",
+  description: "Catatan pengeluaran dari email bank milikmu.",
   appleWebApp: { capable: true, title: "fud", statusBarStyle: "default" },
 };
 export const viewport: Viewport = {
@@ -16,19 +14,18 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#e6e1d5" },
-    { media: "(prefers-color-scheme: dark)", color: "#131210" },
+    { media: "(prefers-color-scheme: light)", color: "#fff9eb" },
+    { media: "(prefers-color-scheme: dark)", color: "#fff9eb" },
   ],
-  colorScheme: "light dark",
+  colorScheme: "light",
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const { accessToken: _accessToken, ...initialAuth } = await withAuth();
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${mono.variable} ${sans.variable}`}>
+    <html lang="id" className={sans.variable}>
       <body>
         <ServiceWorker />
-        <AuthKitProvider initialAuth={initialAuth}>{children}</AuthKitProvider>
+        {children}
       </body>
     </html>
   );

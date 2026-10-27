@@ -2,7 +2,10 @@ node_modules
 .next
 .convex
 .vercel
-convex/_generated
+.wrangler
+.verify
+.design-system
+.dev.vars*
 .agents
 .claude
 skills-lock.json

@@ -6,11 +6,8 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "fud",
     start_url: "/",
     display: "standalone",
-    background_color: "#e6e1d5",
-    theme_color: "#e6e1d5",
-    icons: [
-      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
+    background_color: "#fff9eb",
+    theme_color: "#fff9eb",
+    icons: [{ src: "/apple-icon.png", sizes: "1254x1254", type: "image/png" }],
   };
 }

@@ -1,13 +1,13 @@
-/* Thermal paper, faded ink, and one red reserved for above usual, Big Payments, and live state. */
+/* Shared colours keep figures, charts and controls on the same cream surface. */
 .theme {
-  --paper: #fbf9f3;
-  --counter: #e6e1d5;
-  --ink: #1f1c18;
-  --ink-2: #5a544a;
-  --ink-3: #9a9285;
-  --rule: #d8d1c2;
+  --paper: #fff9eb;
+  --counter: #fff9eb;
+  --ink: #3b2b25;
+  --ink-2: #786558;
+  --ink-3: #897669;
+  --rule: #ded2bc;
   --press: rgba(60, 45, 20, 0.07);
-  --red: #b92a20;
+  --red: #a33627;
   --red-wash: rgba(185, 42, 32, 0.1);
   --amber: #a86a00;
   --amber-sign: #e3a21a;
@@ -15,12 +15,19 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --tooth: 12px;
-  /* Group inks: muted printer colours. Red stays reserved, so Food prints in amber. */
+  --yellow: #ffda6d;
+  --pink: #f8bec4;
+  /* Group colours distinguish the chart series. */
   --g-food: #9c5800;
   --g-groceries: #2f6e45;
   --g-transport: #26569a;
   --g-shopping: #6a428f;
+  --g-personal: var(--g-health);
+  --g-entertainment: var(--g-shopping);
+  --g-subscriptions: var(--g-transport);
+  --g-insurance: var(--g-groceries);
+  --g-gifts: var(--g-wallets);
+  --g-fees: var(--g-bills);
   --g-bills: #85522a;
   --g-rent: #3d4658;
   --g-health: #23706c;
@@ -31,47 +38,13 @@
   --g-own: #8a8275;
   --g-other: #5f636d;
   --g-none: #756b5b;
-  --on-ink: #fbf9f3;
+  --on-ink: #fff9eb;
   --strand: 0.85;
   color-scheme: light;
   color: var(--ink);
   font-family: var(--nota-sans), sans-serif;
   -webkit-font-smoothing: antialiased;
   caret-color: var(--red);
-}
-
-@media (prefers-color-scheme: dark) {
-  .theme {
-    --paper: #23211d;
-    --counter: #131210;
-    --ink: #ede7da;
-    --ink-2: #aaa293;
-    --ink-3: #6d675d;
-    --rule: #3b372f;
-    --press: rgba(255, 240, 210, 0.06);
-    --red: #ff7b68;
-    --red-wash: rgba(255, 123, 104, 0.13);
-    --amber: #f0b84a;
-    --amber-sign: #f0b84a;
-    --shadow: rgba(0, 0, 0, 0.5);
-    --g-food: #e0a25a;
-    --g-groceries: #7cc08f;
-    --g-transport: #86aee8;
-    --g-shopping: #bf9be0;
-    --g-bills: #d7a274;
-    --g-rent: #a9b2c6;
-    --g-health: #6fc4bc;
-    --g-travel: #72bfdc;
-    --g-education: #cfc06a;
-    --g-wallets: #e88ab7;
-    --g-people: #a3a6ec;
-    --g-own: #8f897e;
-    --g-other: #aeb1b8;
-    --g-none: #bdb19c;
-    --on-ink: #171512;
-    --strand: 0.75;
-    color-scheme: dark;
-  }
 }
 
 .theme ::selection {
@@ -93,10 +66,44 @@
 }
 
 .num {
-  font-family: var(--nota-mono), monospace;
-  font-stretch: 87.5%;
+  font-family: var(--nota-sans), sans-serif;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+}
+
+.aiUrl,
+.aiDetails {
+  overflow-wrap: anywhere;
+}
+
+.aiDetails {
+  margin-block: 12px;
+}
+
+.aiDetails summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.aiAccess {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.aiAccess select {
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 8px;
 }
 
 .red {
@@ -198,7 +205,7 @@
   gap: 10px;
   width: 100%;
   min-height: 48px;
-  padding: 6px 8px;
+  padding: 12px 8px;
   margin: 0 -8px;
   width: calc(100% + 16px);
   border-radius: 8px;
@@ -225,21 +232,16 @@
   }
 }
 
-/* ---------- Paper slips ---------- */
+/* ---------- Sections ---------- */
 
 .slipShadow {
-  filter: drop-shadow(0 1px 0.5px var(--shadow)) drop-shadow(0 6px 10px var(--shadow));
-  margin-bottom: 14px;
+  margin-bottom: 8px;
 }
 
 .slip {
   position: relative;
-  background: var(--paper);
-  padding: 18px 16px calc(18px + var(--tooth));
-  border-radius: 3px 3px 0 0;
-  /* A row of teeth along the bottom: the tear where the printer's blade cut. */
-  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% /
-    var(--tooth) 100%;
+  padding: 24px 0;
+  border-top: 1px solid var(--rule);
 }
 
 .slipHead {
@@ -252,9 +254,9 @@
 
 .slipTitle {
   margin: 0;
-  font-size: 16px;
+  font-size: 21px;
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
 }
 
 .slipMeta {
@@ -273,7 +275,7 @@
 .leader {
   flex: 1 1 16px;
   min-width: 16px;
-  border-bottom: 1.5px dotted var(--ink-3);
+
   transform: translateY(-4px);
 }
 
@@ -304,19 +306,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.double {
-  border: 0;
-  border-top: 3px double var(--ink);
-  margin: 12px 0 10px;
-}
-
-.totalLine {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .totalLabel {
@@ -351,16 +340,16 @@
 
 .monthTitle {
   margin: 0;
-  font-size: 17px;
+  font-size: 21px;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
 
 .answer {
-  margin: 4px 4px 20px;
-  font-size: clamp(25px, 7vw, 30px);
+  margin: 12px 0 28px;
+  font-size: 16px;
   font-weight: 650;
-  line-height: 1.16;
+  line-height: 1.6;
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
@@ -438,16 +427,15 @@
   width: 9px;
   height: 9px;
   border: 0;
-  border-radius: 1px;
-  background: var(--ink);
+  border-radius: 3px;
+  background: var(--yellow);
   vertical-align: -1px;
 }
 
-/* Big prints in red stripes: it counts, but it is not the everyday rhythm. */
+/* Pink distinguishes large payments from yellow daily spending. */
 .keyHatch,
 .stackTop {
-  background:
-    repeating-linear-gradient(135deg, var(--red) 0 2px, transparent 2px 5px), var(--red-wash);
+  background: var(--pink);
 }
 
 .paceGrid {
@@ -467,8 +455,7 @@
 }
 
 .paceToday text {
-  font-family: var(--nota-mono), monospace;
-  font-stretch: 87.5%;
+  font-family: var(--nota-sans), sans-serif;
   font-size: 10px;
   font-weight: 600;
   fill: var(--ink-2);
@@ -512,8 +499,7 @@
 }
 
 .paceAxis {
-  font-family: var(--nota-mono), monospace;
-  font-stretch: 87.5%;
+  font-family: var(--nota-sans), sans-serif;
   font-size: 10px;
   fill: var(--ink-2);
 }
@@ -589,9 +575,6 @@
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition:
-    transform 260ms var(--ease-out),
-    width 260ms var(--ease-out),
-    height 260ms var(--ease-out),
     opacity 160ms ease,
     scale 140ms var(--ease-out);
 }
@@ -604,7 +587,7 @@
   outline-offset: 2px;
 }
 
-/* No Group yet: printed as an empty, dashed box that asks to be filled. */
+/* An outline distinguishes transactions without a Group. */
 .tileNone {
   background:
     repeating-linear-gradient(135deg, var(--press) 0 4px, transparent 4px 9px), var(--paper);
@@ -639,7 +622,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: none;
@@ -703,7 +686,6 @@
   inset: 0 auto 0 0;
   border-radius: 1px;
   background: var(--ink-g);
-  transition: width 260ms var(--ease-out);
 }
 
 .againstTick {
@@ -713,7 +695,6 @@
   width: 2px;
   margin-left: -1px;
   background: var(--ink);
-  transition: left 260ms var(--ease-out);
 }
 
 .againstSub {
@@ -746,7 +727,7 @@
 }
 
 .decisionActions .button {
-  min-height: 40px;
+  min-height: 44px;
   font-size: 14px;
   padding: 0 14px;
 }
@@ -793,7 +774,7 @@
   vertical-align: 1px;
 }
 
-/* New Transactions print in: the paper feeds down from the head. */
+/* New Transactions appear in their existing day section. */
 .printed {
   clip-path: inset(0);
   transition: clip-path 260ms var(--ease-out);
@@ -897,11 +878,10 @@
   flex-direction: column;
   border-radius: 2px 2px 0 0;
   overflow: hidden;
-  transition: height 260ms var(--ease-out);
 }
 
 .stackBottom {
-  background: var(--ink);
+  background: var(--yellow);
 }
 
 .barPartial {
@@ -941,8 +921,7 @@
   bottom: 2px;
   padding: 0 4px;
   background: var(--paper);
-  font-family: var(--nota-mono), monospace;
-  font-stretch: 87.5%;
+  font-family: var(--nota-sans), sans-serif;
   font-size: 10px;
   color: var(--ink-2);
 }
@@ -954,7 +933,7 @@
 }
 
 .barReadout .chip {
-  min-height: 36px;
+  min-height: 44px;
 }
 
 .facts {
@@ -1017,6 +996,8 @@
 .base {
   position: absolute;
   inset: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   transition:
     transform 340ms var(--ease-drawer),
     filter 340ms var(--ease-drawer);
@@ -1033,12 +1014,19 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: calc(72px + env(safe-area-inset-top)) 12px calc(96px + env(safe-area-inset-bottom));
-  scrollbar-width: none;
+  padding: calc(20px + env(safe-area-inset-top)) 20px calc(100px + env(safe-area-inset-bottom));
+  scrollbar-width: thin;
 }
 
 .screen[hidden] {
   display: none;
+}
+
+.base > .screen {
+  position: relative;
+  min-height: 0;
+  padding-bottom: 32px;
+  scroll-padding-block: 8px;
 }
 
 .pushed {
@@ -1071,13 +1059,10 @@
 }
 
 .tabbar {
-  position: absolute;
+  position: relative;
   z-index: 3;
-  left: 0;
-  right: 0;
-  bottom: 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   padding: 4px 8px env(safe-area-inset-bottom);
   background: var(--paper);
   box-shadow: 0 -1px 0 var(--rule);
@@ -1093,7 +1078,9 @@
   min-height: 56px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--ink-3);
+  color: var(--ink-2);
+  border-radius: 16px;
+  margin: 4px 2px;
   transition:
     transform 140ms var(--ease-out),
     color 120ms ease;
@@ -1101,6 +1088,7 @@
 
 .tab[aria-current="page"] {
   color: var(--ink);
+  background: var(--yellow);
 }
 
 .badge {
@@ -1118,14 +1106,14 @@
 
 .wide {
   display: grid;
-  grid-template-columns: 228px minmax(0, 600px) minmax(360px, 1fr);
+  grid-template-columns: 180px minmax(0, 1fr) minmax(320px, 380px);
   height: 100%;
-  max-width: 1440px;
+  max-width: 1360px;
   margin: 0 auto;
 }
 
 .wide[data-single] {
-  grid-template-columns: 228px minmax(0, 760px) 1fr;
+  grid-template-columns: 180px minmax(0, 800px);
 }
 
 .rail {
@@ -1138,10 +1126,35 @@
 
 .wordmark {
   margin: 0 12px 28px;
-  font-family: var(--nota-mono), monospace;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-family: var(--nota-sans), sans-serif;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.06em;
+}
+.brand {
+  position: relative;
+  display: inline-block;
+  width: 120px;
+  height: 74px;
+  flex-shrink: 0;
+}
+.brandText {
+  position: absolute;
+  left: 39px;
+  top: 11px;
+  font-size: 52px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.06em;
+}
+.brandMascot {
+  position: absolute;
+  left: -4px;
+  top: 0;
+  object-fit: contain;
+}
+.rail .brand {
+  margin: 0 12px 24px;
 }
 
 .railItem {
@@ -1161,8 +1174,7 @@
 
 .railItem[aria-current="page"] {
   color: var(--ink);
-  background: var(--paper);
-  box-shadow: 0 1px 2px var(--shadow);
+  background: var(--yellow);
 }
 
 .railItem .badge {
@@ -1179,9 +1191,10 @@
 }
 
 .column {
+  min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 84px 28px 48px;
+  padding: 28px 32px 48px;
   scrollbar-width: thin;
   scrollbar-color: var(--rule) transparent;
 }
@@ -1191,8 +1204,10 @@
 }
 
 .panel {
+  min-width: 0;
   overflow-y: auto;
-  padding: 84px 28px 48px 4px;
+  padding: 100px 28px 48px 24px;
+  border-left: 1px solid var(--rule);
   scrollbar-width: thin;
   scrollbar-color: var(--rule) transparent;
 }
@@ -1216,11 +1231,9 @@
   flex-direction: column;
   max-height: 86dvh;
   background: var(--paper);
-  padding: calc(var(--tooth) + 6px) 16px env(safe-area-inset-bottom);
+  padding: 20px 20px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 24px 24px 0 0;
   outline: none;
-  /* The torn edge sits on top: the sheet is a slip pulled up from the printer. */
-  mask: conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--tooth)
-    100%;
 }
 
 .sheet[data-side] {
@@ -1228,9 +1241,8 @@
   top: 0;
   width: 400px;
   max-height: none;
-  padding: 84px 20px 24px calc(var(--tooth) + 16px);
-  mask: conic-gradient(from 45deg at left, #0000, #000 1deg 89deg, #0000 90deg) 50% / 100%
-    var(--tooth);
+  padding: 32px 24px;
+  border-radius: 24px 0 0 24px;
 }
 
 .handle {
@@ -1250,8 +1262,9 @@
 
 .sheetBody {
   overflow-y: auto;
-  margin: 0 -16px;
-  padding: 8px 16px 20px;
+  margin: 0 -20px;
+  padding: 8px 20px 20px;
+  overscroll-behavior: contain;
 }
 
 .suggestion {
@@ -1263,8 +1276,8 @@
   padding: 10px 14px;
   margin: 8px 0 12px;
   border-radius: 12px;
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--pink);
+  color: var(--ink);
   text-align: left;
 }
 
@@ -1311,14 +1324,14 @@
   flex-wrap: wrap;
   row-gap: 0;
   gap: 12px;
-  min-height: 32px;
+  min-height: 44px;
   margin: 2px 0 6px;
   font-size: 12px;
   color: var(--ink-2);
 }
 
 .whereNote .chip {
-  min-height: 32px;
+  min-height: 44px;
 }
 
 .segment {
@@ -1356,7 +1369,7 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 32px;
+  min-height: 44px;
   padding: 0 10px;
   border: 0;
   background: none;
@@ -1560,7 +1573,7 @@
 }
 
 .failure .chip {
-  min-height: 36px;
+  min-height: 44px;
   color: var(--ink);
 }
 
@@ -1698,7 +1711,7 @@
   border-top: 1px dashed var(--rule);
 }
 
-/* Sign-in and Owner checks: one slip, centred on the counter. */
+/* Entry screen. */
 .gate {
   display: grid;
   align-content: center;
@@ -1719,7 +1732,7 @@
   padding: 10px 12px;
   border-radius: 4px;
   background: var(--counter);
-  font-family: var(--nota-mono), monospace;
+  font-family: var(--nota-sans), sans-serif;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -1727,4 +1740,361 @@
 .gate .button {
   width: 100%;
   margin-top: 4px;
+}
+.gmailSources {
+  border: 0;
+  padding: 0;
+  margin: 16px 0;
+  min-width: 0;
+}
+
+.gmailSources legend {
+  font-weight: 650;
+  margin-bottom: 8px;
+}
+
+.gmailSource {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.gmailSource input,
+.gmailWindow input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--ink);
+}
+
+.gmailSource small {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gmailWindow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.recordControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  font-size: 12px;
+}
+.recordActions {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.recordControls:has(.brand) .recordActions {
+  justify-content: flex-end;
+}
+.groupIntro {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.groupIntro > header {
+  flex: 1;
+  margin: 0;
+}
+.groupMascot {
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.totalSummary {
+  padding: 16px 0 0;
+}
+.totalSummary .totalLabel {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.totalSummary .totalAmount {
+  display: block;
+  font-size: clamp(32px, 7.8vw, 46px);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  white-space: nowrap;
+}
+.splitBar {
+  display: flex;
+  gap: 4px;
+  height: 12px;
+  margin: 24px 0 14px;
+}
+.splitBar span {
+  border-radius: 4px;
+  min-width: 3px;
+  background: var(--yellow);
+}
+.splitBar span:last-child {
+  background: var(--pink);
+}
+.totalBreakdown {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.totalBreakdown > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.breakdownLabel {
+  font-size: 12px;
+  color: var(--ink-2);
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.breakdownHeading {
+  display: flex;
+  align-items: center;
+}
+.bigPaymentHelp {
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+  font-weight: 400;
+  flex-shrink: 0;
+}
+.bigPaymentHelp summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  list-style: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  color: var(--ink-2);
+  border-radius: 50%;
+}
+.bigPaymentHelp summary::-webkit-details-marker {
+  display: none;
+}
+.bigPaymentHelp summary:active {
+  background: var(--press);
+}
+.bigPaymentHelp p {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
+  z-index: 10;
+  width: min(280px, calc(100vw - 48px));
+  margin: 4px 0 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 13px;
+  line-height: 1.6;
+  box-shadow: 0 4px 16px var(--shadow);
+}
+.reveal:has(.bigPaymentHelp[open]) {
+  /* The entry reveal must not clip the open help. */
+  clip-path: none;
+}
+.threshold .bigPaymentHelp p {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.totalBreakdown .amount {
+  font-size: 16px;
+  font-weight: 600;
+}
+.logo {
+  display: block;
+  width: 180px;
+  height: 90px;
+  object-fit: contain;
+  margin: 0 0 20px;
+}
+.onboarding {
+  width: min(100%, 760px);
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 auto;
+  padding: 28px 24px calc(36px + env(safe-area-inset-bottom));
+}
+.settingsContent {
+  max-width: 680px;
+}
+.setupHeader {
+  display: grid;
+  grid-template-columns: 1fr 150px;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.setupHeader .screenTitle {
+  font-size: clamp(30px, 5vw, 42px);
+  margin: 0;
+}
+.setupMascot {
+  object-fit: contain;
+  width: 150px;
+  height: 150px;
+}
+.preferenceField {
+  border: 0;
+  margin: 28px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.preferenceField legend {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.groupChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.groupChoice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 14px;
+  background: #fffdf7;
+  border: 1px solid var(--rule);
+  border-radius: 24px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.groupChoice:has(input:checked) {
+  background: var(--pink);
+  border-color: #d38d94;
+}
+.groupChoice input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.threshold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 300px);
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: #fffdf7;
+}
+.threshold input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font:
+    600 24px/1.4 var(--nota-sans),
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.settingsActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 28px;
+}
+.settingsSection {
+  margin: 32px 0;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+}
+.recordControls .wordmark {
+  margin: 0 auto 0 0;
+  font-size: 30px;
+}
+.gmailSource {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  margin: 8px 0;
+  padding: 12px;
+}
+.gmailSource:has(input:checked),
+.gmailWindow:has(input:checked) {
+  background: var(--yellow);
+}
+.gmailWindow {
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.gmailSources input {
+  margin-top: 3px;
+}
+.privacy {
+  margin-top: 24px;
+  border-top: 1px solid var(--rule);
+  padding-top: 16px;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.7;
+}
+.privacy summary {
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+.privacy p {
+  margin: 12px 0;
+}
+.alertControl p {
+  white-space: normal;
+  line-height: 1.6;
+}
+@media (max-width: 500px) {
+  .setupHeader {
+    grid-template-columns: 1fr 100px;
+    gap: 8px;
+  }
+  .setupMascot {
+    width: 100px;
+    height: 120px;
+  }
+  .settingsActions .button {
+    width: 100%;
+  }
+  .signKey {
+    gap: 8px;
+  }
+  .againstSub {
+    flex-wrap: wrap;
+    gap: 4px;
+    white-space: normal;
+  }
+}
+
+.emptyMascot {
+  display: block;
+  margin: 0 auto 16px;
+  object-fit: contain;
 }

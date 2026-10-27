@@ -10,3 +10,7 @@ coverage/
 out/
 next-env.d.ts
 .verify/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example

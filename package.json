@@ -8,28 +8,33 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "dev": "concurrently --kill-others-on-fail --names next,convex \"next dev\" \"convex dev\"",
+    "dev": "concurrently --kill-others-on-fail --names next,worker \"next dev --port 3100\" \"CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --port 8787\"",
     "build": "next build",
-    "start": "next start",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p convex/tsconfig.json",
+    "start": "next start --port 3100",
+    "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "db:local": "wrangler d1 migrations apply fud --local",
+    "migrate:convex": "node scripts/import-convex.mjs",
+    "deploy:worker": "wrangler deploy --env production",
     "format": "prettier --write ."
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
     "@workos-inc/authkit-nextjs": "4.4.0",
     "@workos-inc/node": "^10.14.0",
-    "convex": "1.46.0",
+    "jose": "6.2.13",
     "motion": "14.1.0",
     "next": "16.3.8",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "sonner": "2.0.8",
     "vaul": "1.1.2",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "zod": "4.3.6"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261024.1",
     "@edge-runtime/vm": "^5.0.0",
     "@tailwindcss/postcss": "4.3.3",
     "@types/node": "^24.19.0",
@@ -37,14 +42,16 @@
     "@types/react-dom": "^19.3.0",
     "@types/web-push": "^3.6.4",
     "concurrently": "^10.0.5",
-    "convex-test": "0.0.60",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.3.8",
     "happy-dom": "^20.14.6",
+    "miniflare": "4.20260730.0",
     "prettier": "^3.9.9",
     "tailwindcss": "4.3.3",
     "typescript": "^6.0.3",
     "vite": "8.3.1",
-    "vitest": "5.0.3"
+    "vitest": "5.0.3",
+    "wrangler": "4.152.0"
   }
 }

@@ -13,21 +13,13 @@ export default defineConfig([
       ],
     },
   },
-  {
-    files: ["apps-script/Code.js"],
-    rules: {
-      "@typescript-eslint/no-unused-vars": [
-        "error",
-        { varsIgnorePattern: "^(installTrigger|syncEmails)$" },
-      ],
-    },
-  },
   globalIgnores([
     ".next/**",
     ".convex/**",
-    "convex/_generated/**",
+    ".wrangler/**",
     ".agents/**",
     ".claude/**",
+    ".design-system/**",
     "next-env.d.ts",
   ]),
 ]);
