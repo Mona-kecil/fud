@@ -98,6 +98,139 @@ test("a second signed-in user reaches their record without the removed singleton
   expect(page.props).toEqual({ initialView: "blocks" });
 });
 
+test("tab changes and revisited months reuse data while Refresh and Group changes invalidate cached months", async () => {
+  let version = 0;
+  let pending: Promise<Response> | undefined;
+  const response = () => ({
+    ...record(),
+    data: monthData({ spentMinor: 60_000_000 + version * 10_000_000 }),
+  });
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    if (path === "/api/fud/payee-group") {
+      version++;
+      return Response.json({ ok: true });
+    }
+    return pending ?? Response.json(response());
+  });
+  vi.stubGlobal("fetch", fetch);
+  const dashboardCalls = () =>
+    fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"));
+  const gmailCalls = () => fetch.mock.calls.filter(([path]) => path === "/api/fud/gmail");
+  const summary = () =>
+    container.querySelector('[aria-label="Ringkasan pengeluaran"]')?.textContent;
+
+  await mount();
+  await mount(Dashboard, "/trends?month=2026-08");
+  await mount(Dashboard, "/emails?month=2026-08");
+  expect(dashboardCalls()).toHaveLength(1);
+  expect(gmailCalls()).toHaveLength(1);
+  await mount(Dashboard, "/?month=2026-09");
+  await mount();
+  expect(dashboardCalls()).toHaveLength(2);
+  expect(gmailCalls()).toHaveLength(1);
+
+  const beforeRefresh = summary();
+  const refresh = Promise.withResolvers<Response>();
+  pending = refresh.promise;
+  await click(button("Muat ulang"));
+  expect(summary()).toBe(beforeRefresh);
+  expect(button("Memuat…").disabled).toBe(true);
+  version++;
+  pending = undefined;
+  await act(async () => refresh.resolve(Response.json(response())));
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp700.000");
+  expect(dashboardCalls()).toHaveLength(3);
+  expect(gmailCalls()).toHaveLength(2);
+  await mount(Dashboard, "/?month=2026-09");
+  expect(dashboardCalls()).toHaveLength(4);
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp700.000");
+
+  await click(button("Pilih Transportasi"));
+  expect(dashboardCalls()).toHaveLength(5);
+  await mount();
+  expect(dashboardCalls()).toHaveLength(6);
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp800.000");
+});
+
+test("a Group save that settles after month navigation refreshes the active month without clearing its display", async () => {
+  const write = Promise.withResolvers<Response>();
+  const reload = Promise.withResolvers<Response>();
+  let saved = false;
+  const response = (month: string) => ({
+    ...record(),
+    data: monthData({
+      spentMinor: (month === "2026-09" ? 90_000_000 : 60_000_000) + (saved ? 10_000_000 : 0),
+    }),
+  });
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    if (path === "/api/fud/payee-group") return write.promise;
+    const month = new URL(path, "https://fud.example").searchParams.get("month")!;
+    return saved ? reload.promise : Response.json(response(month));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const summary = () =>
+    container.querySelector('[aria-label="Ringkasan pengeluaran"]')?.textContent;
+  const dashboardCalls = () =>
+    fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"));
+
+  await mount();
+  await click(button("Pilih Transportasi"));
+  await mount(Dashboard, "/?month=2026-09");
+  const september = summary();
+  expect(september?.replace(/\s/g, "")).toContain("Rp900.000");
+  saved = true;
+  await act(async () => write.resolve(Response.json({ ok: true })));
+  expect(summary()).toBe(september);
+  expect(dashboardCalls().at(-1)?.[0]).toContain("month=2026-09");
+  await act(async () => reload.resolve(Response.json(response("2026-09"))));
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp1.000.000");
+  expect(button("Muat ulang").disabled).toBe(false);
+
+  fetch.mockImplementation(async (path: string) =>
+    path === "/api/fud/gmail"
+      ? Response.json({ configured: true, connection: null })
+      : Response.json(response(new URL(path, "https://fud.example").searchParams.get("month")!)),
+  );
+  await mount();
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp700.000");
+  expect(dashboardCalls()).toHaveLength(4);
+});
+
+test("an Owner change discards the previous Owner's cached record before the next response arrives", async () => {
+  mocks.cookies.mockResolvedValue({ get: () => undefined });
+  mocks.withAuth.mockResolvedValue({ user: { id: "owner-first" } });
+  const nextOwner = Promise.withResolvers<Response>();
+  let next = false;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    return next ? nextOwner.promise : Response.json(record());
+  });
+  vi.stubGlobal("fetch", fetch);
+  const first = await OwnerPage();
+  await act(async () => root.render(first));
+  expect(container.querySelector('[aria-label="Ringkasan pengeluaran"]')).not.toBeNull();
+
+  next = true;
+  mocks.withAuth.mockResolvedValue({ user: { id: "owner-second" } });
+  const second = await OwnerPage();
+  await act(async () => root.render(second));
+  expect(container.querySelector('[aria-label="Ringkasan pengeluaran"]')).toBeNull();
+  expect(container.textContent).toContain("Memuat bulan ini");
+  await act(async () =>
+    nextOwner.resolve(Response.json({ ...record(), data: monthData({ spentMinor: 90_000_000 }) })),
+  );
+  expect(
+    container
+      .querySelector('[aria-label="Ringkasan pengeluaran"]')
+      ?.textContent?.replace(/\s/g, ""),
+  ).toContain("Rp900.000");
+  expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"))).toHaveLength(
+    2,
+  );
+});
+
 test("saving a Group reloads the dashboard and open Payee instead of waiting for a live subscription", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   let group: GroupId | null = null;

@@ -9,5 +9,5 @@ export async function OwnerPage() {
   if (!user) return <SignedOutView />;
   // The cookie lets the first paint use the Groups view this device chose.
   const initialView = (await cookies()).get("nota.view")?.value;
-  return <Dashboard initialView={initialView} />;
+  return <Dashboard key={user.id} initialView={initialView} />;
 }
