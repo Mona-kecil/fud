@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import type { GmailStatus } from "../domain/gmail";
 import { jakartaDate, shownMonth } from "./month";
 import {
@@ -32,33 +32,56 @@ import { readPushState } from "./push-control";
 
 const Revision = createContext(0);
 
-function useResource<T>(path: string | null, revision: string | number) {
+function useResource<T>(path: string | null, revision: number) {
   const [result, setResult] = useState<{ path: string | null; data: T | null }>();
-  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState<string | null>(null);
+  const [cache, setCache] = useState({ revision, data: new Map<string, T>() });
+  const cached = useRef(cache.data);
+  const cacheRevision = useRef(revision);
   const request = useRef(0);
   const load = useCallback(() => {
     const attempt = ++request.current;
     if (path === null) return Promise.resolve();
     const finish = (data: T | null) => {
-      if (request.current !== attempt) return;
+      if (request.current !== attempt || cacheRevision.current !== revision) return;
+      if (data !== null) {
+        cached.current = new Map(cached.current).set(path, data);
+        setCache({ revision, data: cached.current });
+      }
       setResult({ path, data });
-      setLoading(false);
+      setRefreshing(null);
     };
     return read<T>(path).then(finish, () => finish(null));
-  }, [path]);
+  }, [path, revision]);
   const refresh = useCallback(() => {
-    setLoading(true);
+    const previous = path === null ? undefined : cached.current.get(path);
+    if (previous !== undefined) setResult({ path, data: previous });
+    cached.current = new Map();
+    setCache({ revision, data: cached.current });
+    setRefreshing(path);
     return load();
-  }, [load]);
+  }, [load, path, revision]);
   const cancel = useCallback(() => {
     request.current++;
   }, []);
   useEffect(() => {
+    if (cacheRevision.current !== revision) {
+      cached.current = new Map();
+      cacheRevision.current = revision;
+    }
+    if (path !== null && cached.current.has(path)) return;
     void load();
     return cancel;
-  }, [load, revision, cancel]);
-  const data = path === null ? null : result?.path === path ? result.data : undefined;
-  return { data, loading: path !== null && (loading || data === undefined), refresh };
+  }, [load, revision, cancel, path]);
+  const data =
+    path === null
+      ? null
+      : result?.path === path
+        ? result.data
+        : cache.revision === revision
+          ? cache.data.get(path)
+          : undefined;
+  return { data, loading: path !== null && (refreshing === path || data === undefined), refresh };
 }
 
 function usePayeeData(name: string, today: string) {
@@ -112,19 +135,14 @@ function OwnerNota({ initialView }: { initialView?: string }) {
     // Revoke a prior Owner's browser endpoint even when Settings is never opened.
     void readPush().catch(() => {});
   }, [readPush]);
-  const pathname = usePathname();
   const params = useSearchParams();
   const [now, setNow] = useState(() => Date.now());
   const [revision, setRevision] = useState(0);
   const today = jakartaDate(now);
   const currentMonth = today.slice(0, 7);
   const month = shownMonth(params.get("month"), currentMonth);
-  const navigation = `${pathname}?${params}`;
-  const record = useResource<RecordData>(
-    `dashboard?${new URLSearchParams({ month, today })}`,
-    navigation,
-  );
-  const gmail = useResource<GmailStatus>("gmail", navigation);
+  const record = useResource<RecordData>(`dashboard?${new URLSearchParams({ month, today })}`, 0);
+  const gmail = useResource<GmailStatus>("gmail", 0);
   const refreshRecord = record.refresh;
   const refreshGmail = gmail.refresh;
   const refresh = useCallback(async () => {
