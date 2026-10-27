@@ -153,6 +153,51 @@ test("tab changes and revisited months reuse data while Refresh and Group change
   expect(summary()?.replace(/\s/g, "")).toContain("Rp800.000");
 });
 
+test("a Group save that settles after month navigation refreshes the active month without clearing its display", async () => {
+  const write = Promise.withResolvers<Response>();
+  const reload = Promise.withResolvers<Response>();
+  let saved = false;
+  const response = (month: string) => ({
+    ...record(),
+    data: monthData({
+      spentMinor: (month === "2026-09" ? 90_000_000 : 60_000_000) + (saved ? 10_000_000 : 0),
+    }),
+  });
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    if (path === "/api/fud/payee-group") return write.promise;
+    const month = new URL(path, "https://fud.example").searchParams.get("month")!;
+    return saved ? reload.promise : Response.json(response(month));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const summary = () =>
+    container.querySelector('[aria-label="Ringkasan pengeluaran"]')?.textContent;
+  const dashboardCalls = () =>
+    fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"));
+
+  await mount();
+  await click(button("Pilih Transportasi"));
+  await mount(Dashboard, "/?month=2026-09");
+  const september = summary();
+  expect(september?.replace(/\s/g, "")).toContain("Rp900.000");
+  saved = true;
+  await act(async () => write.resolve(Response.json({ ok: true })));
+  expect(summary()).toBe(september);
+  expect(dashboardCalls().at(-1)?.[0]).toContain("month=2026-09");
+  await act(async () => reload.resolve(Response.json(response("2026-09"))));
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp1.000.000");
+  expect(button("Muat ulang").disabled).toBe(false);
+
+  fetch.mockImplementation(async (path: string) =>
+    path === "/api/fud/gmail"
+      ? Response.json({ configured: true, connection: null })
+      : Response.json(response(new URL(path, "https://fud.example").searchParams.get("month")!)),
+  );
+  await mount();
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp700.000");
+  expect(dashboardCalls()).toHaveLength(4);
+});
+
 test("an Owner change discards the previous Owner's cached record before the next response arrives", async () => {
   mocks.cookies.mockResolvedValue({ get: () => undefined });
   mocks.withAuth.mockResolvedValue({ user: { id: "owner-first" } });

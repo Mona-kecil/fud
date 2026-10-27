@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -53,14 +54,19 @@ function useResource<T>(path: string | null, revision: number) {
     };
     return read<T>(path).then(finish, () => finish(null));
   }, [path, revision]);
+  const active = useRef({ path, revision, load });
+  useLayoutEffect(() => {
+    active.current = { path, revision, load };
+  }, [path, revision, load]);
   const refresh = useCallback(() => {
+    const { path, revision, load } = active.current;
     const previous = path === null ? undefined : cached.current.get(path);
     if (previous !== undefined) setResult({ path, data: previous });
     cached.current = new Map();
     setCache({ revision, data: cached.current });
     setRefreshing(path);
     return load();
-  }, [load, path, revision]);
+  }, []);
   const cancel = useCallback(() => {
     request.current++;
   }, []);
