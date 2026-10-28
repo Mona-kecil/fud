@@ -198,19 +198,219 @@ test("a Group save that settles after month navigation refreshes the active mont
   expect(dashboardCalls()).toHaveLength(4);
 });
 
-test("an Owner change discards the previous Owner's cached record before the next response arrives", async () => {
+test("manual transport failures retain the active record with an error and recover while Gmail failure leaves a successful record intact", async () => {
+  let version = 0;
+  let offline = false;
+  let gmailOffline = false;
+  let pending: Promise<Response> | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/fud/gmail") {
+        if (gmailOffline) throw new TypeError("fixture Gmail transport failure");
+        return Response.json({ configured: true, connection: null });
+      }
+      if (offline) throw new TypeError("fixture transport failure");
+      return (
+        pending ??
+        Response.json({
+          ...record(),
+          data: monthData({ spentMinor: 60_000_000 + version * 10_000_000 }),
+        })
+      );
+    }),
+  );
+  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  await mount();
+  const snapshot = summary();
+  const held = Promise.withResolvers<Response>();
+  pending = held.promise;
+  await click(button("Muat ulang"));
+  expect(summary()).toBe(snapshot);
+  expect(button("Memuat…").disabled).toBe(true);
+  await act(async () => held.reject(new TypeError("fixture transport failure")));
+  expect(summary()).toBe(snapshot);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Muat ulang");
+  expect(button("Muat ulang").disabled).toBe(false);
+  pending = undefined;
+  offline = true;
+  await click(button("Muat ulang"));
+  expect(summary()).toBe(snapshot);
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  offline = false;
+  version = 1;
+  await click(button("Muat ulang"));
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp700.000");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  gmailOffline = true;
+  version = 2;
+  await click(button("Muat ulang"));
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp800.000");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("manual fallback does not disguise HTTP or JSON failures as offline or borrow another month or request day", async () => {
+  let fail: (() => Promise<Response>) | undefined;
+  let pending: Promise<Response> | undefined;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    return fail
+      ? fail()
+      : (pending ??
+          Response.json({
+            ...record(),
+            data: monthData({
+              spentMinor: path.includes("month=2026-09") ? 90_000_000 : 60_000_000,
+            }),
+          }));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  const unavailable = () => {
+    expect(summary()?.replace(/\s/g, "")).not.toContain("Rp600.000");
+    expect(summary()?.replace(/\s/g, "")).not.toContain("Rp900.000");
+    expect(container.textContent).toContain("Catatan belum dapat dimuat");
+    expect(button("Muat ulang").disabled).toBe(false);
+  };
+  await mount(Dashboard, "/?month=2026-09");
+  await mount();
+  for (const rejection of [
+    ...[401, 403, 503].map((status) => async () => new Response(null, { status })),
+    async () => new Response("{"),
+    async () => {
+      const response = Response.json(record());
+      vi.spyOn(response, "json").mockRejectedValueOnce(new TypeError("fixture decoding failure"));
+      return response;
+    },
+  ]) {
+    fail = rejection;
+    await click(button("Muat ulang"));
+    unavailable();
+    fail = undefined;
+    await click(button("Muat ulang"));
+    expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
+  }
+  const held = Promise.withResolvers<Response>();
+  pending = held.promise;
+  await click(button("Muat ulang"));
+  pending = undefined;
+  await mount(Dashboard, "/?month=2026-09");
+  await act(async () => held.reject(new TypeError("fixture old-month failure")));
+  expect(window.location.search).toBe("?month=2026-09");
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp900.000");
+  expect(fetch.mock.calls.filter(([path]) => path.includes("month=2026-09"))).toHaveLength(2);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  fail = async () => {
+    throw new TypeError("fixture offline");
+  };
+  await mount(Dashboard, "/?month=2026-07");
+  unavailable();
+  fail = undefined;
+  await mount();
+  await click(button("Muat ulang"));
+  fail = async () => {
+    throw new TypeError("fixture offline");
+  };
+  vi.mocked(Date.now).mockReturnValue(Date.parse("2026-10-09T17:00:00Z"));
+  await click(button("Muat ulang"));
+  unavailable();
+  expect(fetch.mock.calls.at(-1)?.[0]).toContain("today=2026-10-10");
+});
+
+test("a committed Group or End followed by transport failure stays a read error and does not restore pre-write data", async () => {
+  const payment = {
+    name: "FICTIONAL RENT",
+    counterparty: "Fictional rent",
+    currency: "IDR",
+    amountMinor: 200_000_000,
+    group: "rent" as const,
+    lastPaidAt: Date.parse("2026-08-02T12:00:00+07:00"),
+    nextDate: "2026-09-02",
+  };
+  for (const action of ["group", "end"]) {
+    let committed = false;
+    let disconnected = false;
+    const write = Promise.withResolvers<Response>();
+    const reload = Promise.withResolvers<Response>();
+    const response = () => ({
+      ...record(),
+      data: monthData({
+        repeating: committed ? [] : [payment],
+        suggestions: committed ? [] : [{ name: "GRAB", group: "transport" }],
+        transactions: monthData().transactions.map((transaction) => ({
+          ...transaction,
+          group: committed ? ("transport" as const) : null,
+        })),
+      }),
+    });
+    const fetch = vi.fn(async (path: string) => {
+      if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+      if (path === "/api/fud/payee-group" || path === "/api/fud/repeating-end")
+        return write.promise;
+      return disconnected ? reload.promise : Response.json(response());
+    });
+    vi.stubGlobal("fetch", fetch);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await mount(
+      Dashboard,
+      "/?month=2026-08&section=" + (action === "group" ? "categories" : "repeating"),
+    );
+    if (action === "group") await click(button("Pilih Transportasi"));
+    else {
+      await click(button("Akhiri pembayaran rutin ke Fictional rent dalam IDR"));
+      await click(button("Konfirmasi: akhiri pembayaran rutin ke Fictional rent dalam IDR"));
+    }
+    disconnected = true;
+    committed = true;
+    await act(async () => write.resolve(Response.json({ ok: true })));
+    await act(async () => reload.reject(new TypeError("fixture post-write transport failure")));
+    expect(container.textContent).toContain("Catatan belum dapat dimuat");
+    expect(container.textContent).not.toContain("Gagal menyimpan");
+    expect(container.textContent).not.toContain("Gagal mengakhiri");
+    expect(
+      container.querySelector('[aria-label="Akhiri pembayaran rutin ke Fictional rent dalam IDR"]'),
+    ).toBeNull();
+    expect(
+      [...container.querySelectorAll("button")].some(
+        (button) => button.textContent === "Pilih Transportasi",
+      ),
+    ).toBe(false);
+    disconnected = false;
+    await click(button("Muat ulang"));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(
+      container.querySelector('[aria-label="Akhiri pembayaran rutin ke Fictional rent dalam IDR"]'),
+    ).toBeNull();
+    expect(
+      fetch.mock.calls.filter(
+        ([path]) => path === "/api/fud/payee-group" || path === "/api/fud/repeating-end",
+      ),
+    ).toHaveLength(1);
+  }
+});
+
+test("an Owner change discards the previous Owner's cached record and held manual fallback before the next response arrives", async () => {
   mocks.cookies.mockResolvedValue({ get: () => undefined });
   mocks.withAuth.mockResolvedValue({ user: { id: "owner-first" } });
   const nextOwner = Promise.withResolvers<Response>();
+  const previousRefresh = Promise.withResolvers<Response>();
+  let refreshing = false;
   let next = false;
   const fetch = vi.fn(async (path: string) => {
     if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
-    return next ? nextOwner.promise : Response.json(record());
+    return next
+      ? nextOwner.promise
+      : refreshing
+        ? previousRefresh.promise
+        : Response.json(record());
   });
   vi.stubGlobal("fetch", fetch);
   const first = await OwnerPage();
   await act(async () => root.render(first));
   expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')).not.toBeNull();
+  refreshing = true;
+  await click(button("Muat ulang"));
 
   next = true;
   mocks.withAuth.mockResolvedValue({ user: { id: "owner-second" } });
@@ -219,13 +419,17 @@ test("an Owner change discards the previous Owner's cached record before the nex
   expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent).toBe("…");
   expect(container.textContent).toContain("Memuat bulan ini");
   await act(async () =>
+    previousRefresh.reject(new TypeError("fixture prior Owner transport failure")),
+  );
+  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent).toBe("…");
+  await act(async () =>
     nextOwner.resolve(Response.json({ ...record(), data: monthData({ spentMinor: 90_000_000 }) })),
   );
   expect(
     container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent?.replace(/\s/g, ""),
   ).toContain("Rp900.000");
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"))).toHaveLength(
-    2,
+    3,
   );
 });
 
