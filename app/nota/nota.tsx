@@ -142,6 +142,7 @@ function useGroupSaves(setPayeeGroup: Live["setPayeeGroup"]) {
   const request = useRef(0);
   const save = useCallback(
     (payee: { name: string; counterparty: string }, group: GroupId | null, advance: boolean) => {
+      if (sheet.pending.some(({ name }) => name === payee.name)) return;
       const attempt: GroupSave = { ...payee, group, request: ++request.current };
       dispatch({ type: "save", save: attempt, advance });
       void Promise.resolve()
@@ -151,7 +152,7 @@ function useGroupSaves(setPayeeGroup: Live["setPayeeGroup"]) {
           () => dispatch({ type: "settled", request: attempt.request, failed: true }),
         );
     },
-    [setPayeeGroup],
+    [setPayeeGroup, sheet.pending],
   );
   return { sheet, dispatch, save };
 }

@@ -291,7 +291,14 @@ export function RepeatingSlip() {
     <Slip>
       <SlipHead
         title="Pembayaran rutin"
-        meta={historyPending ? undefined : `${formatUnsignedAmount(monthly)}/bulan`}
+        meta={
+          <span
+            aria-hidden={historyPending}
+            style={{ visibility: historyPending ? "hidden" : undefined }}
+          >
+            {formatUnsignedAmount(monthly)}/bulan
+          </span>
+        }
       />
       <div style={{ position: "relative" }} aria-busy={historyPending}>
         {historyPending && (

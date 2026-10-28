@@ -96,7 +96,7 @@ const dialog = () => {
 const paragraphs = () => [...container.querySelectorAll("p")].map(text);
 const click = async (element: HTMLElement) => act(async () => element.click());
 
-test("category choices project refunds, USD and own transfers before acknowledgement, then roll back and retry outside the closed sheet", async () => {
+test("category choices project exact figures, block conflicting edits, then roll back and retry outside the closed sheet", async () => {
   const source = { ...payeeData().transactions[0], direction: "debit" as const };
   const transactions = [
     { ...source, _id: "debit", amountMinor: 100_000_000, direction: "debit" as const },
@@ -105,18 +105,25 @@ test("category choices project refunds, USD and own transfers before acknowledge
     { ...source, _id: "other", counterparty: "Fictional other", amountMinor: 5_000_000 },
   ];
   const original = structuredClone(transactions);
-  const data = monthData({
-    ...summarizeMonth(transactions, new Map(), "2026-10", 9),
-    suggestions: [{ name: "GRAB", group: "transport" }],
-  });
+  const confirmed = (group: PayeeData["group"]) =>
+    monthData({
+      ...summarizeMonth(
+        transactions,
+        group === null ? new Map() : new Map([["GRAB", group]]),
+        "2026-10",
+        9,
+      ),
+      suggestions: group === null ? [{ name: "GRAB", group: "transport" }] : [],
+    });
+  let serverGroup: PayeeData["group"] = null;
   const first = Promise.withResolvers<unknown>();
   const second = Promise.withResolvers<unknown>();
   const retry = Promise.withResolvers<unknown>();
   const live = liveData({
-    data,
+    data: confirmed(serverGroup),
     usePayee: () => ({
       ...payeeData(),
-      ...summarizePayee(transactions.slice(0, 3), null, "2026-10-09"),
+      ...summarizePayee(transactions.slice(0, 3), serverGroup, "2026-10-09"),
     }),
     setPayeeGroup: vi
       .fn()
@@ -155,6 +162,14 @@ test("category choices project refunds, USD and own transfers before acknowledge
   ).toEqual(["nota-debit", "nota-refund", "nota-usd"]);
   expect(text(container)).toContain("US$12,34");
   await mount(live, "/payee?name=GRAB&month=2026-10");
+  expect(button("Menyimpan…").disabled).toBe(true);
+  await click(button("Menyimpan…"));
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(live.setPayeeGroup).toHaveBeenCalledTimes(1);
+  serverGroup = "own";
+  live.data = confirmed(serverGroup);
+  await act(async () => first.resolve({ ok: true }));
+  expect(button("Ubah").disabled).toBe(false);
   await click(button("Ubah"));
   await click(button("Hapus kategori", dialog()));
   await act(async () => {
@@ -164,8 +179,16 @@ test("category choices project refunds, USD and own transfers before acknowledge
   expect(container.querySelector('[aria-label="Transaksi penerima"]')?.textContent).toContain(
     "Pembayaran besar",
   );
-  await act(async () => first.reject(new Error("superseded write rejection")));
-  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await mount(live, "/?month=2026-10&section=categories");
+  await click(button("Periksa semua (2)"));
+  expect(button("Makan & minum", dialog()).disabled).toBe(true);
+  await click(button("Makan & minum", dialog()));
+  expect(live.setPayeeGroup).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    window.history.back();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
   await act(async () => second.reject(new Error("latest write rejection")));
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal menyimpan");
   await click(button("Coba lagi", container));
@@ -174,7 +197,10 @@ test("category choices project refunds, USD and own transfers before acknowledge
   expect(summary()).toContain("Rp 850.000");
   expect(summary()).toContain("Harian−Rp 150.000");
   expect(summary()).toMatch(/Pembayaran besar.*Rp 1.000.000/);
+  serverGroup = null;
+  live.data = confirmed(serverGroup);
   await act(async () => retry.resolve({ ok: true }));
+  expect(summary()).toContain("Rp 850.000");
   expect(text(container)).not.toContain("Memperbarui pembanding");
   expect(transactions).toEqual(original);
   expect(live.setPayeeGroup).toHaveBeenCalledTimes(3);

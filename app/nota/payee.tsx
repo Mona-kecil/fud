@@ -47,7 +47,8 @@ export function PayeeView({ name }: { name: string }) {
 }
 
 function Payee({ payee }: { payee: PayeeData }) {
-  const { live, chooseGroups, saveGroup, showMonth, monthHref } = useNota();
+  const { live, chooseGroups, saveGroup, showMonth, monthHref, pendingGroups } = useNota();
+  const saving = pendingGroups.has(payee.name);
   const [visible, setVisible] = useState(3);
   const [revealed, setRevealed] = useState<string | null>(null);
   const revealedHeading = useRef<HTMLHeadingElement>(null);
@@ -119,6 +120,7 @@ function Payee({ payee }: { payee: PayeeData }) {
           <button
             className={styles.button}
             data-quiet=""
+            disabled={saving}
             onClick={() =>
               chooseGroups([sheetPayee], {
                 remove: true,
@@ -127,7 +129,7 @@ function Payee({ payee }: { payee: PayeeData }) {
               })
             }
           >
-            Ubah
+            {saving ? "Menyimpan…" : "Ubah"}
           </button>
         </div>
       </Slip>
