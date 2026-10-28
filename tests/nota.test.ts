@@ -865,6 +865,66 @@ test("phone destinations retain Inbox selection and scroll while category entry 
   expect(list().scrollTop).toBe(0);
 });
 
+test("ending a recurring payment updates its total before the response, restores failure and leaves another occurrence visible", async () => {
+  const payment = {
+    name: "FICTIONAL RENT",
+    counterparty: "Fictional rent",
+    currency: "IDR",
+    amountMinor: 200_000_000,
+    group: "rent" as const,
+    lastPaidAt: Date.parse("2026-09-02T12:00:00+07:00"),
+    nextDate: "2026-10-02",
+  };
+  const foreign = { ...payment, currency: "USD", amountMinor: 499 };
+  const first = Promise.withResolvers<unknown>();
+  const retry = Promise.withResolvers<unknown>();
+  const end = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
+  const record = monthData({ repeating: [payment, foreign] });
+  const live = liveData({ month: "2026-09", data: record, endRepeatingPayment: end });
+  const render = () => act(async () => root.render(createElement(Nota, { live })));
+  await mount(live, "/?month=2026-09&section=repeating");
+  await click(button("Akhiri pembayaran rutin ke Fictional rent dalam IDR"));
+  expect(end).not.toHaveBeenCalled();
+  expect(text(container)).toContain("Rp 2.000.000/bulan");
+  await click(button("Konfirmasi: akhiri pembayaran rutin ke Fictional rent dalam IDR"));
+  expect(end).toHaveBeenCalledTimes(1);
+  expect(
+    container.querySelector('[aria-label="Akhiri pembayaran rutin ke Fictional rent dalam IDR"]'),
+  ).toBeNull();
+  expect(button("Akhiri pembayaran rutin ke Fictional rent dalam USD")).toBeDefined();
+  expect(text(container)).toContain("Rp 0/bulan");
+
+  live.month = "2026-10";
+  live.data = monthData({
+    repeating: [{ ...payment, lastPaidAt: Date.parse("2026-10-02T12:00:00+07:00") }],
+  });
+  window.history.pushState(null, "", "/?month=2026-10&section=repeating");
+  await render();
+  expect(button("Akhiri pembayaran rutin ke Fictional rent dalam IDR")).toBeDefined();
+  expect(text(container)).toContain("Rp 2.000.000/bulan");
+  await act(async () => first.reject(new Error("fixture write failure")));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal mengakhiri");
+  expect(window.location.search).toBe("?month=2026-10&section=repeating");
+
+  live.month = "2026-09";
+  live.data = record;
+  window.history.pushState(null, "", "/?month=2026-09&section=repeating");
+  await render();
+  expect(button("Akhiri pembayaran rutin ke Fictional rent dalam IDR")).toBeDefined();
+  expect(text(container)).toContain("Rp 2.000.000/bulan");
+  await click(button("Coba lagi"));
+  expect(end).toHaveBeenCalledTimes(2);
+  expect(text(container)).toContain("Rp 0/bulan");
+  live.data = monthData({ repeating: [foreign] });
+  await render();
+  await act(async () => retry.resolve({ ok: true }));
+  expect(
+    container.querySelector('[aria-label="Akhiri pembayaran rutin ke Fictional rent dalam IDR"]'),
+  ).toBeNull();
+  expect(button("Akhiri pembayaran rutin ke Fictional rent dalam USD")).toBeDefined();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
 test("Rutin retains past-month payments and end confirmation while desktop keeps its rail and full payment-date list", async () => {
   const payment = {
     name: "FICTIONAL RENT",

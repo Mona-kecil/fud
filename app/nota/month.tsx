@@ -235,7 +235,7 @@ export function DecisionSlip() {
 }
 
 function EndButton({ payment }: { payment: RepeatingPayment }) {
-  const { endPayment, ending } = useNota();
+  const { endPayment } = useNota();
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return;
@@ -248,7 +248,6 @@ function EndButton({ payment }: { payment: RepeatingPayment }) {
       className={styles.button}
       data-quiet={armed ? undefined : ""}
       data-danger={armed ? "" : undefined}
-      disabled={ending(payment)}
       aria-label={
         armed
           ? `Konfirmasi: akhiri pembayaran rutin ke ${name} dalam ${payment.currency}`
@@ -267,8 +266,8 @@ function EndButton({ payment }: { payment: RepeatingPayment }) {
 }
 
 export function RepeatingSlip() {
-  const { live, wide, openPayee } = useNota();
-  const { repeating } = useMonth();
+  const { live, wide, openPayee, ending } = useNota();
+  const repeating = useMonth().repeating.filter((payment) => !ending(payment));
   if (wide && (live.month !== live.currentMonth || repeating.length === 0)) return null;
   const monthly = repeating.reduce(
     (sum, { currency, amountMinor }) => sum + (currency === "IDR" ? amountMinor : 0),
