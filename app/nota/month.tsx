@@ -53,9 +53,15 @@ export function MonthBar() {
 }
 
 export function Answer() {
-  const { live } = useNota();
+  const { live, historyPending } = useNota();
   const data = useMonth();
   const current = live.month === live.currentMonth;
+  if (historyPending)
+    return (
+      <p className={styles.answer} role="status">
+        Memperbarui pembanding…
+      </p>
+    );
   if (data.normalMinor === null) {
     return <p className={styles.answer}>Pembanding tersedia setelah ada tiga bulan sebelumnya.</p>;
   }
@@ -77,7 +83,7 @@ export function Answer() {
 }
 
 export function TotalSlip() {
-  const { live } = useNota();
+  const { live, historyPending } = useNota();
   const data = useMonth();
   const [open, setOpen] = useState(false);
   const current = live.month === live.currentMonth;
@@ -108,13 +114,19 @@ export function TotalSlip() {
           <Rolling value={data.bigMinor} signed className={styles.amount} />
         </div>
       </div>
-      {data.normalMinor !== null && (
-        <p className={styles.rule}>
-          {current
-            ? `Harian biasanya sampai ${dayLabel(live.today, false)}`
-            : "Harian biasanya sebulan"}
-          : <span className={styles.num}>{formatUnsignedAmount(data.normalMinor)}</span>
+      {historyPending ? (
+        <p className={styles.rule} role="status">
+          Memperbarui pembanding…
         </p>
+      ) : (
+        data.normalMinor !== null && (
+          <p className={styles.rule}>
+            {current
+              ? `Harian biasanya sampai ${dayLabel(live.today, false)}`
+              : "Harian biasanya sebulan"}
+            : <span className={styles.num}>{formatUnsignedAmount(data.normalMinor)}</span>
+          </p>
+        )
       )}
       <button
         className={cx(styles.chip, styles.ruleToggle)}
@@ -139,7 +151,7 @@ export function TotalSlip() {
 }
 
 export function PaceSlip() {
-  const { live } = useNota();
+  const { live, historyPending } = useNota();
   const data = useMonth();
   return (
     <Slip>
@@ -150,6 +162,7 @@ export function PaceSlip() {
         current={live.month === live.currentMonth}
         everyday={data.pace.everydayMinor}
         usual={data.pace.normalMinor}
+        pending={historyPending}
       />
     </Slip>
   );
@@ -266,55 +279,68 @@ function EndButton({ payment }: { payment: RepeatingPayment }) {
 }
 
 export function RepeatingSlip() {
-  const { live, wide, openPayee, ending } = useNota();
+  const { live, wide, openPayee, ending, historyPending } = useNota();
   const repeating = useMonth().repeating.filter((payment) => !ending(payment));
-  if (wide && (live.month !== live.currentMonth || repeating.length === 0)) return null;
+  if (wide && (live.month !== live.currentMonth || (!historyPending && repeating.length === 0)))
+    return null;
   const monthly = repeating.reduce(
     (sum, { currency, amountMinor }) => sum + (currency === "IDR" ? amountMinor : 0),
     0,
   );
   return (
     <Slip>
-      <SlipHead title="Pembayaran rutin" meta={`${formatUnsignedAmount(monthly)}/bulan`} />
-      {repeating.length === 0 && (
-        <p className={styles.empty}>Belum ada pembayaran rutin bulan ini.</p>
-      )}
-      {repeating.map((payment) => {
-        const days = daysUntil(live.today, payment.nextDate);
-        const soon = days >= 0 && days <= 7;
-        return (
-          <div
-            key={`${payment.name}-${payment.currency}`}
-            className={cx(styles.line, styles.repeatingRow)}
-            style={{ alignItems: "center" }}
-          >
-            <button
-              className={styles.row}
-              style={{ flex: 1, width: "auto" }}
-              onClick={() => openPayee(payment.name)}
-            >
-              <span className={styles.rowText}>
-                <span className={styles.line}>
-                  <span className={styles.name}>
-                    <Dot group={payment.group} />
-                    {displayName(payment.counterparty) || "Tanpa nama"}
+      <SlipHead
+        title="Pembayaran rutin"
+        meta={historyPending ? undefined : `${formatUnsignedAmount(monthly)}/bulan`}
+      />
+      <div style={{ position: "relative" }} aria-busy={historyPending}>
+        {historyPending && (
+          <p className={styles.empty} role="status" style={{ position: "absolute", inset: 0 }}>
+            Memperbarui pembayaran rutin…
+          </p>
+        )}
+        <div inert={historyPending} style={{ visibility: historyPending ? "hidden" : undefined }}>
+          {repeating.length === 0 && (
+            <p className={styles.empty}>Belum ada pembayaran rutin bulan ini.</p>
+          )}
+          {repeating.map((payment) => {
+            const days = daysUntil(live.today, payment.nextDate);
+            const soon = days >= 0 && days <= 7;
+            return (
+              <div
+                key={`${payment.name}-${payment.currency}`}
+                className={cx(styles.line, styles.repeatingRow)}
+                style={{ alignItems: "center" }}
+              >
+                <button
+                  className={styles.row}
+                  style={{ flex: 1, width: "auto" }}
+                  onClick={() => openPayee(payment.name)}
+                >
+                  <span className={styles.rowText}>
+                    <span className={styles.line}>
+                      <span className={styles.name}>
+                        <Dot group={payment.group} />
+                        {displayName(payment.counterparty) || "Tanpa nama"}
+                      </span>
+                      <span className={styles.leader} />
+                      <span className={cx(styles.num, styles.amount)}>
+                        {formatUnsignedAmount(payment.amountMinor, payment.currency)}
+                      </span>
+                    </span>
+                    <span className={cx(styles.rowSub, soon && styles.red)}>
+                      {payment.nextDate < live.today ? "Perkiraan" : "Berikutnya"}{" "}
+                      {dayLabel(payment.nextDate, false)}
+                      {soon ? ` · ${days} hari lagi` : ""}
+                    </span>
                   </span>
-                  <span className={styles.leader} />
-                  <span className={cx(styles.num, styles.amount)}>
-                    {formatUnsignedAmount(payment.amountMinor, payment.currency)}
-                  </span>
-                </span>
-                <span className={cx(styles.rowSub, soon && styles.red)}>
-                  {payment.nextDate < live.today ? "Perkiraan" : "Berikutnya"}{" "}
-                  {dayLabel(payment.nextDate, false)}
-                  {soon ? ` · ${days} hari lagi` : ""}
-                </span>
-              </span>
-            </button>
-            <EndButton payment={payment} />
-          </div>
-        );
-      })}
+                </button>
+                <EndButton payment={payment} />
+              </div>
+            );
+          })}
+        </div>
+      </div>
       <p className={styles.rowSub}>Penerima dan jumlah sama, berselang sekitar sebulan.</p>
     </Slip>
   );

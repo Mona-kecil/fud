@@ -161,6 +161,15 @@ test("a Group save that settles after month navigation refreshes the active mont
     ...record(),
     data: monthData({
       spentMinor: (month === "2026-09" ? 90_000_000 : 60_000_000) + (saved ? 10_000_000 : 0),
+      transactions: [
+        {
+          ...monthData().transactions[0],
+          occurredAt: Date.parse(`${month}-02T12:00:00+07:00`),
+          direction: "debit",
+          amountMinor: (month === "2026-09" ? 90_000_000 : 60_000_000) + (saved ? 10_000_000 : 0),
+          group: saved ? "transport" : null,
+        },
+      ],
     }),
   });
   const fetch = vi.fn(async (path: string) => {

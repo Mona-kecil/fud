@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { defaultPreferences } from "../../domain/preferences";
+import { summarizePayee } from "../../domain/spendingRules";
 import { netAmount, formatUnsignedAmount } from "../money";
 import {
   dayLabel,
@@ -15,7 +17,7 @@ import { Dot, Slip, SlipHead } from "./paper";
 import styles from "./nota.module.css";
 
 export function PayeeView({ name }: { name: string }) {
-  const { live } = useNota();
+  const { live, pendingGroups } = useNota();
   const valid = name.trim().length > 0 && name.length <= 200;
   const payee = live.usePayee(valid ? name : "", live.today);
   if (!valid || payee === null)
@@ -27,7 +29,21 @@ export function PayeeView({ name }: { name: string }) {
       </p>
     );
   }
-  return <Payee key={name} payee={payee} />;
+  const group = pendingGroups.get(payee.name);
+  const projected =
+    group === undefined
+      ? payee
+      : {
+          ...payee,
+          ...summarizePayee(
+            payee.transactions,
+            group,
+            payee.today,
+            live.preferences?.bigThresholdMinor ?? defaultPreferences.bigThresholdMinor,
+          ),
+          suggestedGroup: null,
+        };
+  return <Payee key={name} payee={projected} />;
 }
 
 function Payee({ payee }: { payee: PayeeData }) {

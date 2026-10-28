@@ -189,7 +189,7 @@ test("each Payee keeps the first counterparty spelling encountered in the month'
   expect(sheetReducer(emptySheet, { type: "open", payees, remove: false }).payees).toEqual(payees);
 });
 
-test("the sheet advances before either save settles and retains failed saves after the final step", () => {
+test("the sheet closes at the final choice and retains rejected attempts for retry", () => {
   const payees = payeesFor(rows).slice(0, 2);
   let state = sheetReducer(emptySheet, { type: "open", payees, remove: false });
   const save = {
@@ -222,7 +222,7 @@ test("the sheet advances before either save settles and retains failed saves aft
   state = sheetReducer(state, { type: "settled", request: 2, failed: false });
   state = sheetReducer(state, { type: "settled", request: 1, failed: true });
   expect(state).toEqual({
-    open: true,
+    open: false,
     hadFailure: true,
     payees,
     index: 2,
@@ -236,7 +236,7 @@ test("the sheet advances before either save settles and retains failed saves aft
   state = sheetReducer(state, { type: "save", save: retry, advance: false });
   expect(state.index).toBe(2);
   expect(state.errors).toEqual([]);
-  expect(state.open).toBe(true);
+  expect(state.open).toBe(false);
   expect(sheetReducer(state, { type: "settled", request: 3, failed: false })).toEqual({
     open: false,
     hadFailure: true,
@@ -246,7 +246,7 @@ test("the sheet advances before either save settles and retains failed saves aft
     pending: [],
     errors: [],
     latest: { [save.name]: 3, [second.name]: 2 },
-    requests: [1, 2, 3],
+    requests: [1, 2],
   });
 });
 
@@ -273,7 +273,7 @@ test("an old failure cannot replace a later successful choice; removing a Group 
 });
 
 test.each(["food", null] as const)(
-  "a single-payee pick (%s) waits for success, then closes without an end screen",
+  "a single-payee pick (%s) closes before acknowledgement",
   (group) => {
     const payees = payeesFor(rows).slice(0, 1);
     const save = {
@@ -285,14 +285,14 @@ test.each(["food", null] as const)(
     let state = sheetReducer(emptySheet, { type: "open", payees, remove: true });
     state = sheetReducer(state, { type: "save", save, advance: true });
     expect(state.index).toBe(0);
-    expect(state.open).toBe(true);
+    expect(state.open).toBe(false);
     state = sheetReducer(state, { type: "settled", request: 1, failed: false });
     expect(state.open).toBe(false);
     expect(state.errors).toEqual([]);
   },
 );
 
-test("a single-payee failure stays on that Payee with its spelling and retry, then closes on retry success", () => {
+test("a single-payee failure keeps its spelling and retry outside the closed sheet", () => {
   const payees = payeesFor(rows).slice(0, 1);
   const save = {
     name: payees[0].name,
@@ -303,11 +303,11 @@ test("a single-payee failure stays on that Payee with its spelling and retry, th
   let state = sheetReducer(emptySheet, { type: "open", payees, remove: true });
   state = sheetReducer(state, { type: "save", save, advance: true });
   state = sheetReducer(state, { type: "settled", request: 1, failed: true });
-  expect(state.open).toBe(true);
+  expect(state.open).toBe(false);
   expect(state.index).toBe(0);
   expect(state.errors).toEqual([save]);
   state = sheetReducer(state, { type: "save", save: { ...save, request: 2 }, advance: false });
-  expect(state.open).toBe(true);
+  expect(state.open).toBe(false);
   expect(state.index).toBe(0);
   expect(state.errors).toEqual([]);
   state = sheetReducer(state, { type: "settled", request: 2, failed: false });
@@ -317,7 +317,7 @@ test("a single-payee failure stays on that Payee with its spelling and retry, th
 test.each([
   [1, 2],
   [2, 1],
-])("the stepper closes only after every save succeeds (settle order %i, %i)", (first, last) => {
+])("the stepper stays closed while each save settles (settle order %i, %i)", (first, last) => {
   const payees = payeesFor(rows).slice(0, 2);
   let state = sheetReducer(emptySheet, { type: "open", payees, remove: false });
   for (const [index, payee] of payees.entries()) {
@@ -333,9 +333,9 @@ test.each([
     });
   }
   expect(state.index).toBe(2);
-  expect(state.open).toBe(true);
+  expect(state.open).toBe(false);
   state = sheetReducer(state, { type: "settled", request: first, failed: false });
-  expect(state.open).toBe(true);
+  expect(state.open).toBe(false);
   state = sheetReducer(state, { type: "settled", request: last, failed: false });
   expect(state.open).toBe(false);
   expect(state.pending).toEqual([]);
@@ -368,7 +368,7 @@ test("unsigned formatting reads hundredths and omits a sign for negative Spent",
   expect(formatUnsignedAmount(1250, "USD")).toBe("US$12,50");
 });
 
-test("a one-payee stepper closes after its save succeeds", () => {
+test("a one-payee stepper closes at selection", () => {
   const payees = payeesFor(rows).slice(0, 1);
   let state = sheetReducer(emptySheet, { type: "open", payees, remove: false });
   const save = {
@@ -379,7 +379,7 @@ test("a one-payee stepper closes after its save succeeds", () => {
   };
   state = sheetReducer(state, { type: "save", save, advance: true });
   expect(state.index).toBe(1);
-  expect(state.open).toBe(true);
+  expect(state.open).toBe(false);
   state = sheetReducer(state, { type: "settled", request: 1, failed: false });
   expect(state.open).toBe(false);
 });

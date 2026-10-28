@@ -22,11 +22,13 @@ export function Pace({
   current,
   everyday,
   usual,
+  pending = false,
 }: {
   month: string;
   current: boolean;
   everyday: number[];
   usual: number[] | null;
+  pending?: boolean;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const id = useId();
@@ -57,7 +59,7 @@ export function Pace({
   const valueText = (day: number) => {
     const spent = everyday[day - 1];
     const normal = usual?.[day - 1];
-    return `${dayLabel(date(day), false)}.${spent === undefined ? " Belum ada pengeluaran." : ` Harian ${netAmount(spent)}.`} ${normal === undefined ? "Belum ada pembanding." : `Biasanya ${netAmount(normal)}.`}`;
+    return `${dayLabel(date(day), false)}.${spent === undefined ? " Belum ada pengeluaran." : ` Harian ${netAmount(spent)}.`} ${pending ? "Memperbarui pembanding…" : normal === undefined ? "Belum ada pembanding." : `Biasanya ${netAmount(normal)}.`}`;
   };
   const ticks = [1, 8, 15, 22, days];
 
@@ -104,7 +106,7 @@ export function Pace({
             className={cx(styles.num, styles.paceGap, styles.level)}
             data-level={against?.level ?? undefined}
           >
-            {against === null ? "Belum ada" : against.text}
+            {pending ? "Memperbarui pembanding…" : against === null ? "Belum ada" : against.text}
           </span>
         </div>
         <p className={styles.paceKeys}>

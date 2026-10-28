@@ -24,6 +24,7 @@ export function AgainstRow({
   onClick: () => void;
   children?: React.ReactNode;
 }) {
+  const { historyPending } = useNota();
   const { text, level } = standing(row.amountMinor, row.usualMinor);
   return (
     <button
@@ -54,7 +55,7 @@ export function AgainstRow({
         </span>
         <span className={cx(styles.rowSub, styles.againstSub)}>
           <span className={styles.level} data-level={level ?? undefined}>
-            {text}
+            {historyPending ? "Memperbarui pembanding…" : text}
           </span>
           {!!row.usualMinor && (
             <span className={styles.num}>
@@ -165,7 +166,7 @@ function TallyRows() {
 }
 
 export function WhereSlip() {
-  const { live, view, filter, showGroup } = useNota();
+  const { live, view, filter, showGroup, historyPending } = useNota();
   const data = useMonth();
   const { month, currentMonth, today } = live;
   const current = month === currentMonth;
@@ -173,24 +174,25 @@ export function WhereSlip() {
   const counted = data.groups.filter(({ group }) => group !== "own");
   const paid = counted.reduce((sum, { amountMinor }) => sum + Math.max(0, amountMinor), 0);
   const back = counted.reduce((sum, { amountMinor }) => sum - Math.min(0, amountMinor), 0);
-  const note =
-    view === "blocks" ? (
-      back > 0 ? (
-        <>
-          Bagian dari <span className={styles.num}>{formatUnsignedAmount(paid)}</span> sebelum{" "}
-          <span className={styles.num}>{formatUnsignedAmount(back)}</span> dikembalikan
-        </>
-      ) : (
-        <>
-          Bagian dari <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span>{" "}
-          pengeluaran
-        </>
-      )
-    ) : current ? (
-      `Dibanding kebiasaan sampai ${dayLabel(today, false)}`
+  const note = historyPending ? (
+    "Memperbarui pembanding…"
+  ) : view === "blocks" ? (
+    back > 0 ? (
+      <>
+        Bagian dari <span className={styles.num}>{formatUnsignedAmount(paid)}</span> sebelum{" "}
+        <span className={styles.num}>{formatUnsignedAmount(back)}</span> dikembalikan
+      </>
     ) : (
-      "Dibanding kebiasaan sebulan"
-    );
+      <>
+        Bagian dari <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span>{" "}
+        pengeluaran
+      </>
+    )
+  ) : current ? (
+    `Dibanding kebiasaan sampai ${dayLabel(today, false)}`
+  ) : (
+    "Dibanding kebiasaan sebulan"
+  );
   return (
     <Slip>
       <header className={styles.slipHead} style={{ alignItems: "center", marginBottom: 0 }}>
@@ -198,17 +200,21 @@ export function WhereSlip() {
         <ViewSwitch />
       </header>
       <div className={styles.whereNote}>
-        <span>{note}</span>
+        <span role={historyPending ? "status" : undefined}>{note}</span>
         {filter !== undefined ? (
           <button className={styles.chip} onClick={() => showGroup(undefined)}>
             Tampilkan semua
           </button>
         ) : (
-          <SignKey />
+          !historyPending && <SignKey />
         )}
       </div>
       <div key={view} className={styles.swap}>
-        {view === "blocks" ? <Mosaic groups={data.groups} against={data.against} /> : <TallyRows />}
+        {view === "blocks" && !historyPending ? (
+          <Mosaic groups={data.groups} against={data.against} />
+        ) : (
+          <TallyRows />
+        )}
       </div>
       <OwnLine />
     </Slip>

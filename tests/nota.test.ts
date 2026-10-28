@@ -11,7 +11,7 @@ import { groupLabel, type InboundEmail, type Live, type PayeeData } from "../app
 import { netAmount } from "../app/money";
 import { groups } from "../domain/groups";
 import { defaultPreferences } from "../domain/preferences";
-import { summarizePayee } from "../domain/spendingRules";
+import { summarizeMonth, summarizePayee } from "../domain/spendingRules";
 import { payeeData } from "./fixtures/payee";
 import { liveData, monthData } from "./fixtures/nota";
 
@@ -95,6 +95,129 @@ const dialog = () => {
 };
 const paragraphs = () => [...container.querySelectorAll("p")].map(text);
 const click = async (element: HTMLElement) => act(async () => element.click());
+
+test("category choices project refunds, USD and own transfers before acknowledgement, then roll back and retry outside the closed sheet", async () => {
+  const source = { ...payeeData().transactions[0], direction: "debit" as const };
+  const transactions = [
+    { ...source, _id: "debit", amountMinor: 100_000_000, direction: "debit" as const },
+    { ...source, _id: "refund", amountMinor: 20_000_000, direction: "credit" as const },
+    { ...source, _id: "usd", amountMinor: 1234, currency: "USD" },
+    { ...source, _id: "other", counterparty: "Fictional other", amountMinor: 5_000_000 },
+  ];
+  const original = structuredClone(transactions);
+  const data = monthData({
+    ...summarizeMonth(transactions, new Map(), "2026-10", 9),
+    suggestions: [{ name: "GRAB", group: "transport" }],
+  });
+  const first = Promise.withResolvers<unknown>();
+  const second = Promise.withResolvers<unknown>();
+  const retry = Promise.withResolvers<unknown>();
+  const live = liveData({
+    data,
+    usePayee: () => ({
+      ...payeeData(),
+      ...summarizePayee(transactions.slice(0, 3), null, "2026-10-09"),
+    }),
+    setPayeeGroup: vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(retry.promise),
+  });
+  const summary = () => text(container.querySelector('[aria-label="Ringkasan pengeluaran"]')!);
+  await mount(live, "/payee?name=GRAB&month=2026-10");
+  await click(button("Ubah"));
+  await click(button(/^Rekening sendiri/, dialog()));
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(text(container)).toContain("Dipindahkan · tidak dihitung");
+  expect(container.querySelector('[aria-label="Transaksi penerima"]')?.textContent).not.toContain(
+    "Pembayaran besar",
+  );
+  expect(
+    [...container.querySelectorAll("button")].some((item) => text(item) === "Pilih Transportasi"),
+  ).toBe(false);
+  await mount(live, "/?month=2026-10&section=daily");
+  expect(summary()).toContain("Rp 50.000");
+  expect(summary()).toMatch(/Pembayaran besar.*Rp 0/);
+  const slider = container.querySelector('[role="slider"]')!;
+  expect(slider.getAttribute("aria-valuetext")?.replace(/\s/g, " ")).toContain("Harian Rp 50.000");
+  expect(slider.getAttribute("aria-valuetext")).toContain("Memperbarui pembanding");
+  expect(text(container)).not.toContain("Pembanding tersedia setelah");
+  await mount(live, "/?month=2026-10&section=categories");
+  expect(text(container)).toContain("Rekening sendiri memindahkan Rp 800.000");
+  expect(text(container)).not.toContain("Belum ada pembanding");
+  await mount(live, "/?month=2026-10&page=1&q=Grab&group=own");
+  expect(
+    [...container.querySelectorAll('[aria-label="Transaksi"] button')].map((row) => row.id),
+  ).toEqual(["nota-debit", "nota-refund", "nota-usd"]);
+  expect(text(container)).toContain("US$12,34");
+  await mount(live, "/payee?name=GRAB&month=2026-10");
+  await click(button("Ubah"));
+  await click(button("Hapus kategori", dialog()));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(text(container)).not.toContain("Dipindahkan · tidak dihitung");
+  expect(container.querySelector('[aria-label="Transaksi penerima"]')?.textContent).toContain(
+    "Pembayaran besar",
+  );
+  await act(async () => first.reject(new Error("superseded write rejection")));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => second.reject(new Error("latest write rejection")));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal menyimpan");
+  await click(button("Coba lagi", container));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await mount(live, "/?month=2026-10&section=daily");
+  expect(summary()).toContain("Rp 850.000");
+  expect(summary()).toContain("Harian−Rp 150.000");
+  expect(summary()).toMatch(/Pembayaran besar.*Rp 1.000.000/);
+  await act(async () => retry.resolve({ ok: true }));
+  expect(text(container)).not.toContain("Memperbarui pembanding");
+  expect(transactions).toEqual(original);
+  expect(live.setPayeeGroup).toHaveBeenCalledTimes(3);
+});
+
+test("batch choices advance and close at the last selection while history views wait and rejection restores the month", async () => {
+  const source = { ...payeeData().transactions[0], direction: "debit" as const };
+  const rows = [
+    { ...source, _id: "first", counterparty: "Fictional first", amountMinor: 3_000_000 },
+    { ...source, _id: "last", counterparty: "Fictional last", amountMinor: 2_000_000 },
+  ];
+  const first = Promise.withResolvers<unknown>();
+  const last = Promise.withResolvers<unknown>();
+  const live = liveData({
+    data: monthData({ ...summarizeMonth(rows, new Map(), "2026-10", 9), suggestions: [] }),
+    setPayeeGroup: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise),
+  });
+  await mount(live, "/?month=2026-10&section=categories");
+  await click(button("Periksa semua (2)"));
+  await click(button("Makan & minum", dialog()));
+  expect(dialog().querySelector("h2")?.textContent).toBe("Fictional last");
+  await click(button("Belanja dapur", dialog()));
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(text(button(/^Makan & minum/))).toContain("Rp 30.000");
+  expect(text(button(/^Belanja dapur/))).toContain("Rp 20.000");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await mount(live, "/trends?month=2026-10");
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("Memperbarui tren…");
+  expect(container.querySelector("[inert]")?.getAttribute("style")).toContain("hidden");
+  await mount(live, "/?month=2026-10&section=repeating");
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    "Memperbarui pembayaran rutin…",
+  );
+  await act(async () => {
+    first.reject(new Error("fixture rejection"));
+    last.reject(new Error("fixture rejection"));
+  });
+  await mount(live, "/?month=2026-10&section=categories");
+  expect(text(container)).toContain("Periksa semua (2)");
+  expect(text(container)).not.toContain("Memperbarui pembanding");
+});
 
 test("demo onboarding does not stay open after Back removes setup, and Forward reopens it", async () => {
   window.history.replaceState(null, "", "/demo/settings?month=2026-10");
@@ -219,8 +342,11 @@ test("Group sheet Back preserves Payee and pending saves without forcing another
   expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
   await click(button("Ubah"));
   await click(button("Makan & minum", dialog()));
-  await traverse("back");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   await render();
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
   expect(window.location.href).toBe(payeeUrl);
   await act(async () => save.reject(new Error("fixture write failure")));
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal menyimpan");
