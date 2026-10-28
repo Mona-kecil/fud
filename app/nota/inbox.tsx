@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, type RefObject } from "react";
 import { groups, type GroupId } from "../../domain/groups";
 import {
   jakartaDate,
@@ -93,10 +93,12 @@ export function Inbox({
   selection,
   onChange,
   listRef,
+  positions,
 }: {
   selection: InboxSelection;
   onChange: (change: InboxChange) => void;
   listRef: RefObject<HTMLDivElement | null>;
+  positions: RefObject<Map<string, number>>;
 }) {
   const { live } = useNota();
   const { data } = live;
@@ -123,9 +125,11 @@ export function Inbox({
   useEffect(() => {
     if (data && page !== selection.page) onChange({ kind: "clamp-page", page });
   }, [data, page, selection.page, onChange]);
-  useEffect(() => {
-    listRef.current?.scrollTo({ top: 0 });
-  }, [live.month, selection.page, selection.group, selection.query, listRef]);
+  const positionKey = inboxParams(live.month, selection).toString();
+  useLayoutEffect(() => {
+    if (data && page === selection.page && listRef.current)
+      listRef.current.scrollTop = positions.current.get(positionKey) ?? 0;
+  }, [data, page, selection.page, positionKey, listRef, positions]);
   return (
     <>
       <div className={styles.inboxMonth}>
@@ -162,7 +166,14 @@ export function Inbox({
           ))}
         </select>
       </div>
-      <div className={styles.inboxList} ref={listRef}>
+      <div
+        className={styles.inboxList}
+        ref={listRef}
+        onScroll={(event) => {
+          if (data && page === selection.page)
+            positions.current.set(positionKey, event.currentTarget.scrollTop);
+        }}
+      >
         <section id="nota-days" aria-label="Transaksi">
           {!data ? (
             <p className={styles.empty} role="status">

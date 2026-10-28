@@ -219,7 +219,12 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
           "inbox");
   const pushedPayee = useRef(false);
   const monthScreen = useRef<HTMLDivElement>(null);
+  const inboxPositions = useRef(new Map<string, number>());
   const { month } = live;
+
+  const resetInboxScroll = useCallback((month: string, selection: InboxSelection) => {
+    inboxPositions.current.delete(inboxParams(month, selection).toString());
+  }, []);
 
   const { sheet, dispatch, save } = useGroupSaves(live.setPayeeGroup);
   const [sheetOptions, setSheetOptions] = useState<SheetOptions>({});
@@ -245,6 +250,11 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
   const showMonth = useCallback(
     (next: string, nextGroup?: GroupId | null) => {
       if (!wide) {
+        resetInboxScroll(next, {
+          page: 1,
+          group: nextGroup === undefined ? group : nextGroup,
+          query: nextGroup === undefined ? query : "",
+        });
         go(
           phoneHref(
             "inbox",
@@ -257,7 +267,6 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
             base,
           ),
         );
-        monthScreen.current?.scrollTo({ top: 0 });
         return;
       }
       if (next !== month || tab !== "month" || payee !== null) go(tabHref("month", next, base));
@@ -265,15 +274,15 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
       if (nextGroup !== undefined) toDays();
       else monthScreen.current?.scrollTo({ top: 0 });
     },
-    [wide, group, query, month, tab, payee, base],
+    [wide, group, query, month, tab, payee, base, resetInboxScroll],
   );
 
   const selectMonth = useCallback(
     (next: string) => {
+      resetInboxScroll(next, { page: 1, group, query });
       go(phoneHref(phoneTab, next, { page: 1, group, query }, base));
-      monthScreen.current?.scrollTo({ top: 0 });
     },
-    [phoneTab, group, query, base],
+    [phoneTab, group, query, base, resetInboxScroll],
   );
 
   const changeInbox = useCallback(
@@ -293,12 +302,13 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
           next.page = 1;
           break;
       }
+      resetInboxScroll(month, next);
       go(
         phoneHref("inbox", month, next, base),
         change.kind === "query" || change.kind === "clamp-page",
       );
     },
-    [page, group, query, month, base],
+    [page, group, query, month, base, resetInboxScroll],
   );
 
   const showTab = useCallback(
@@ -381,7 +391,8 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
       setView,
       filter,
       showGroup: (group) => {
-        if (!wide)
+        if (!wide) {
+          resetInboxScroll(month, { page: 1, group, query: group === undefined ? query : "" });
           return go(
             phoneHref(
               "inbox",
@@ -390,6 +401,7 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
               base,
             ),
           );
+        }
         setFiltered(group === undefined ? undefined : { month, group });
         if (group !== undefined) toDays();
       },
@@ -416,6 +428,7 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
       month,
       base,
       query,
+      resetInboxScroll,
       showMonth,
       selectMonth,
       monthHref,
@@ -486,7 +499,13 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
         ) : wide ? (
           <Wide {...shell} />
         ) : (
-          <Phone {...shell} active={phoneTab} selection={selection} onChange={changeInbox} />
+          <Phone
+            {...shell}
+            active={phoneTab}
+            selection={selection}
+            onChange={changeInbox}
+            positions={inboxPositions}
+          />
         )}
         <div className={styles.notices}>
           {!sheet.open && (
@@ -606,10 +625,12 @@ function Phone({
   active,
   selection,
   onChange,
+  positions,
 }: ShellProps & {
   active: PhoneTab | "settings";
   selection: InboxSelection;
   onChange: (change: InboxChange) => void;
+  positions: RefObject<Map<string, number>>;
 }) {
   const { live } = useNota();
   const base = live.demo ? "/demo" : "";
@@ -627,7 +648,12 @@ function Phone({
           <main className={styles.inboxScreen}>
             <RecordControls />
             <h1 className={styles.srOnly}>Inbox</h1>
-            <Inbox selection={selection} onChange={onChange} listRef={monthScreen} />
+            <Inbox
+              selection={selection}
+              onChange={onChange}
+              listRef={monthScreen}
+              positions={positions}
+            />
           </main>
         ) : (
           <main className={styles.screen} data-feature={active}>
