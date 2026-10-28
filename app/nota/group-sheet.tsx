@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { Drawer } from "vaul";
 import { groups, type GroupId } from "../../domain/groups";
 import { netAmount } from "../money";
@@ -27,6 +27,9 @@ export function GroupSheet({
   const { wide, live } = useNota();
   const heading = useRef<HTMLHeadingElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
+  const historyStep = useRef<
+    { kind: "closed" } | { kind: "open"; id: string } | { kind: "closing" }
+  >({ kind: "closed" });
   const current = sheet.payees[sheet.index];
   const errors = sheet.errors.filter(({ request }) => sheet.requests.includes(request));
   const pending = sheet.pending.filter(({ request }) => sheet.requests.includes(request));
@@ -44,6 +47,47 @@ export function GroupSheet({
   useEffect(() => {
     if (sheet.open) heading.current?.focus();
   }, [sheet.open, sheet.index, payee?.name]);
+
+  const syncHistory = useEffectEvent((traversed: boolean) => {
+    const marker: unknown = window.history.state?.fudGroupSheet;
+    const step = historyStep.current;
+    if (traversed && step.kind === "open" && marker !== step.id) {
+      historyStep.current = { kind: "closed" };
+      onClose();
+      if (typeof marker === "string") {
+        historyStep.current = { kind: "closing" };
+        window.history.back();
+      }
+      return;
+    }
+    if (traversed && step.kind === "closing") historyStep.current = { kind: "closed" };
+    const current = historyStep.current;
+    if (current.kind === "closed") {
+      if (typeof marker === "string") {
+        historyStep.current = { kind: "closing" };
+        window.history.back();
+      } else if (sheet.open && !wide) {
+        const id = crypto.randomUUID();
+        historyStep.current = { kind: "open", id };
+        window.history.pushState({ fudGroupSheet: id }, "");
+      }
+    } else if (current.kind === "open" && (!sheet.open || wide)) {
+      if (marker === current.id) {
+        historyStep.current = { kind: "closing" };
+        window.history.back();
+      } else historyStep.current = { kind: "closed" };
+    }
+  });
+
+  useEffect(() => {
+    syncHistory(false);
+  }, [sheet.open, wide]);
+
+  useEffect(() => {
+    const traverse = () => syncHistory(true);
+    window.addEventListener("popstate", traverse);
+    return () => window.removeEventListener("popstate", traverse);
+  }, []);
 
   return (
     <Drawer.Root
@@ -64,7 +108,7 @@ export function GroupSheet({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            trigger.current?.focus();
+            trigger.current?.focus({ preventScroll: true });
           }}
         >
           {!wide && <Drawer.Handle className={styles.handle} />}
