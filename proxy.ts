@@ -1,6 +1,13 @@
 import { authkitProxy } from "@workos-inc/authkit-nextjs";
+import type { NextFetchEvent, NextRequest } from "next/server";
 
-export default authkitProxy({ eagerAuth: true });
+// Sign-in cookies are host-only, so each host must get WorkOS to return to itself.
+export default function proxy(request: NextRequest, event: NextFetchEvent) {
+  return authkitProxy({ eagerAuth: true, redirectUri: `${request.nextUrl.origin}/callback` })(
+    request,
+    event,
+  );
+}
 
 // The fictional demo never reads a session or contacts WorkOS.
 export const config = {

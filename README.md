@@ -63,7 +63,7 @@ Next remains on its current host. The Worker uses D1, Queues, and a five-minute 
 5. Set Worker secrets with `pnpm exec wrangler secret put NAME --env production`: `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REDIRECT_URI`, and `TOKEN_ENCRYPTION_KEY`. The redirect must use your Next origin and end in `/api/fud/gmail/callback`.
 6. Apply the database schema with `pnpm exec wrangler d1 migrations apply fud --env production --remote`.
 7. Run `pnpm exec wrangler deploy --env production --dry-run`, then `pnpm deploy:worker`.
-8. Set the Next host's server-only `FUD_API_URL` to the deployed Worker origin. Keep WorkOS settings on the Next host. Build Next with `pnpm build`.
+8. Set the Next host's server-only `FUD_API_URL` to the deployed Worker origin. Keep WorkOS settings on the Next host. Sign-in returns to `/callback` on the host that started it, so register that redirect URI in WorkOS for every host that serves Next. Build Next with `pnpm build`.
 
 The zero database id in the checked-in config is a local placeholder. No remote migration or deployment uses it as a real database.
 

@@ -1,8 +1,10 @@
+import { authkitProxy } from "@workos-inc/authkit-nextjs";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
+import { NextRequest, type NextFetchEvent } from "next/server";
 import { expect, test, vi } from "vitest";
-import { config } from "../proxy";
+import proxy, { config } from "../proxy";
 
-vi.mock("@workos-inc/authkit-nextjs", () => ({ authkitProxy: vi.fn() }));
+vi.mock("@workos-inc/authkit-nextjs", () => ({ authkitProxy: vi.fn(() => vi.fn()) }));
 
 test("public app images bypass AuthKit while private pages and similar paths stay protected", () => {
   const matches = (url: string) => unstable_doesMiddlewareMatch({ config, nextConfig: {}, url });
@@ -39,3 +41,14 @@ test("public app images bypass AuthKit while private pages and similar paths sta
   expect(publicPaths.filter(matches)).toEqual([]);
   expect(privatePaths.filter((path) => !matches(path))).toEqual([]);
 });
+
+test.each(["https://fud.example", "https://fud.monosodiums.test"])(
+  "login started on %s returns to the same host",
+  async (origin) => {
+    const request = new NextRequest(`${origin}/`);
+    await proxy(request, {} as NextFetchEvent);
+    expect(authkitProxy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ redirectUri: `${origin}/callback` }),
+    );
+  },
+);

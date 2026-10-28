@@ -39,7 +39,7 @@
     "production": {
       "name": "fud-api",
       "vars": {
-        "APP_ORIGIN": "https://fud-beta.vercel.app",
+        "APP_ORIGIN": "https://fud.monosodiums.com",
         "WORKOS_CLIENT_ID": "client_01JWWYFBHCE5D3N2HZETMTSXSK",
         "WORKOS_ISSUER": "https://api.workos.com/user_management/client_01JWWYFBHCE5D3N2HZETMTSXSK",
         "WORKOS_AUTHKIT_ORIGIN": "https://qualified-tranquility-43.authkit.app",
