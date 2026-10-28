@@ -33,6 +33,13 @@ beforeEach(() => {
     removeEventListener: vi.fn(),
   }));
   vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
     "ResizeObserver",
     class {
       observe() {}
@@ -188,14 +195,17 @@ test.each([
 ])(
   "Month answers with spending %i against usual %s",
   async (everydayMinor, normalMinor, answer) => {
-    await mount(liveData({ data: monthData({ everydayMinor, normalMinor }) }));
+    await mount(
+      liveData({ data: monthData({ everydayMinor, normalMinor }) }),
+      "/?month=2026-10&section=daily",
+    );
     expect(paragraphs()).toContain(answer);
   },
 );
 
 test("Groups Usual/Blocks switch persists to storage and the cookie, survives remount, and switches back", async () => {
   const live = liveData();
-  await mount(live);
+  await mount(live, "/?month=2026-10&section=categories");
   expect(
     container.querySelector('[role="radiogroup"][aria-label="Tampilan kategori"]'),
   ).not.toBeNull();
@@ -207,7 +217,7 @@ test("Groups Usual/Blocks switch persists to storage and the cookie, survives re
   expect(document.cookie).toContain("nota.view=blocks");
   await act(async () => root.unmount());
   root = createRoot(container);
-  await mount(live);
+  await mount(live, "/?month=2026-10&section=categories");
   expect(radio("Blok").getAttribute("aria-checked")).toBe("true");
   await click(radio("Kebiasaan"));
   expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
@@ -216,17 +226,17 @@ test("Groups Usual/Blocks switch persists to storage and the cookie, survives re
 });
 
 test("the server paints the cookie's Groups view, and an unknown stored view falls back to Usual", async () => {
-  window.history.replaceState(null, "", "/?month=2026-10");
+  window.history.replaceState(null, "", "/?month=2026-10&section=categories");
   const html = renderToString(createElement(Nota, { live: liveData(), initialView: "blocks" }));
   expect(html).toMatch(/aria-checked="true"[^>]*>(?:(?!<\/button>).)*Blok/);
   localStorage.setItem("nota.view", "bogus");
-  await mount(liveData());
+  await mount(liveData(), "/?month=2026-10&section=categories");
   expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
   expect(radio("Blok").getAttribute("aria-checked")).toBe("false");
 });
 
 test("arrow keys move the Groups switch and its focus", async () => {
-  await mount(liveData());
+  await mount(liveData(), "/?month=2026-10&section=categories");
   expect(radio("Kebiasaan").tabIndex).toBe(0);
   expect(radio("Blok").tabIndex).toBe(-1);
   radio("Kebiasaan").focus();
@@ -257,7 +267,7 @@ test("a refund-only Group keeps its row and its sign in both Groups views", asyn
       { group: "travel", amountMinor: -5_000_000, usualMinor: null },
     ],
   });
-  await mount(liveData({ data }));
+  await mount(liveData({ data }), "/?month=2026-10&section=categories");
   expect(text(button(/^Perjalanan/))).toContain("−Rp 50.000");
   await click(radio("Blok"));
   expect(paragraphs().join(" ")).not.toContain("Bagian dari Rp 50.000 pengeluaran");
@@ -271,7 +281,7 @@ test("a Big Payment refund reads as money back", async () => {
     bigMinor: -200_000_000,
     transactions: [{ ...first, big: true, direction: "credit", amountMinor: 200_000_000 }, second],
   });
-  await mount(liveData({ data }));
+  await mount(liveData({ data }), "/?month=2026-10&section=daily");
   const slip = [...container.querySelectorAll("section")].find(
     (section) => section.querySelector("h2")?.textContent === "Pembayaran besar",
   )!;
@@ -461,6 +471,11 @@ test("Emails lists each Parse Status and leads with the last email and failed co
     from: "Fictional Bank <bank@example.com>",
     receivedAt: now - 5 * 60_000,
   }));
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: media === "(min-width: 900px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   await mount(liveData({ now, emails, latestEmailAt: now - 5 * 60_000 }), "/emails");
   expect(paragraphs()).toContain("Email terakhir 5 menit lalu. 1 gagal dibaca.");
   const rows = [...container.querySelectorAll("li")].map(text);
@@ -575,4 +590,230 @@ test("AI access starts with reads, saves explicit permission changes, and report
     "Kategori sudah berubah",
   );
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
+});
+
+test("Inbox pages tracking order inside the payment month without changing Spent or losing filtered rows", async () => {
+  const template = monthData().transactions[0];
+  const transactions = Array.from({ length: 45 }, (_, index) => ({
+    ...template,
+    _id: `entry-${String(index).padStart(2, "0")}`,
+    counterparty: `Fictional entry ${index}`,
+    trip: undefined,
+    occurredAt: Date.parse("2026-10-01T00:00:00+07:00") + index * 3_600_000,
+    _creationTime: Date.parse("2026-10-31T17:00:00Z") - Math.max(0, index - 1) * 60_000,
+    group: index % 2 === 0 ? ("food" as const) : null,
+  })).reverse();
+  const live = liveData({ data: monthData({ transactions }) });
+  const render = () => act(async () => root.render(createElement(Nota, { live })));
+  const ids = () =>
+    [...container.querySelectorAll('[aria-label="Transaksi"] button')].map((row) => row.id);
+  const total = () => text(container.querySelector('[aria-label="Pengeluaran sebulan"]')!);
+  const replace = vi.spyOn(window.history, "replaceState");
+  await mount(live);
+  expect(ids()).toEqual(
+    Array.from({ length: 20 }, (_, index) => `nota-entry-${String(index).padStart(2, "0")}`),
+  );
+  expect([...container.querySelectorAll('[aria-label="Transaksi"] h2')].map(text)).toEqual([
+    "1 November 2026",
+    "31 Oktober 2026",
+  ]);
+  expect(text(document.getElementById("nota-entry-00")!)).toContain("1 Okt 2026 · 00:00");
+  expect(total()).toBe("Rp 600.000");
+  expect(button("Previous").disabled).toBe(true);
+  await click(button("Next"));
+  await render();
+  expect(ids()[0]).toBe("nota-entry-20");
+  expect(ids()).toHaveLength(20);
+  expect([...container.querySelectorAll('[aria-label="Transaksi"] h2')].map(text)).toEqual([
+    "31 Oktober 2026",
+  ]);
+  await click(button("Next"));
+  await render();
+  expect(ids()).toHaveLength(5);
+  expect(button("Next").disabled).toBe(true);
+  expect(total()).toBe("Rp 600.000");
+
+  const filter = container.querySelector<HTMLSelectElement>('[aria-label="Kategori transaksi"]')!;
+  await act(async () => {
+    filter.value = "food";
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await render();
+  expect(window.location.search).toBe("?month=2026-10&group=food");
+  expect(ids()).toHaveLength(20);
+  await click(button("Next"));
+  await render();
+  expect(ids()).toEqual(["nota-entry-40", "nota-entry-42", "nota-entry-44"]);
+  expect(total()).toBe("Rp 600.000");
+
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  replace.mockClear();
+  await act(async () => {
+    setter.call(search, "entry 44");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await render();
+  expect(replace).toHaveBeenCalled();
+  expect(window.location.search).toBe("?month=2026-10&group=food&q=entry+44");
+  expect(ids()).toEqual(["nota-entry-44"]);
+  expect(total()).toBe("Rp 600.000");
+
+  await mount(live, "/trends?month=2026-10&group=food&q=absent");
+  live.unseen = new Set(["entry-44"]);
+  await render();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  await click(button("Lihat"));
+  await render();
+  await act(async () => {
+    await new Promise(requestAnimationFrame);
+  });
+  expect(window.location.search).toBe("?month=2026-10&page=3");
+  expect(document.getElementById("nota-entry-44")?.scrollIntoView).toHaveBeenCalledWith({
+    block: "center",
+    behavior: "smooth",
+  });
+  live.unseen = new Set();
+  live.data = undefined;
+  await render();
+  expect(window.location.search).toContain("page=3");
+  live.data = monthData({ transactions: transactions.slice(0, 1) });
+  replace.mockClear();
+  await render();
+  expect(window.location.search).toBe("?month=2026-10");
+  expect(replace).toHaveBeenCalled();
+  await render();
+  expect(ids()).toHaveLength(1);
+  expect(button("Previous").disabled).toBe(true);
+  expect(button("Next").disabled).toBe(true);
+  await mount(live, "/?month=2026-10&page=9007199254740992&group=unknown");
+  expect(ids()).toHaveLength(1);
+  expect(
+    container.querySelector<HTMLSelectElement>('[aria-label="Kategori transaksi"]')?.value,
+  ).toBe("all");
+});
+
+test("phone destinations keep Inbox selection, category entry clears search, and Payee Back returns through native history", async () => {
+  const live = liveData({
+    data: monthData({
+      transactions: Array.from({ length: 45 }, (_, index) => ({
+        ...monthData().transactions[0],
+        counterparty: "GRAB* A-FIXTURE",
+        _id: `nav-${index}`,
+      })),
+      groups: [{ group: "food", amountMinor: 60_000_000, count: 2 }],
+      against: [{ group: "food", amountMinor: 60_000_000, usualMinor: 40_000_000 }],
+    }),
+  });
+  const render = () => act(async () => root.render(createElement(Nota, { live })));
+  const link = (name: string) =>
+    [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Navigasi Fud"] a')].find(
+      (item) => text(item) === name,
+    )!;
+  await mount(live, "/?month=2026-10&page=2&q=Grab&group=ungrouped");
+  expect([...container.querySelectorAll('nav[aria-label="Navigasi Fud"] a')].map(text)).toEqual([
+    "Inbox",
+    "Harian",
+    "Kategori",
+    "Rutin",
+    "Tren",
+  ]);
+  for (const name of ["Harian", "Kategori", "Rutin", "Tren", "Inbox"]) {
+    const destination = link(name);
+    expect(destination.href).toContain("page=2&group=ungrouped&q=Grab");
+    const url = window.location.href;
+    const modified = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+    await act(async () => destination.dispatchEvent(modified));
+    expect(modified.defaultPrevented).toBe(false);
+    window.history.replaceState(null, "", url);
+    await click(destination);
+    await render();
+    expect(link(name).getAttribute("aria-current")).toBe("page");
+    expect(container.querySelector('img[src*="mascot-hug-v1.png"]')).not.toBeNull();
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+  }
+  await click(link("Kategori"));
+  await render();
+  await click(button(/^Makan & minum/));
+  await render();
+  expect(window.location.search).toBe("?month=2026-10&group=food");
+  expect(link("Inbox").getAttribute("aria-current")).toBe("page");
+
+  live.data = monthData();
+  await mount(live, "/?month=2026-10&q=Grab");
+  const historyBack = vi.spyOn(window.history, "back");
+  await click(button(/Lantern Gate → Maple Court/));
+  await render();
+  expect(window.location.pathname).toBe("/payee");
+  expect(window.location.search).toContain("q=Grab");
+  expect(
+    container.querySelector('[aria-label="Transaksi penerima"] h2 a')?.getAttribute("href"),
+  ).toContain("q=Grab");
+  await click(button("Kembali"));
+  expect(historyBack).toHaveBeenCalledOnce();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await render();
+  expect(window.location.search).toBe("?month=2026-10&q=Grab");
+  const settings = container.querySelector<HTMLAnchorElement>('a[aria-label="Pengaturan"]')!;
+  expect(settings.getAttribute("href")).toBe("/settings?month=2026-10&q=Grab");
+  await click(settings);
+  await render();
+  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
+});
+
+test("Rutin retains past-month payments and end confirmation while desktop keeps its rail and full payment-date list", async () => {
+  const payment = {
+    name: "FICTIONAL RENT",
+    counterparty: "Fictional rent",
+    currency: "IDR",
+    amountMinor: 200_000_000,
+    group: "rent" as const,
+    lastPaidAt: Date.parse("2026-09-02T12:00:00+07:00"),
+    nextDate: "2026-10-02",
+  };
+  const live = liveData({ month: "2026-09", data: monthData({ repeating: [payment] }) });
+  await mount(live, "/?month=2026-09&section=repeating&page=2&group=food&q=rent");
+  expect(text(container)).toContain("Rp 2.000.000/bulan");
+  await click(button("Akhiri pembayaran rutin ke Fictional rent dalam IDR"));
+  expect(live.endRepeatingPayment).not.toHaveBeenCalled();
+  await click(button("Konfirmasi: akhiri pembayaran rutin ke Fictional rent dalam IDR"));
+  expect(live.endRepeatingPayment).toHaveBeenCalledExactlyOnceWith({
+    counterparty: payment.counterparty,
+    currency: payment.currency,
+    lastPaidAt: payment.lastPaidAt,
+  });
+  const selector = container.querySelector<HTMLSelectElement>('[aria-label="Bulan transaksi"]')!;
+  await act(async () => {
+    selector.value = "2026-08";
+    selector.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(window.location.search).toBe("?month=2026-08&group=food&q=rent&section=repeating");
+  await mount(liveData(), "/?month=2026-10&section=repeating");
+  expect(text(container)).toContain("Belum ada pembayaran rutin bulan ini.");
+
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: media === "(min-width: 900px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const rows = Array.from({ length: 25 }, (_, index) => ({
+    ...monthData().transactions[0],
+    _id: `desktop-${index}`,
+  }));
+  await mount(liveData({ data: monthData({ transactions: rows }) }));
+  expect([...container.querySelectorAll('nav[aria-label="Navigasi Fud"] > a')].map(text)).toEqual([
+    "Bulan",
+    "Tren",
+    "Email",
+    "Atur Fud",
+  ]);
+  expect(container.querySelectorAll('[aria-label="Transaksi"] button')).toHaveLength(25);
+  expect(container.querySelector('[aria-label="Halaman transaksi"]')).toBeNull();
+  expect(text(container.querySelector('[aria-label="Transaksi"] h2')!)).toContain("2 Okt");
+  await mount(liveData(), "/emails");
+  expect(container.querySelector("h1")?.textContent).toBe("Email");
 });

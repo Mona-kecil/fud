@@ -117,13 +117,16 @@ function PreferencesForm({
 export function Settings(
   props: { onboarding: true; onDone: () => void } | { onboarding?: false; onStart: () => void },
 ) {
-  const { live } = useNota();
+  const { live, wide } = useNota();
   const [step, setStep] = useState<"preferences" | "connect">("preferences");
   if (!live.preferences || !live.setPreferences)
     return (
-      <p className={styles.lead} role="status">
-        Memuat pengaturan…
-      </p>
+      <>
+        <h1 className={styles.screenTitle}>Pengaturan</h1>
+        <p className={styles.lead} role="status">
+          Memuat pengaturan…
+        </p>
+      </>
     );
   if (props.onboarding && step === "connect")
     return (
@@ -169,6 +172,7 @@ export function Settings(
       />
       {!props.onboarding && (
         <>
+          {!wide && <GmailControl />}
           <section className={styles.settingsSection}>
             <h2 className={styles.slipTitle}>Notifikasi</h2>
             {live.demo ? (
@@ -182,6 +186,11 @@ export function Settings(
           {!live.demo && <AiControl />}
           {live.demo ? (
             <div className={styles.settingsActions}>
+              {!wide && (
+                <button className={styles.button} data-quiet="" onClick={live.demo.reset}>
+                  Atur ulang demo
+                </button>
+              )}
               <button className={styles.button} data-quiet="" onClick={props.onStart}>
                 Coba pengenalan
               </button>

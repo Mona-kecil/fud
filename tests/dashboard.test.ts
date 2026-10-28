@@ -117,8 +117,7 @@ test("tab changes and revisited months reuse data while Refresh and Group change
   const dashboardCalls = () =>
     fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"));
   const gmailCalls = () => fetch.mock.calls.filter(([path]) => path === "/api/fud/gmail");
-  const summary = () =>
-    container.querySelector('[aria-label="Ringkasan pengeluaran"]')?.textContent;
+  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
 
   await mount();
   await mount(Dashboard, "/trends?month=2026-08");
@@ -146,6 +145,7 @@ test("tab changes and revisited months reuse data while Refresh and Group change
   expect(dashboardCalls()).toHaveLength(4);
   expect(summary()?.replace(/\s/g, "")).toContain("Rp700.000");
 
+  await mount(Dashboard, window.location.pathname + window.location.search + "&section=categories");
   await click(button("Pilih Transportasi"));
   expect(dashboardCalls()).toHaveLength(5);
   await mount();
@@ -170,12 +170,12 @@ test("a Group save that settles after month navigation refreshes the active mont
     return saved ? reload.promise : Response.json(response(month));
   });
   vi.stubGlobal("fetch", fetch);
-  const summary = () =>
-    container.querySelector('[aria-label="Ringkasan pengeluaran"]')?.textContent;
+  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
   const dashboardCalls = () =>
     fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"));
 
   await mount();
+  await mount(Dashboard, window.location.pathname + window.location.search + "&section=categories");
   await click(button("Pilih Transportasi"));
   await mount(Dashboard, "/?month=2026-09");
   const september = summary();
@@ -210,21 +210,19 @@ test("an Owner change discards the previous Owner's cached record before the nex
   vi.stubGlobal("fetch", fetch);
   const first = await OwnerPage();
   await act(async () => root.render(first));
-  expect(container.querySelector('[aria-label="Ringkasan pengeluaran"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')).not.toBeNull();
 
   next = true;
   mocks.withAuth.mockResolvedValue({ user: { id: "owner-second" } });
   const second = await OwnerPage();
   await act(async () => root.render(second));
-  expect(container.querySelector('[aria-label="Ringkasan pengeluaran"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent).toBe("…");
   expect(container.textContent).toContain("Memuat bulan ini");
   await act(async () =>
     nextOwner.resolve(Response.json({ ...record(), data: monthData({ spentMinor: 90_000_000 }) })),
   );
   expect(
-    container
-      .querySelector('[aria-label="Ringkasan pengeluaran"]')
-      ?.textContent?.replace(/\s/g, ""),
+    container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent?.replace(/\s/g, ""),
   ).toContain("Rp900.000");
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"))).toHaveLength(
     2,
@@ -281,8 +279,9 @@ test("Gmail consent starts with no sources and sends only selected sources and h
   });
   vi.stubGlobal("fetch", fetch);
   await mount(Dashboard, "/emails");
+  const gmailForm = button("Sambungkan Gmail").closest("form")!;
   expect(
-    [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every(
+    [...gmailForm.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every(
       (input) => !input.checked,
     ),
   ).toBe(true);
@@ -290,13 +289,11 @@ test("Gmail consent starts with no sources and sends only selected sources and h
     "30",
   );
   expect(button("Sambungkan Gmail").disabled).toBe(true);
-  const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const checkbox = gmailForm.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   await click(checkbox);
   await click(container.querySelector<HTMLInputElement>('input[value="365"]')!);
   await act(async () =>
-    container
-      .querySelector("form")!
-      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    gmailForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
   expect(fetch).toHaveBeenCalledWith(
     "/api/fud/gmail/connect",
@@ -313,9 +310,7 @@ test("Gmail consent starts with no sources and sends only selected sources and h
     Response.json({ url: "https://evil.example/?token=private" }),
   );
   await act(async () =>
-    container
-      .querySelector("form")!
-      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    gmailForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
   expect(assign).toHaveBeenCalledTimes(1);
   expect(container.textContent).toContain("Permintaan Gmail belum selesai");
@@ -346,6 +341,9 @@ test("Gmail errors stay private and failed Google revocation still leaves Fud di
   });
   vi.stubGlobal("fetch", fetch);
   await mount(Dashboard, "/emails?gmail=error");
+  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
+  expect(container.textContent).toContain("izin baca seluruh kotak surat");
+  expect(container.textContent).toContain("Isi email dibuang setelah diproses, tidak disimpan");
   expect(container.textContent).not.toContain("raw private");
   await click(button("Impor sekarang"));
   expect(container.textContent).not.toContain("raw private");
@@ -360,8 +358,9 @@ test("demo edits survive reload, Reset restores samples, and navigation never ca
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   await mount(Demo, "/demo");
-  expect(container.textContent).toContain("data contoh");
+  expect(container.querySelector("h1")?.textContent).toBe("Inbox");
   expect(container.textContent).toContain("Lantern Gate → Maple Court");
+  await mount(Demo, "/demo?section=categories");
   await click(button("Pilih Makan & minum"));
   expect(sessionStorage.getItem("fud.demo.v1")).toContain('"NASI BLOSSOM","food"');
   await act(async () => root.unmount());
@@ -373,11 +372,11 @@ test("demo edits survive reload, Reset restores samples, and navigation never ca
   await mount(Demo, "/demo/trends?month=2026-08");
   expect(container.querySelector("h1")?.textContent).toBe("Tren");
   await mount(Demo, "/demo/emails");
-  expect(container.querySelector('button[type="submit"]')).toBeNull();
+  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
   expect(container.querySelector('a[href="/sign-out"]')).toBeNull();
   await click(button("Atur ulang demo"));
   expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
-  await mount(Demo, "/demo");
+  await mount(Demo, "/demo?section=categories");
   expect(button("Pilih Makan & minum")).toBeDefined();
   expect(fetch).not.toHaveBeenCalled();
   expect(mocks.withAuth).not.toHaveBeenCalled();
@@ -438,7 +437,7 @@ test("first-use setup saves selected Groups and exact rupiah cents, offers Gmail
   expect(container.textContent).toContain("izin baca seluruh kotak surat");
   expect(button("Sambungkan Gmail").disabled).toBe(true);
   await click(button("Lewati, buka Fud"));
-  expect(container.textContent).toContain("Total pengeluaran");
+  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')).not.toBeNull();
   await mount(Dashboard, "/settings");
   expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
   expect(container.querySelector<HTMLInputElement>("#big-threshold")?.value).toBe("1.250.000,5");
@@ -456,7 +455,7 @@ test("first-use setup saves selected Groups and exact rupiah cents, offers Gmail
 test("demo preference edits recompute Month, Trends and Payee without hiding history, and Reset restores persisted defaults", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  await mount(Demo, "/demo");
+  await mount(Demo, "/demo?section=daily");
   const total = container.querySelector('[aria-label="Ringkasan pengeluaran"]')?.textContent;
   await mount(Demo, "/demo/settings");
   await setAmount("1.000");
@@ -471,7 +470,7 @@ test("demo preference edits recompute Month, Trends and Payee without hiding his
   });
   await act(async () => root.unmount());
   root = createRoot(container);
-  await mount(Demo, "/demo");
+  await mount(Demo, "/demo?section=daily");
   const summary = container.querySelector('[aria-label="Ringkasan pengeluaran"]')!;
   expect(summary.textContent).toContain("HarianRp 0");
   expect(summary.textContent).toContain("Rp 3.197.000");
@@ -507,7 +506,7 @@ test("demo preference edits recompute Month, Trends and Payee without hiding his
   expect(container.textContent).toContain("Demo memakai transaksi contoh");
   await click(button("Buka demo"));
   await mount(Demo, window.location.pathname + window.location.search);
-  expect(container.textContent).toContain("Pengeluaran bulan ini");
+  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')).not.toBeNull();
   expect(container.querySelector('a[href="/demo/settings?month=2026-10"]')).not.toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -713,4 +712,26 @@ test("notification enable and disable preserve subscription payloads and only re
   expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
   expect(button("Aktifkan notifikasi")).toBeDefined();
   expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
+});
+
+test("Demo keeps October-tracked backfill in its September payment month after reload", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  await mount(Demo, "/demo?month=2026-09");
+  const rows = container.querySelector('[aria-label="Transaksi"]')!;
+  expect(rows.querySelector("h2")?.textContent).toBe("23 Oktober 2026");
+  expect(rows.querySelector("button")?.textContent).toContain("Lantern House Rent");
+  expect(rows.querySelector("button time")?.textContent).toContain("2 Sep 2026");
+  expect(rows.querySelectorAll("button")).toHaveLength(10);
+  const before = rows.textContent;
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await mount(Demo, "/demo?month=2026-09");
+  expect(container.querySelector('[aria-label="Transaksi"]')?.textContent).toBe(before);
+  await mount(Demo, "/demo?month=2026-10");
+  expect(container.querySelector('[aria-label="Transaksi"] h2')?.textContent).toBe(
+    "22 Oktober 2026",
+  );
+  expect(container.querySelectorAll('[aria-label="Transaksi"] button')).toHaveLength(10);
+  expect(fetch).not.toHaveBeenCalled();
 });

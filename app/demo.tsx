@@ -74,7 +74,9 @@ const transactions = Array.from({ length: 7 }, (_, offset) => {
   const month = shiftMonth(currentMonth, offset - 6);
   return samplePayees.map((payee, index) => ({
     _id: `demo-${month}-${index}`,
-    _creationTime: 0,
+    _creationTime: Date.parse(
+      `${index === 0 && offset < 6 ? currentMonth : month}-${String(index === 0 && offset < 6 ? 23 : payee.day).padStart(2, "0")}T12:05:00+07:00`,
+    ),
     emailId: `demo-email-${month}-${index}`,
     parserId: "demo",
     counterparty: payee.name,

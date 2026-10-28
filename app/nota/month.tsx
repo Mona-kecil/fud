@@ -267,9 +267,9 @@ function EndButton({ payment }: { payment: RepeatingPayment }) {
 }
 
 export function RepeatingSlip() {
-  const { live, openPayee } = useNota();
+  const { live, wide, openPayee } = useNota();
   const { repeating } = useMonth();
-  if (live.month !== live.currentMonth || repeating.length === 0) return null;
+  if (wide && (live.month !== live.currentMonth || repeating.length === 0)) return null;
   const monthly = repeating.reduce(
     (sum, { currency, amountMinor }) => sum + (currency === "IDR" ? amountMinor : 0),
     0,
@@ -277,13 +277,16 @@ export function RepeatingSlip() {
   return (
     <Slip>
       <SlipHead title="Pembayaran rutin" meta={`${formatUnsignedAmount(monthly)}/bulan`} />
+      {repeating.length === 0 && (
+        <p className={styles.empty}>Belum ada pembayaran rutin bulan ini.</p>
+      )}
       {repeating.map((payment) => {
         const days = daysUntil(live.today, payment.nextDate);
         const soon = days >= 0 && days <= 7;
         return (
           <div
             key={`${payment.name}-${payment.currency}`}
-            className={styles.line}
+            className={cx(styles.line, styles.repeatingRow)}
             style={{ alignItems: "center" }}
           >
             <button
@@ -416,8 +419,8 @@ export function Days() {
   );
 }
 
-function TransactionRow({ transaction }: { transaction: MonthTransaction }) {
-  const { live, openPayee } = useNota();
+export function TransactionRow({ transaction }: { transaction: MonthTransaction }) {
+  const { live, wide, openPayee } = useNota();
   const unseen = live.unseen.has(transaction._id);
   const ref = useRef<HTMLButtonElement>(null);
   const { markSeen } = live;
@@ -453,12 +456,14 @@ function TransactionRow({ transaction }: { transaction: MonthTransaction }) {
         openPayee(payeeKey(transaction.counterparty));
       }}
     >
-      <time
-        className={cx(styles.time, styles.num)}
-        dateTime={new Date(transaction.occurredAt).toISOString()}
-      >
-        {clock(transaction.occurredAt)}
-      </time>
+      {wide && (
+        <time
+          className={cx(styles.time, styles.num)}
+          dateTime={new Date(transaction.occurredAt).toISOString()}
+        >
+          {clock(transaction.occurredAt)}
+        </time>
+      )}
       <span className={styles.rowText}>
         <span className={styles.line}>
           <span className={styles.name}>
@@ -472,6 +477,20 @@ function TransactionRow({ transaction }: { transaction: MonthTransaction }) {
           </span>
         </span>
         <span className={styles.rowSub}>
+          {!wide && (
+            <>
+              <time dateTime={new Date(transaction.occurredAt).toISOString()}>
+                {new Intl.DateTimeFormat("id-ID", {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  timeZone: "Asia/Jakarta",
+                }).format(transaction.occurredAt)}{" "}
+                · {clock(transaction.occurredAt)}
+              </time>{" "}
+              ·{" "}
+            </>
+          )}
           <Dot group={transaction.group} />
           {groupLabel(transaction.group)}
           {credit ? " · pengembalian dana" : ""}

@@ -22,7 +22,6 @@ import {
   emptySheet,
   payeeKey,
   sheetReducer,
-  shiftMonth,
   transactionName,
   type GroupSave,
   type RepeatingPaymentEnd,
@@ -39,7 +38,26 @@ import {
 import { Emails } from "./emails";
 import { GroupSheet } from "./group-sheet";
 import { usePreference, useWide } from "./hooks";
-import { ChevronLeft, CloseIcon, MailIcon, ReceiptIcon, TrendsIcon, SettingsIcon } from "./icons";
+import {
+  ChevronLeft,
+  CloseIcon,
+  MailIcon,
+  ReceiptIcon,
+  TrendsIcon,
+  SettingsIcon,
+  DailyIcon,
+  RepeatIcon,
+  CategoryIcon,
+} from "./icons";
+import {
+  Inbox,
+  MonthSelect,
+  inboxParams,
+  inboxPageForTransaction,
+  readInboxSelection,
+  type InboxChange,
+  type InboxSelection,
+} from "./inbox";
 import {
   Answer,
   BigSlip,
@@ -63,6 +81,28 @@ const tabs: { id: Tab; label: string; path: string; Icon: () => ReactNode }[] = 
   { id: "settings", label: "Atur Fud", path: "/settings", Icon: SettingsIcon },
 ];
 
+const phoneTabs = [
+  { id: "inbox", label: "Inbox", path: "/", section: "", Icon: ReceiptIcon },
+  { id: "daily", label: "Harian", path: "/", section: "daily", Icon: DailyIcon },
+  { id: "categories", label: "Kategori", path: "/", section: "categories", Icon: CategoryIcon },
+  { id: "repeating", label: "Rutin", path: "/", section: "repeating", Icon: RepeatIcon },
+  { id: "trends", label: "Tren", path: "/trends", section: "", Icon: TrendsIcon },
+] as const;
+type PhoneTab = (typeof phoneTabs)[number]["id"];
+
+function phoneHref(
+  id: PhoneTab | "settings",
+  month: string,
+  selection: InboxSelection,
+  base: string,
+) {
+  const destination = phoneTabs.find((tab) => tab.id === id);
+  const path = destination?.path ?? "/settings";
+  const params = inboxParams(month, selection);
+  if (destination?.section) params.set("section", destination.section);
+  return `${base && path === "/" ? base : base + path}?${params}`;
+}
+
 const drawer = [0.32, 0.72, 0, 1] as const;
 
 const tabAt = (pathname: string) => tabs.find(({ path }) => path === pathname)?.id ?? null;
@@ -81,7 +121,8 @@ function go(url: string, replace = false) {
 /** A link that navigates in place, yet keeps a real href for new tabs and tests. */
 function inPlace(onNavigate: () => void) {
   return (event: MouseEvent) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+      return;
     event.preventDefault();
     onNavigate();
   };
@@ -166,7 +207,16 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
   if (routeTab !== null && routeTab !== under) setUnder(routeTab);
   const tab = routeTab ?? under;
   const [filtered, setFiltered] = useState<{ month: string; group: GroupId | null }>();
-  const filter = filtered?.month === live.month ? filtered.group : undefined;
+  const selection = readInboxSelection(params);
+  const { page, group, query } = selection;
+  const filter = wide ? (filtered?.month === live.month ? filtered.group : undefined) : group;
+  const phoneTab =
+    tab === "trends"
+      ? "trends"
+      : tab === "settings" || tab === "emails"
+        ? "settings"
+        : (phoneTabs.find((item) => item.section && item.section === params.get("section"))?.id ??
+          "inbox");
   const pushedPayee = useRef(false);
   const monthScreen = useRef<HTMLDivElement>(null);
   const { month } = live;
@@ -184,15 +234,71 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
       document.getElementById("nota-days")?.scrollIntoView({ block: "start", behavior: "smooth" }),
     );
 
+  const monthHref = useCallback(
+    (next: string) =>
+      wide
+        ? tabHref("month", next, base)
+        : phoneHref("inbox", next, { page: 1, group, query }, base),
+    [wide, base, group, query],
+  );
+
   const showMonth = useCallback(
-    (next: string, group?: GroupId | null) => {
+    (next: string, nextGroup?: GroupId | null) => {
+      if (!wide) {
+        go(
+          phoneHref(
+            "inbox",
+            next,
+            {
+              page: 1,
+              group: nextGroup === undefined ? group : nextGroup,
+              query: nextGroup === undefined ? query : "",
+            },
+            base,
+          ),
+        );
+        monthScreen.current?.scrollTo({ top: 0 });
+        return;
+      }
       if (next !== month || tab !== "month" || payee !== null) go(tabHref("month", next, base));
-      setFiltered(group === undefined ? undefined : { month: next, group });
-      // A Group from Trends lands on its Transactions, so the list is the answer.
-      if (group !== undefined) toDays();
+      setFiltered(nextGroup === undefined ? undefined : { month: next, group: nextGroup });
+      if (nextGroup !== undefined) toDays();
       else monthScreen.current?.scrollTo({ top: 0 });
     },
-    [month, tab, payee, base],
+    [wide, group, query, month, tab, payee, base],
+  );
+
+  const selectMonth = useCallback(
+    (next: string) => {
+      go(phoneHref(phoneTab, next, { page: 1, group, query }, base));
+      monthScreen.current?.scrollTo({ top: 0 });
+    },
+    [phoneTab, group, query, base],
+  );
+
+  const changeInbox = useCallback(
+    (change: InboxChange) => {
+      const next = { page, group, query };
+      switch (change.kind) {
+        case "page":
+        case "clamp-page":
+          next.page = change.page;
+          break;
+        case "group":
+          next.group = change.group;
+          next.page = 1;
+          break;
+        case "query":
+          next.query = change.query;
+          next.page = 1;
+          break;
+      }
+      go(
+        phoneHref("inbox", month, next, base),
+        change.kind === "query" || change.kind === "clamp-page",
+      );
+    },
+    [page, group, query, month, base],
   );
 
   const showTab = useCallback(
@@ -201,40 +307,70 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
         if (next === "month") monthScreen.current?.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
-      go(tabHref(next, month, base));
+      go(
+        wide
+          ? tabHref(next, month, base)
+          : phoneHref(
+              next === "month" ? "inbox" : next === "emails" ? "settings" : next,
+              month,
+              { page, group, query },
+              base,
+            ),
+      );
     },
-    [tab, payee, month, base],
+    [tab, payee, month, base, wide, page, group, query],
   );
 
   const openPayee = useCallback(
     (name: string) => {
-      const url = `${base}/payee?name=${encodeURIComponent(name)}&month=${month}`;
-      // Payee to Payee swaps in place, so Back still returns to the tab.
+      const params = wide
+        ? new URLSearchParams({ month })
+        : inboxParams(month, { page, group, query });
+      if (!wide && tab === "month" && phoneTab !== "inbox") params.set("section", phoneTab);
+      params.set("name", name);
+      const url = `${base}/payee?${params}`;
       if (payee !== null) return go(url, true);
       pushedPayee.current = true;
       go(url);
     },
-    [month, payee, base],
+    [month, payee, base, wide, page, group, query, tab, phoneTab],
   );
 
   const closePayee = useCallback(() => {
     if (pushedPayee.current) window.history.back();
-    else go(tabHref(tab, month, base), true);
-  }, [tab, month, base]);
+    else
+      go(
+        wide ? tabHref(tab, month, base) : phoneHref("inbox", month, { page, group, query }, base),
+        true,
+      );
+  }, [tab, month, base, wide, page, group, query]);
 
+  const [targetTransaction, setTargetTransaction] = useState<string | null>(null);
   const showTransaction = useCallback(
     (id: string) => {
-      if (tab !== "month" || payee !== null) go(tabHref("month", month, base));
-      setFiltered(undefined);
-      // The row mounts with the screen, so wait a frame before scrolling to it.
-      requestAnimationFrame(() =>
-        document
-          .getElementById(`nota-${id}`)
-          ?.scrollIntoView({ block: "center", behavior: "smooth" }),
-      );
+      if (!wide) {
+        const page = inboxPageForTransaction({ transactions: live.data?.transactions ?? [], id });
+        if (page === null) return;
+        go(phoneHref("inbox", month, { page, group: undefined, query: "" }, base));
+      } else {
+        if (tab !== "month" || payee !== null) go(tabHref("month", month, base));
+        setFiltered(undefined);
+      }
+      setTargetTransaction(id);
     },
-    [tab, payee, month, base],
+    [wide, live.data, tab, payee, month, base],
   );
+  useEffect(() => {
+    if (!targetTransaction || payee !== null) return;
+    const frame = requestAnimationFrame(() => {
+      const row = document.getElementById(`nota-${targetTransaction}`);
+      if (row) {
+        row.scrollIntoView({ block: "center", behavior: "smooth" });
+        setTargetTransaction(null);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [targetTransaction, payee, routePath, page, group, query, phoneTab, live.data]);
 
   const nota = useMemo<NotaState>(
     () => ({
@@ -245,10 +381,21 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
       setView,
       filter,
       showGroup: (group) => {
+        if (!wide)
+          return go(
+            phoneHref(
+              "inbox",
+              month,
+              { page: 1, group, query: group === undefined ? query : "" },
+              base,
+            ),
+          );
         setFiltered(group === undefined ? undefined : { month, group });
         if (group !== undefined) toDays();
       },
       showMonth,
+      selectMonth,
+      monthHref,
       showTab,
       openPayee,
       chooseGroups: (payees, options = {}) => {
@@ -267,7 +414,11 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
       setView,
       filter,
       month,
+      base,
+      query,
       showMonth,
+      selectMonth,
+      monthHref,
       showTab,
       openPayee,
       dispatch,
@@ -323,7 +474,7 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
       <div className={`${styles.theme} ${styles.root}`}>
         {onboarding ? (
           <main className={styles.onboarding}>
-            <p className={styles.wordmark}>fud</p>
+            {wide ? <p className={styles.wordmark}>fud</p> : <Brand />}
             <Settings
               onboarding
               onDone={() => {
@@ -335,7 +486,7 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
         ) : wide ? (
           <Wide {...shell} />
         ) : (
-          <Phone {...shell} />
+          <Phone {...shell} active={phoneTab} selection={selection} onChange={changeInbox} />
         )}
         <div className={styles.notices}>
           {!sheet.open && (
@@ -387,32 +538,6 @@ type ShellProps = {
   monthScreen: RefObject<HTMLDivElement | null>;
 };
 
-function MonthSwipe({ children }: { children: ReactNode }) {
-  const { live, showMonth } = useNota();
-  const earliest = live.data?.earliestMonth ?? null;
-  const onDragEnd = (_: unknown, info: PanInfo) => {
-    const swipe = Math.abs(info.offset.x) > 80 || Math.abs(info.velocity.x) > 500;
-    if (!swipe) return;
-    // Pulling right opens the earlier month.
-    const back = info.offset.x > 0;
-    const next = shiftMonth(live.month, back ? -1 : 1);
-    if (back ? earliest !== null && next >= earliest : next <= live.currentMonth) showMonth(next);
-  };
-  return (
-    <motion.div
-      drag="x"
-      dragDirectionLock
-      dragConstraints={{ left: 0, right: 0 }}
-      dragElastic={0.18}
-      dragSnapToOrigin
-      onDragEnd={onDragEnd}
-      style={{ touchAction: "pan-y" }}
-    >
-      {children}
-    </motion.div>
-  );
-}
-
 function MonthStatus() {
   const { live } = useNota();
   if (live.data === null)
@@ -424,27 +549,29 @@ function MonthStatus() {
   );
 }
 
-function MonthPhone() {
+function MonthPhone({ active }: { active: PhoneTab }) {
   const { live } = useNota();
   return (
     <>
-      <MonthSwipe>
-        <MonthBar />
-        {live.data && (
-          <div key={live.month} className={styles.reveal}>
-            <TotalSlip />
-            <Answer />
-          </div>
-        )}
-      </MonthSwipe>
+      <h1 className={styles.srOnly}>{phoneTabs.find(({ id }) => id === active)?.label}</h1>
+      <MonthSelect />
       {live.data ? (
         <>
-          <PaceSlip />
-          <WhereSlip />
-          <DecisionSlip />
-          <RepeatingSlip />
-          <BigSlip />
-          <Days />
+          {active === "daily" && (
+            <>
+              <TotalSlip />
+              <Answer />
+              <PaceSlip />
+              <BigSlip />
+            </>
+          )}
+          {active === "categories" && (
+            <>
+              <WhereSlip />
+              <DecisionSlip />
+            </>
+          )}
+          {active === "repeating" && <RepeatingSlip />}
         </>
       ) : (
         <MonthStatus />
@@ -472,7 +599,18 @@ function TabLinks({ className }: { className: string }) {
   ));
 }
 
-function Phone({ tab, payee, closePayee, monthScreen }: ShellProps) {
+function Phone({
+  payee,
+  closePayee,
+  monthScreen,
+  active,
+  selection,
+  onChange,
+}: ShellProps & {
+  active: PhoneTab | "settings";
+  selection: InboxSelection;
+  onChange: (change: InboxChange) => void;
+}) {
   const { live } = useNota();
   const base = live.demo ? "/demo" : "";
   const onBack = (_: unknown, info: PanInfo) => {
@@ -480,41 +618,50 @@ function Phone({ tab, payee, closePayee, monthScreen }: ShellProps) {
   };
   return (
     <div className={styles.stage}>
-      <div className={styles.base} data-pushed={payee !== null ? "" : undefined}>
-        <main ref={monthScreen} className={styles.screen} hidden={tab !== "month"}>
-          {tab === "month" && (
-            <>
-              <RecordControls />
-              <MonthPhone />
-            </>
-          )}
-        </main>
-        <main className={styles.screen} hidden={tab !== "trends"}>
-          {tab === "trends" && (
-            <>
-              <RecordControls />
+      <div
+        className={styles.base}
+        data-pushed={payee !== null ? "" : undefined}
+        inert={payee !== null}
+      >
+        {active === "inbox" ? (
+          <main className={styles.inboxScreen}>
+            <RecordControls />
+            <h1 className={styles.srOnly}>Inbox</h1>
+            <Inbox selection={selection} onChange={onChange} listRef={monthScreen} />
+          </main>
+        ) : (
+          <main className={styles.screen} data-feature={active}>
+            <RecordControls back={active === "settings"} />
+            {active === "trends" ? (
               <Trends />
-            </>
-          )}
-        </main>
-        <main className={styles.screen} hidden={tab !== "emails"}>
-          {tab === "emails" && (
-            <>
-              <RecordControls />
-              <Emails />
-            </>
-          )}
-        </main>
-        <main className={styles.screen} hidden={tab !== "settings"}>
-          {tab === "settings" && (
-            <>
-              <RecordControls />
-              <Settings onStart={() => go(`${tabHref("settings", live.month, base)}&setup=1`)} />
-            </>
-          )}
-        </main>
+            ) : active === "settings" ? (
+              <Settings
+                onStart={() => go(`${phoneHref("settings", live.month, selection, base)}&setup=1`)}
+              />
+            ) : (
+              <MonthPhone active={active} />
+            )}
+          </main>
+        )}
         <nav className={styles.tabbar} aria-label="Navigasi Fud">
-          <TabLinks className={styles.tab} />
+          {phoneTabs.map(({ id, label, Icon }) => {
+            const href = phoneHref(id, live.month, selection, base);
+            return (
+              <a
+                key={id}
+                href={href}
+                className={styles.tab}
+                aria-current={active === id ? "page" : undefined}
+                onClick={inPlace(() => go(href))}
+              >
+                <Icon />
+                {label}
+                {id === "inbox" && live.unseen.size > 0 && (
+                  <span className={styles.badge} role="img" aria-label="Transaksi baru" />
+                )}
+              </a>
+            );
+          })}
         </nav>
       </div>
       {/* The CSS reduced-motion rule cannot reach Motion's JavaScript animations. */}
@@ -536,13 +683,7 @@ function Phone({ tab, payee, closePayee, monthScreen }: ShellProps) {
               onDragEnd={onBack}
             >
               <main className={styles.screen}>
-                <div className={styles.backBar}>
-                  <button className={styles.iconButton} aria-label="Kembali" onClick={closePayee}>
-                    <ChevronLeft />
-                  </button>
-                  {tabs.find(({ id }) => id === tab)?.label}
-                </div>
-                <RecordControls />
+                <RecordControls onBack={closePayee} />
                 <PayeeView key={payee} name={payee} />
               </main>
             </motion.div>
@@ -572,11 +713,61 @@ function Brand() {
   );
 }
 
-function RecordControls() {
+function RecordControls({ back = false, onBack }: { back?: boolean; onBack?: () => void } = {}) {
   const { live, wide } = useNota();
+  const params = useSearchParams();
+  const settingsHref = phoneHref(
+    "settings",
+    live.month,
+    readInboxSelection(params),
+    live.demo ? "/demo" : "",
+  );
+  if (!wide)
+    return (
+      <header className={styles.phoneHeader}>
+        {(back || onBack) && (
+          <button
+            className={styles.iconButton}
+            aria-label="Kembali"
+            onClick={onBack ?? (() => window.history.back())}
+          >
+            <ChevronLeft />
+          </button>
+        )}
+        <Brand />
+        <div className={styles.phoneActions}>
+          {live.demo ? (
+            <a className={styles.chip} href="/sign-in">
+              Masuk
+            </a>
+          ) : (
+            <button
+              className={styles.iconButton}
+              aria-label={live.refreshing ? "Memuat…" : "Muat ulang"}
+              disabled={live.refreshing}
+              onClick={() => void live.refresh?.()}
+            >
+              <RepeatIcon />
+            </button>
+          )}
+          <a
+            href={settingsHref}
+            className={styles.iconButton}
+            aria-label="Pengaturan"
+            onClick={inPlace(() => go(settingsHref))}
+          >
+            <SettingsIcon />
+          </a>
+        </div>
+        {live.refreshError && (
+          <span className={styles.headerError} role="alert">
+            Catatan belum dapat dimuat. Pilih Muat ulang.
+          </span>
+        )}
+      </header>
+    );
   return (
     <div className={styles.recordControls}>
-      {!wide && <Brand />}
       <div className={styles.recordActions}>
         {live.demo ? (
           <>
