@@ -16,6 +16,7 @@ import { paceDayAt, paceDayForKey, paceScale } from "../app/pace";
 const rows: MonthTransaction[] = [
   {
     _id: "3",
+    _creationTime: Date.parse("2026-10-03T12:00:00+07:00"),
     counterparty: " Fictional   cafe ",
     amountMinor: 10000,
     currency: "IDR",
@@ -26,6 +27,7 @@ const rows: MonthTransaction[] = [
   },
   {
     _id: "2",
+    _creationTime: Date.parse("2026-10-02T12:00:00+07:00"),
     counterparty: "Fictional cafe",
     amountMinor: 2000,
     currency: "IDR",
@@ -36,6 +38,7 @@ const rows: MonthTransaction[] = [
   },
   {
     _id: "1",
+    _creationTime: Date.parse("2026-10-02T12:00:00+07:00"),
     counterparty: "Fictional account",
     amountMinor: 90000,
     currency: "IDR",
@@ -46,6 +49,7 @@ const rows: MonthTransaction[] = [
   },
   {
     _id: "0",
+    _creationTime: Date.parse("2026-10-01T12:00:00+07:00"),
     counterparty: "Fictional foreign",
     amountMinor: 1000,
     currency: "USD",

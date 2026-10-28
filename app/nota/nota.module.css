@@ -1029,6 +1029,137 @@
   scroll-padding-block: 8px;
 }
 
+.inboxScreen {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  min-height: 0;
+  padding: env(safe-area-inset-top, 0px) 16px 0;
+}
+
+.phoneHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+
+.phoneActions {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.headerError {
+  flex-basis: 100%;
+  font-size: 13px;
+  color: var(--red);
+}
+
+.inboxMonth {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  border-block: 1px solid var(--rule);
+}
+
+.monthSelect {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.inboxMonth strong {
+  flex-shrink: 0;
+  font-size: 17px;
+}
+
+.inboxControls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 0;
+}
+
+.inboxControls input,
+.inboxControls select {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+
+.inboxList {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 0 8px 12px;
+  margin-inline: -8px;
+  scrollbar-width: thin;
+}
+
+.trackingDay {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+
+.inboxList .row {
+  width: 100%;
+  margin-inline: 0;
+  padding-inline: 0;
+  padding-block: 14px;
+}
+
+.inboxList .rowSub {
+  white-space: normal;
+  line-height: 1.5;
+}
+
+.inboxPager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+  font-size: 13px;
+}
+
+.inboxPager button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.screen[data-feature="repeating"] .repeatingRow {
+  flex-wrap: wrap;
+}
+
+.screen[data-feature="repeating"] .repeatingRow > .row {
+  min-width: min(100%, 220px);
+  margin-inline: 0;
+}
+
+.screen[data-feature="repeating"] .repeatingRow > button:last-child {
+  margin-left: auto;
+}
+
 .pushed {
   position: absolute;
   inset: 0;
@@ -1039,30 +1170,21 @@
 }
 
 .pushed > .screen {
-  padding-top: calc(64px + env(safe-area-inset-top));
+  padding-top: calc(8px + env(safe-area-inset-top));
 }
 
-/* Back stays in reach on a long Payee; the counter fill hides slips scrolling under it.
-   Sticky offsets start at the screen's content box, so the top cancels its padding. */
-.backBar {
+.pushed .phoneHeader {
   position: sticky;
   z-index: 2;
-  top: calc(-72px - env(safe-area-inset-top));
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin: calc(-8px - env(safe-area-inset-top)) -12px 6px;
-  padding: calc(8px + env(safe-area-inset-top)) 8px 8px;
+  top: env(safe-area-inset-top, 0px);
   background: var(--counter);
-  font-size: 16px;
-  font-weight: 600;
 }
 
 .tabbar {
   position: relative;
   z-index: 3;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   padding: 4px 8px env(safe-area-inset-bottom);
   background: var(--paper);
   box-shadow: 0 -1px 0 var(--rule);

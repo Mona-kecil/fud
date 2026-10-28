@@ -31,7 +31,7 @@ export function PayeeView({ name }: { name: string }) {
 }
 
 function Payee({ payee }: { payee: PayeeData }) {
-  const { live, chooseGroups, saveGroup, showMonth } = useNota();
+  const { live, chooseGroups, saveGroup, showMonth, monthHref } = useNota();
   const [visible, setVisible] = useState(3);
   const [revealed, setRevealed] = useState<string | null>(null);
   const revealedHeading = useRef<HTMLHeadingElement>(null);
@@ -63,9 +63,10 @@ function Payee({ payee }: { payee: PayeeData }) {
   }
   const monthRows = [...months];
   const monthLink = (month: string) => ({
-    href: `${live.demo ? "/demo" : "/"}?month=${month}`,
+    href: monthHref(month),
     onClick: (event: React.MouseEvent) => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+        return;
       event.preventDefault();
       showMonth(month);
     },

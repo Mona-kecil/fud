@@ -59,6 +59,8 @@ export type Nota = {
   filter: GroupId | null | undefined;
   showGroup: (group: GroupId | null | undefined) => void;
   showMonth: (month: string, group?: GroupId | null) => void;
+  selectMonth: (month: string) => void;
+  monthHref: (month: string) => string;
   showTab: (tab: Tab) => void;
   openPayee: (name: string) => void;
   /** Opens the Group sheet: one Payee to change, or several to step through. */

@@ -26,6 +26,25 @@ export const ReceiptIcon = () => (
   </Icon>
 );
 
+export const DailyIcon = () => (
+  <Icon>
+    <path d="M3 16h4l3-8 4 12 3-8h4" />
+  </Icon>
+);
+export const CategoryIcon = () => (
+  <Icon>
+    <rect x="4" y="4" width="6" height="6" rx="1" />
+    <rect x="14" y="4" width="6" height="6" rx="1" />
+    <rect x="4" y="14" width="6" height="6" rx="1" />
+    <rect x="14" y="14" width="6" height="6" rx="1" />
+  </Icon>
+);
+export const RepeatIcon = () => (
+  <Icon>
+    <path d="M20 7H7a4 4 0 0 0-4 4M17 3l4 4-4 4M4 17h13a4 4 0 0 0 4-4M7 13l-4 4 4 4" />
+  </Icon>
+);
+
 export const TrendsIcon = () => (
   <Icon>
     <path d="M4 20h16" />

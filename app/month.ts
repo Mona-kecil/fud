@@ -51,6 +51,7 @@ export function displayName(counterparty: string) {
 
 export type MonthTransaction = {
   _id: string;
+  _creationTime: number;
   counterparty: string;
   occurredAt: number;
   amountMinor: number;

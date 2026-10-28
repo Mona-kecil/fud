@@ -211,12 +211,12 @@ function AgainstSlip({ trends }: { trends: TrendsData }) {
 }
 
 export function Trends() {
-  const { live } = useNota();
+  const { live, wide } = useNota();
   const { trends } = live;
   if (trends === undefined) {
     return (
       <>
-        <h1 className={styles.screenTitle}>Tren</h1>
+        <h1 className={wide ? styles.screenTitle : styles.srOnly}>Tren</h1>
         <p className={styles.lead} role="status">
           Memuat tren…
         </p>
@@ -226,7 +226,7 @@ export function Trends() {
   if (trends === null || trends.months.length === 0) {
     return (
       <>
-        <h1 className={styles.screenTitle}>Tren</h1>
+        <h1 className={wide ? styles.screenTitle : styles.srOnly}>Tren</h1>
         <p className={styles.lead}>
           {trends === null
             ? "Catatan belum dapat dimuat. Coba muat ulang."
@@ -240,7 +240,7 @@ export function Trends() {
   );
   return (
     <>
-      <h1 className={styles.screenTitle}>Tren</h1>
+      <h1 className={wide ? styles.screenTitle : styles.srOnly}>Tren</h1>
       <Lead trends={trends} />
       <MonthsSlip trends={trends} usual={usual} />
       <AgainstSlip trends={trends} />
