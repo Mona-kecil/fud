@@ -8,6 +8,7 @@ import {
   netMinor,
   shiftMonth,
   spentMinor,
+  summarizeMonth,
   type RepeatingPayment,
   type summarizeTrends,
 } from "../domain/spendingRules";
@@ -84,6 +85,41 @@ export type MonthData = {
 export type Against = { group: GroupId | null; amountMinor: number; usualMinor: number | null };
 export type GroupSuggestion = { name: string; group: GroupId };
 export type TrendsData = ReturnType<typeof summarizeTrends>;
+
+export function projectMonth(
+  data: MonthData,
+  changes: ReadonlyMap<string, GroupId | null>,
+  month: string,
+  today: string,
+  bigThresholdMinor: number,
+): MonthData {
+  const payees = new Map<string, GroupId>();
+  for (const transaction of data.transactions) {
+    if (transaction.group !== null)
+      payees.set(payeeKey(transaction.counterparty), transaction.group);
+  }
+  for (const [name, group] of changes) {
+    if (group === null) payees.delete(name);
+    else payees.set(name, group);
+  }
+  const summary = summarizeMonth(
+    data.transactions,
+    payees,
+    month,
+    month === today.slice(0, 7) ? Number(today.slice(8, 10)) : undefined,
+    bigThresholdMinor,
+  );
+  const byId = new Map(summary.transactions.map((transaction) => [transaction._id, transaction]));
+  return {
+    ...data,
+    ...summary,
+    transactions: data.transactions.map((transaction) => byId.get(transaction._id) ?? transaction),
+    suggestions: data.suggestions.filter(({ name }) => !changes.has(name)),
+    against: summary.groups
+      .filter(({ group }) => group !== "own")
+      .map(({ group, amountMinor }) => ({ group, amountMinor, usualMinor: null })),
+  };
+}
 
 export function payeeHref(name: string, month: string) {
   return `/payee?name=${encodeURIComponent(name)}&month=${month}`;
@@ -224,6 +260,8 @@ export function sheetReducer(state: SheetState, action: SheetAction): SheetState
   if (action.type === "save")
     return {
       ...state,
+      open:
+        state.open && !(action.advance && (state.remove || state.index + 1 >= state.payees.length)),
       index: state.index + (action.advance && !state.remove ? 1 : 0),
       pending: [...state.pending, action.save],
       errors: state.errors.filter(({ name }) => name !== action.save.name),
@@ -234,21 +272,8 @@ export function sheetReducer(state: SheetState, action: SheetAction): SheetState
   const superseded = save && state.latest[save.name] > save.request;
   const pending = state.pending.filter(({ request }) => request !== action.request);
   const errors = action.failed && save && !superseded ? [...state.errors, save] : state.errors;
-  const singleSaved =
-    state.remove &&
-    state.requests.includes(action.request) &&
-    !action.failed &&
-    !superseded &&
-    save?.name === state.payees[state.index]?.name;
-  const stepsSaved =
-    !state.remove &&
-    state.index === state.payees.length &&
-    state.requests.length > 0 &&
-    !pending.some(({ request }) => state.requests.includes(request)) &&
-    !errors.some(({ request }) => state.requests.includes(request));
   return {
     ...state,
-    open: state.open && !singleSaved && !stepsSaved,
     hadFailure:
       state.hadFailure ||
       Boolean(action.failed && save && !superseded && state.requests.includes(action.request)),

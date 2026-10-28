@@ -35,7 +35,12 @@ import { readPushState } from "./push-control";
 const Revision = createContext(0);
 
 function useResource<T>(path: string | null, revision: number) {
-  const [result, setResult] = useState<{ path: string | null; data: T | null; failed: boolean }>();
+  const [result, setResult] = useState<{
+    path: string | null;
+    revision: number;
+    data: T | null;
+    failed: boolean;
+  }>();
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [cache, setCache] = useState({ revision, data: new Map<string, T>() });
   const cached = useRef(cache.data);
@@ -51,7 +56,7 @@ function useResource<T>(path: string | null, revision: number) {
           cached.current = new Map(cached.current).set(path, data);
           setCache({ revision, data: cached.current });
         }
-        setResult({ path, data, failed });
+        setResult({ path, revision, data, failed });
         setRefreshing(null);
       };
       return read<T>(path).then(finish, (error: unknown) =>
@@ -67,7 +72,7 @@ function useResource<T>(path: string | null, revision: number) {
   const refresh = useCallback((retain = false) => {
     const { path, revision, load } = active.current;
     const previous = path === null ? undefined : cached.current.get(path);
-    if (previous !== undefined) setResult({ path, data: previous, failed: false });
+    if (previous !== undefined) setResult({ path, revision, data: previous, failed: false });
     cached.current = new Map();
     setCache({ revision, data: cached.current });
     setRefreshing(path);
@@ -88,14 +93,14 @@ function useResource<T>(path: string | null, revision: number) {
   const data =
     path === null
       ? null
-      : result?.path === path
+      : result?.path === path && result.revision === revision
         ? result.data
         : cache.revision === revision
           ? cache.data.get(path)
           : undefined;
   return {
     data,
-    failed: result?.path === path && result.failed,
+    failed: result?.path === path && result.revision === revision && result.failed,
     loading: path !== null && (refreshing === path || data === undefined),
     refresh,
   };

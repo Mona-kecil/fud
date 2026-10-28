@@ -34,7 +34,9 @@ export function GroupSheet({
   const errors = sheet.errors.filter(({ request }) => sheet.requests.includes(request));
   const pending = sheet.pending.filter(({ request }) => sheet.requests.includes(request));
   const payee = current ?? (sheet.hadFailure ? undefined : sheet.payees.at(-1));
-  const saving = pending.length > 0 && (!current || sheet.remove);
+  const saving =
+    (pending.length > 0 && (!current || sheet.remove)) ||
+    sheet.pending.some(({ name }) => name === current?.name);
   const suggestion =
     current?.group === null
       ? suggestions.find(

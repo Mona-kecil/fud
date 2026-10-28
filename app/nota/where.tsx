@@ -24,6 +24,7 @@ export function AgainstRow({
   onClick: () => void;
   children?: React.ReactNode;
 }) {
+  const { historyPending } = useNota();
   const { text, level } = standing(row.amountMinor, row.usualMinor);
   return (
     <button
@@ -52,9 +53,9 @@ export function AgainstRow({
             />
           )}
         </span>
-        <span className={cx(styles.rowSub, styles.againstSub)}>
+        <span className={cx(styles.rowSub, styles.againstSub)} aria-hidden={historyPending}>
           <span className={styles.level} data-level={level ?? undefined}>
-            {text}
+            {historyPending ? "\u00a0" : text}
           </span>
           {!!row.usualMinor && (
             <span className={styles.num}>
@@ -165,7 +166,7 @@ function TallyRows() {
 }
 
 export function WhereSlip() {
-  const { live, view, filter, showGroup } = useNota();
+  const { live, view, filter, showGroup, historyPending } = useNota();
   const data = useMonth();
   const { month, currentMonth, today } = live;
   const current = month === currentMonth;
@@ -186,6 +187,8 @@ export function WhereSlip() {
           pengeluaran
         </>
       )
+    ) : historyPending ? (
+      "Memperbarui pembanding…"
     ) : current ? (
       `Dibanding kebiasaan sampai ${dayLabel(today, false)}`
     ) : (
@@ -198,13 +201,13 @@ export function WhereSlip() {
         <ViewSwitch />
       </header>
       <div className={styles.whereNote}>
-        <span>{note}</span>
+        <span role={historyPending ? "status" : undefined}>{note}</span>
         {filter !== undefined ? (
           <button className={styles.chip} onClick={() => showGroup(undefined)}>
             Tampilkan semua
           </button>
         ) : (
-          <SignKey />
+          !historyPending && <SignKey />
         )}
       </div>
       <div key={view} className={styles.swap}>

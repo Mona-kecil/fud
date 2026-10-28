@@ -161,6 +161,15 @@ test("a Group save that settles after month navigation refreshes the active mont
     ...record(),
     data: monthData({
       spentMinor: (month === "2026-09" ? 90_000_000 : 60_000_000) + (saved ? 10_000_000 : 0),
+      transactions: [
+        {
+          ...monthData().transactions[0],
+          occurredAt: Date.parse(`${month}-02T12:00:00+07:00`),
+          direction: "debit",
+          amountMinor: (month === "2026-09" ? 90_000_000 : 60_000_000) + (saved ? 10_000_000 : 0),
+          group: saved ? "transport" : null,
+        },
+      ],
     }),
   });
   const fetch = vi.fn(async (path: string) => {
@@ -433,14 +442,18 @@ test("an Owner change discards the previous Owner's cached record and held manua
   );
 });
 
-test("saving a Group reloads the dashboard and open Payee instead of waiting for a live subscription", async () => {
+test("a saved Group never restores stale Payee figures or actions while its refreshed read is pending", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   let group: GroupId | null = null;
+  const write = Promise.withResolvers<Response>();
+  let payeeRead = Promise.withResolvers<Response>();
+  let holdPayee = false;
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
-    if (input.startsWith("/api/fud/payee?")) return Response.json(payeeData(group));
+    if (input.startsWith("/api/fud/payee?"))
+      return holdPayee ? payeeRead.promise : Response.json(payeeData(group));
     if (input === "/api/fud/payee-group") {
       group = JSON.parse(String(init?.body)).group;
-      return Response.json({ ok: true });
+      return write.promise;
     }
     return Response.json(record());
   });
@@ -456,13 +469,38 @@ test("saving a Group reloads the dashboard and open Payee instead of waiting for
   );
   await click(button("Pilih Transportasi"));
   expect(group).toBe("transport");
+  expect(container.textContent).toContain("Transportasi");
+  expect(button("Menyimpan…").disabled).toBe(true);
+  holdPayee = true;
+  await act(async () => write.resolve(Response.json({ ok: true })));
+  const screen = [...container.querySelectorAll("main")].at(-1)!;
+  expect(screen.textContent).not.toContain("Belum dikelompokkan");
+  expect(
+    [...container.querySelectorAll('[role="status"]')].some((node) =>
+      node.textContent?.includes("Memuat penerima"),
+    ),
+  ).toBe(true);
+  expect(screen.querySelector('[aria-label="Pengeluaran tiap bulan"]')).toBeNull();
+  expect(screen.textContent).not.toContain("Pilih Transportasi");
+  expect(screen.textContent).not.toContain("Ubah");
+  holdPayee = false;
+  await act(async () => payeeRead.resolve(Response.json(payeeData(group))));
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"))).toHaveLength(
     2,
   );
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/payee?"))).toHaveLength(2);
-  expect(container.textContent).toContain("Transportasi");
+  expect(screen.textContent).toContain("Transportasi");
+  holdPayee = true;
+  payeeRead = Promise.withResolvers<Response>();
   await click(button("Muat ulang"));
+  expect(screen.textContent).toContain("Memuat penerima");
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/payee?"))).toHaveLength(3);
+  await act(async () => payeeRead.reject(new TypeError("fixture Payee read failure")));
+  expect(screen.textContent).toContain("Catatan belum dapat dimuat");
+  expect(screen.textContent).not.toContain("Ubah");
+  holdPayee = false;
+  await click(button("Muat ulang"));
+  expect(screen.textContent).toContain("Transportasi");
   const requestCount = fetch.mock.calls.length;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(600_000);

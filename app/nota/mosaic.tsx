@@ -70,7 +70,7 @@ const gap = 4;
 const room = (width: number, characters: number, em: number) => (width - 20) / (characters * em);
 
 export function Mosaic({ groups, against }: { groups: Group[]; against: Against[] }) {
-  const { filter, showGroup } = useNota();
+  const { filter, showGroup, historyPending } = useNota();
   const [ref, width] = useWidth<HTMLDivElement>();
   const height = Math.round(Math.min(400, Math.max(260, width * (width >= 480 ? 0.66 : 0.92))));
   const shown = groups.filter(({ group, amountMinor }) => group !== "own" && amountMinor > 0);
@@ -142,7 +142,7 @@ export function Mosaic({ groups, against }: { groups: Group[]; against: Against[
               key={tile.group ?? "none"}
               className={cx(styles.tile, tile.group === null && styles.tileNone)}
               aria-pressed={filter === tile.group}
-              aria-label={`${label}, ${formatUnsignedAmount(tile.amountMinor)}, ${share}% dari blok, ${standing.text}`}
+              aria-label={`${label}, ${formatUnsignedAmount(tile.amountMinor)}, ${share}% dari blok, ${historyPending ? "Memperbarui pembanding…" : standing.text}`}
               onClick={() => showGroup(filter === tile.group ? undefined : tile.group)}
               style={{
                 ...ink(tile.group),

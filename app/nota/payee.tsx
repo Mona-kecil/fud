@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { defaultPreferences } from "../../domain/preferences";
+import { summarizePayee } from "../../domain/spendingRules";
 import { netAmount, formatUnsignedAmount } from "../money";
 import {
   dayLabel,
@@ -15,7 +17,7 @@ import { Dot, Slip, SlipHead } from "./paper";
 import styles from "./nota.module.css";
 
 export function PayeeView({ name }: { name: string }) {
-  const { live } = useNota();
+  const { live, pendingGroups } = useNota();
   const valid = name.trim().length > 0 && name.length <= 200;
   const payee = live.usePayee(valid ? name : "", live.today);
   if (!valid || payee === null)
@@ -27,11 +29,26 @@ export function PayeeView({ name }: { name: string }) {
       </p>
     );
   }
-  return <Payee key={name} payee={payee} />;
+  const group = pendingGroups.get(payee.name);
+  const projected =
+    group === undefined
+      ? payee
+      : {
+          ...payee,
+          ...summarizePayee(
+            payee.transactions,
+            group,
+            payee.today,
+            live.preferences?.bigThresholdMinor ?? defaultPreferences.bigThresholdMinor,
+          ),
+          suggestedGroup: null,
+        };
+  return <Payee key={name} payee={projected} />;
 }
 
 function Payee({ payee }: { payee: PayeeData }) {
-  const { live, chooseGroups, saveGroup, showMonth, monthHref } = useNota();
+  const { live, chooseGroups, saveGroup, showMonth, monthHref, pendingGroups } = useNota();
+  const saving = pendingGroups.has(payee.name);
   const [visible, setVisible] = useState(3);
   const [revealed, setRevealed] = useState<string | null>(null);
   const revealedHeading = useRef<HTMLHeadingElement>(null);
@@ -103,6 +120,7 @@ function Payee({ payee }: { payee: PayeeData }) {
           <button
             className={styles.button}
             data-quiet=""
+            disabled={saving}
             onClick={() =>
               chooseGroups([sheetPayee], {
                 remove: true,
@@ -111,7 +129,7 @@ function Payee({ payee }: { payee: PayeeData }) {
               })
             }
           >
-            Ubah
+            {saving ? "Menyimpan…" : "Ubah"}
           </button>
         </div>
       </Slip>

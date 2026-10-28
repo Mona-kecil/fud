@@ -51,6 +51,8 @@ export type Live = {
 
 export type Nota = {
   live: Live;
+  pendingGroups: ReadonlyMap<string, GroupId | null>;
+  historyPending: boolean;
   wide: boolean;
   tab: Tab;
   view: View;

@@ -16,11 +16,13 @@ import {
 } from "react";
 import { Toaster, toast } from "sonner";
 import type { GroupId } from "../../domain/groups";
+import { defaultPreferences } from "../../domain/preferences";
 import { formatUnsignedAmount } from "../money";
 import { Settings } from "./settings";
 import {
   emptySheet,
   payeeKey,
+  projectMonth,
   sheetReducer,
   transactionName,
   type GroupSave,
@@ -140,6 +142,7 @@ function useGroupSaves(setPayeeGroup: Live["setPayeeGroup"]) {
   const request = useRef(0);
   const save = useCallback(
     (payee: { name: string; counterparty: string }, group: GroupId | null, advance: boolean) => {
+      if (sheet.pending.some(({ name }) => name === payee.name)) return;
       const attempt: GroupSave = { ...payee, group, request: ++request.current };
       dispatch({ type: "save", save: attempt, advance });
       void Promise.resolve()
@@ -149,7 +152,7 @@ function useGroupSaves(setPayeeGroup: Live["setPayeeGroup"]) {
           () => dispatch({ type: "settled", request: attempt.request, failed: true }),
         );
     },
-    [setPayeeGroup],
+    [setPayeeGroup, sheet.pending],
   );
   return { sheet, dispatch, save };
 }
@@ -233,6 +236,16 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
   );
 
   const { sheet, dispatch, save } = useGroupSaves(live.setPayeeGroup);
+  const pendingGroups = useMemo(
+    () =>
+      new Map(
+        sheet.pending
+          .filter(({ name, request }) => sheet.latest[name] === request)
+          .map(({ name, group }) => [name, group]),
+      ),
+    [sheet.pending, sheet.latest],
+  );
+  const historyPending = pendingGroups.size > 0;
   const [sheetOptions, setSheetOptions] = useState<SheetOptions>({});
   const ends = useEnds(live.endRepeatingPayment);
 
@@ -390,7 +403,21 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
 
   const nota = useMemo<NotaState>(
     () => ({
-      live,
+      live: {
+        ...live,
+        data:
+          live.data && historyPending
+            ? projectMonth(
+                live.data,
+                pendingGroups,
+                live.month,
+                live.today,
+                live.preferences?.bigThresholdMinor ?? defaultPreferences.bigThresholdMinor,
+              )
+            : live.data,
+      },
+      pendingGroups,
+      historyPending,
       wide,
       tab,
       view,
@@ -426,6 +453,8 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
     }),
     [
       live,
+      pendingGroups,
+      historyPending,
       wide,
       tab,
       view,
@@ -563,6 +592,22 @@ type ShellProps = {
   monthScreen: RefObject<HTMLDivElement | null>;
 };
 
+function TrendsFeedback() {
+  const { historyPending } = useNota();
+  return (
+    <div style={{ position: "relative" }} aria-busy={historyPending}>
+      {historyPending && (
+        <p className={styles.lead} role="status" style={{ position: "absolute", inset: 0 }}>
+          Memperbarui tren…
+        </p>
+      )}
+      <div inert={historyPending} style={{ visibility: historyPending ? "hidden" : undefined }}>
+        <Trends />
+      </div>
+    </div>
+  );
+}
+
 function MonthStatus() {
   const { live } = useNota();
   if (live.data === null)
@@ -665,7 +710,7 @@ function Phone({
           <main className={styles.screen} data-feature={active}>
             <RecordControls back={active === "settings"} />
             {active === "trends" ? (
-              <Trends />
+              <TrendsFeedback />
             ) : active === "settings" ? (
               <Settings
                 onStart={() => go(`${phoneHref("settings", live.month, selection, base)}&setup=1`)}
@@ -892,7 +937,7 @@ function Wide({ tab, payee, closePayee, monthScreen }: ShellProps) {
             )}
           </>
         )}
-        {tab === "trends" && <Trends />}
+        {tab === "trends" && <TrendsFeedback />}
         {tab === "emails" && <Emails />}
         {tab === "settings" && (
           <Settings
