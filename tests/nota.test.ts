@@ -695,7 +695,7 @@ test("Inbox pages tracking order inside the payment month without changing Spent
   ).toBe("all");
 });
 
-test("phone destinations keep Inbox selection, category entry clears search, and Payee Back returns through native history", async () => {
+test("phone destinations retain Inbox selection and scroll while category entry starts at top", async () => {
   const live = liveData({
     data: monthData({
       transactions: Array.from({ length: 45 }, (_, index) => ({
@@ -713,6 +713,9 @@ test("phone destinations keep Inbox selection, category entry clears search, and
       (item) => text(item) === name,
     )!;
   await mount(live, "/?month=2026-10&page=2&q=Grab&group=ungrouped");
+  const list = () => container.querySelector('[aria-label="Transaksi"]')!.parentElement!;
+  list().scrollTop = 360;
+  await act(async () => list().dispatchEvent(new Event("scroll")));
   expect([...container.querySelectorAll('nav[aria-label="Navigasi Fud"] a')].map(text)).toEqual([
     "Inbox",
     "Harian",
@@ -734,15 +737,19 @@ test("phone destinations keep Inbox selection, category entry clears search, and
     expect(container.querySelector('img[src*="mascot-hug-v1.png"]')).not.toBeNull();
     expect(container.querySelectorAll("h1")).toHaveLength(1);
   }
+  expect(list().scrollTop).toBe(360);
   await click(link("Kategori"));
   await render();
   await click(button(/^Makan & minum/));
   await render();
   expect(window.location.search).toBe("?month=2026-10&group=food");
   expect(link("Inbox").getAttribute("aria-current")).toBe("page");
+  expect(list().scrollTop).toBe(0);
 
   live.data = monthData();
   await mount(live, "/?month=2026-10&q=Grab");
+  list().scrollTop = 180;
+  await act(async () => list().dispatchEvent(new Event("scroll")));
   const historyBack = vi.spyOn(window.history, "back");
   await click(button(/Lantern Gate → Maple Court/));
   await render();
@@ -758,11 +765,38 @@ test("phone destinations keep Inbox selection, category entry clears search, and
   });
   await render();
   expect(window.location.search).toBe("?month=2026-10&q=Grab");
+  expect(list().scrollTop).toBe(180);
   const settings = container.querySelector<HTMLAnchorElement>('a[aria-label="Pengaturan"]')!;
   expect(settings.getAttribute("href")).toBe("/settings?month=2026-10&q=Grab");
   await click(settings);
   await render();
   expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
+  const loaded = live.data;
+  live.data = undefined;
+  await click(button("Kembali"));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await render();
+  expect(list().scrollTop).toBe(0);
+  await act(async () => list().dispatchEvent(new Event("scroll")));
+  live.data = loaded;
+  await render();
+  expect(list().scrollTop).toBe(180);
+  await click(button(/Lantern Gate → Maple Court/));
+  await render();
+  const currentMonth = container.querySelector<HTMLAnchorElement>(
+    '[aria-label="Transaksi penerima"] h2 a[href*="month=2026-10"]',
+  )!;
+  expect(currentMonth).not.toBeNull();
+  await click(currentMonth);
+  await render();
+  expect(list().scrollTop).toBe(0);
+  await click(link("Tren"));
+  await render();
+  await click(link("Inbox"));
+  await render();
+  expect(list().scrollTop).toBe(0);
 });
 
 test("Rutin retains past-month payments and end confirmation while desktop keeps its rail and full payment-date list", async () => {
