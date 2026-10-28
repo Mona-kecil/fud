@@ -48,24 +48,29 @@ export function GroupSheet({
     if (sheet.open) heading.current?.focus();
   }, [sheet.open, sheet.index, payee?.name]);
 
-  const syncHistory = useEffectEvent((traversed: boolean) => {
+  const syncHistory = useEffectEvent((traversed: boolean, previousIndex?: number) => {
     const marker: unknown = window.history.state?.fudGroupSheet;
     const step = historyStep.current;
-    if (traversed && step.kind === "open" && marker !== step.id) {
+    if (step.kind === "open" && marker !== step.id) {
       historyStep.current = { kind: "closed" };
       onClose();
-      if (typeof marker === "string") {
-        historyStep.current = { kind: "closing" };
-        window.history.back();
-      }
-      return;
+      if (typeof marker !== "string") return;
     }
     if (traversed && step.kind === "closing") historyStep.current = { kind: "closed" };
     const current = historyStep.current;
     if (current.kind === "closed") {
       if (typeof marker === "string") {
-        historyStep.current = { kind: "closing" };
-        window.history.back();
+        const navigation = window.navigation;
+        if (navigation) {
+          const index = navigation.currentEntry?.index;
+          const forward =
+            previousIndex !== undefined &&
+            index !== undefined &&
+            previousIndex < index &&
+            navigation.canGoForward;
+          historyStep.current = { kind: "closing" };
+          window.history.go(forward ? 1 : -1);
+        } else window.history.replaceState(null, "");
       } else if (sheet.open && !wide) {
         const id = crypto.randomUUID();
         historyStep.current = { kind: "open", id };
@@ -80,14 +85,29 @@ export function GroupSheet({
   });
 
   useEffect(() => {
-    syncHistory(false);
-  }, [sheet.open, wide]);
-
-  useEffect(() => {
+    const navigation = window.navigation;
+    if (navigation) {
+      const traverse = (event: NavigationCurrentEntryChangeEvent) =>
+        syncHistory(
+          event.navigationType === "traverse",
+          event.navigationType === "traverse" ? event.from.index : undefined,
+        );
+      navigation.addEventListener("currententrychange", traverse);
+      if (historyStep.current.kind === "closed")
+        syncHistory(
+          navigation.activation?.navigationType === "traverse",
+          navigation.activation?.from?.index,
+        );
+      return () => navigation.removeEventListener("currententrychange", traverse);
+    }
     const traverse = () => syncHistory(true);
     window.addEventListener("popstate", traverse);
     return () => window.removeEventListener("popstate", traverse);
   }, []);
+
+  useEffect(() => {
+    syncHistory(false);
+  }, [sheet.open, wide]);
 
   return (
     <Drawer.Root

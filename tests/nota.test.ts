@@ -195,7 +195,7 @@ test("Group sheet cannot leave keyboard focus behind it and restores its opener 
   expect(window.location.pathname).toBe("/");
 });
 
-test("Back closes the Group sheet before leaving Payee and a dismissed save failure does not navigate again", async () => {
+test("Group sheet Back preserves Payee and pending saves without forcing another traversal", async () => {
   const save = Promise.withResolvers<unknown>();
   const live = liveData({
     setPayeeGroup: vi.fn(() => save.promise),
@@ -217,10 +217,6 @@ test("Back closes the Group sheet before leaving Payee and a dismissed save fail
   await render();
   expect(window.location.href).toBe(payeeUrl);
   expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
-  await traverse("forward");
-  await render();
-  expect(window.location.href).toBe(payeeUrl);
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
   await click(button("Ubah"));
   await click(button("Makan & minum", dialog()));
   await traverse("back");
@@ -233,6 +229,21 @@ test("Back closes the Group sheet before leaving Payee and a dismissed save fail
   await traverse("back");
   await render();
   expect(window.location.pathname).toBe("/");
+  await click(button(/Lantern Gate → Maple Court/));
+  await render();
+  await click(button("Ubah"));
+  window.history.pushState(null, "", "/trends?month=2026-10");
+  await render();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  const back = vi.spyOn(window.history, "back");
+  await traverse("back");
+  await render();
+  expect(back).toHaveBeenCalledOnce();
+  expect(window.location.pathname).toBe("/payee");
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
 });
 
 test.each([
