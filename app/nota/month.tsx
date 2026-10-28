@@ -115,8 +115,8 @@ export function TotalSlip() {
         </div>
       </div>
       {historyPending ? (
-        <p className={styles.rule} role="status">
-          Memperbarui pembanding…
+        <p className={styles.rule} aria-hidden="true">
+          {"\u00a0"}
         </p>
       ) : (
         data.normalMinor !== null && (

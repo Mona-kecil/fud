@@ -53,9 +53,9 @@ export function AgainstRow({
             />
           )}
         </span>
-        <span className={cx(styles.rowSub, styles.againstSub)}>
+        <span className={cx(styles.rowSub, styles.againstSub)} aria-hidden={historyPending}>
           <span className={styles.level} data-level={level ?? undefined}>
-            {historyPending ? "Memperbarui pembanding…" : text}
+            {historyPending ? "\u00a0" : text}
           </span>
           {!!row.usualMinor && (
             <span className={styles.num}>
@@ -174,25 +174,26 @@ export function WhereSlip() {
   const counted = data.groups.filter(({ group }) => group !== "own");
   const paid = counted.reduce((sum, { amountMinor }) => sum + Math.max(0, amountMinor), 0);
   const back = counted.reduce((sum, { amountMinor }) => sum - Math.min(0, amountMinor), 0);
-  const note = historyPending ? (
-    "Memperbarui pembanding…"
-  ) : view === "blocks" ? (
-    back > 0 ? (
-      <>
-        Bagian dari <span className={styles.num}>{formatUnsignedAmount(paid)}</span> sebelum{" "}
-        <span className={styles.num}>{formatUnsignedAmount(back)}</span> dikembalikan
-      </>
+  const note =
+    view === "blocks" ? (
+      back > 0 ? (
+        <>
+          Bagian dari <span className={styles.num}>{formatUnsignedAmount(paid)}</span> sebelum{" "}
+          <span className={styles.num}>{formatUnsignedAmount(back)}</span> dikembalikan
+        </>
+      ) : (
+        <>
+          Bagian dari <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span>{" "}
+          pengeluaran
+        </>
+      )
+    ) : historyPending ? (
+      "Memperbarui pembanding…"
+    ) : current ? (
+      `Dibanding kebiasaan sampai ${dayLabel(today, false)}`
     ) : (
-      <>
-        Bagian dari <span className={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span>{" "}
-        pengeluaran
-      </>
-    )
-  ) : current ? (
-    `Dibanding kebiasaan sampai ${dayLabel(today, false)}`
-  ) : (
-    "Dibanding kebiasaan sebulan"
-  );
+      "Dibanding kebiasaan sebulan"
+    );
   return (
     <Slip>
       <header className={styles.slipHead} style={{ alignItems: "center", marginBottom: 0 }}>
