@@ -956,24 +956,37 @@ test("notification enable and disable preserve subscription payloads and only re
   expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
 });
 
-test("Demo keeps October-tracked backfill in its September payment month after reload", async () => {
+test("Demo keeps backfill under September payment dates and order across reload instead of October import dates", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
+  const days = [22, 21, 20, 18, 14, 11, 9, 7, 5, 2];
+  const checkMonth = (month: string, headingMonth: string, rowMonth: string) => {
+    expect(
+      container.querySelector<HTMLSelectElement>('[aria-label="Bulan transaksi"]')?.value,
+    ).toBe(month);
+    const rows = container.querySelector('[aria-label="Transaksi"]')!;
+    expect([...rows.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual(
+      days.map((day) => `${day} ${headingMonth} 2026`),
+    );
+    expect([...rows.querySelectorAll("button time")].map((time) => time.textContent)).toEqual(
+      days.map((day) => `${day} ${rowMonth} 2026 · 12:00`),
+    );
+    expect(rows.querySelectorAll("button")).toHaveLength(10);
+    expect(rows.querySelector("button")?.textContent).toContain("Maple Market");
+    const backfill = rows.querySelector(`#nota-demo-${month}-0`)!;
+    expect(backfill.parentElement?.querySelector("h2")?.textContent).toBe(`2 ${headingMonth} 2026`);
+    expect(backfill.querySelector("time")?.textContent).toBe(`2 ${rowMonth} 2026 · 12:00`);
+    return rows.textContent;
+  };
   await mount(Demo, "/demo?month=2026-09");
-  const rows = container.querySelector('[aria-label="Transaksi"]')!;
-  expect(rows.querySelector("h2")?.textContent).toBe("23 Oktober 2026");
-  expect(rows.querySelector("button")?.textContent).toContain("Lantern House Rent");
-  expect(rows.querySelector("button time")?.textContent).toContain("2 Sep 2026");
-  expect(rows.querySelectorAll("button")).toHaveLength(10);
-  const before = rows.textContent;
+  const before = checkMonth("2026-09", "September", "Sep");
+  const total = container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
   await act(async () => root.unmount());
   root = createRoot(container);
   await mount(Demo, "/demo?month=2026-09");
-  expect(container.querySelector('[aria-label="Transaksi"]')?.textContent).toBe(before);
+  expect(checkMonth("2026-09", "September", "Sep")).toBe(before);
+  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent).toBe(total);
   await mount(Demo, "/demo?month=2026-10");
-  expect(container.querySelector('[aria-label="Transaksi"] h2')?.textContent).toBe(
-    "22 Oktober 2026",
-  );
-  expect(container.querySelectorAll('[aria-label="Transaksi"] button')).toHaveLength(10);
+  checkMonth("2026-10", "Oktober", "Okt");
   expect(fetch).not.toHaveBeenCalled();
 });
