@@ -222,9 +222,15 @@ export function Nota({ live, initialView }: { live: Live; initialView?: string }
   const inboxPositions = useRef(new Map<string, number>());
   const { month } = live;
 
-  const resetInboxScroll = useCallback((month: string, selection: InboxSelection) => {
-    inboxPositions.current.delete(inboxParams(month, selection).toString());
-  }, []);
+  const resetInboxScroll = useCallback(
+    (nextMonth: string, selection: InboxSelection) => {
+      const key = inboxParams(nextMonth, selection).toString();
+      inboxPositions.current.delete(key);
+      if (key === inboxParams(month, { page, group, query }).toString() && monthScreen.current)
+        monthScreen.current.scrollTop = 0;
+    },
+    [month, page, group, query],
+  );
 
   const { sheet, dispatch, save } = useGroupSaves(live.setPayeeGroup);
   const [sheetOptions, setSheetOptions] = useState<SheetOptions>({});

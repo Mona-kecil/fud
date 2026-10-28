@@ -783,6 +783,20 @@ test("phone destinations retain Inbox selection and scroll while category entry 
   live.data = loaded;
   await render();
   expect(list().scrollTop).toBe(180);
+  await click(button(/Lantern Gate → Maple Court/));
+  await render();
+  const currentMonth = container.querySelector<HTMLAnchorElement>(
+    '[aria-label="Transaksi penerima"] h2 a[href*="month=2026-10"]',
+  )!;
+  expect(currentMonth).not.toBeNull();
+  await click(currentMonth);
+  await render();
+  expect(list().scrollTop).toBe(0);
+  await click(link("Tren"));
+  await render();
+  await click(link("Inbox"));
+  await render();
+  expect(list().scrollTop).toBe(0);
 });
 
 test("Rutin retains past-month payments and end confirmation while desktop keeps its rail and full payment-date list", async () => {
