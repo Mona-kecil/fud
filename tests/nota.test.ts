@@ -810,15 +810,15 @@ test("AI access starts with reads, saves explicit permission changes, and report
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
 });
 
-test("Inbox pages tracking order inside the payment month without changing Spent or losing filtered rows", async () => {
+test("Inbox uses Jakarta payment dates for pages, day headings and reveal links despite import times", async () => {
   const template = monthData().transactions[0];
   const transactions = Array.from({ length: 45 }, (_, index) => ({
     ...template,
     _id: `entry-${String(index).padStart(2, "0")}`,
     counterparty: `Fictional entry ${index}`,
     trip: undefined,
-    occurredAt: Date.parse("2026-10-01T00:00:00+07:00") + index * 3_600_000,
-    _creationTime: Date.parse("2026-10-31T17:00:00Z") - Math.max(0, index - 1) * 60_000,
+    occurredAt: Date.parse("2026-10-26T02:00:00+07:00") + Math.max(0, index - 1) * 3_600_000,
+    _creationTime: Date.parse("2026-10-31T17:00:00Z") - (index === 0 ? 2 : index) * 60_000,
     group: index % 2 === 0 ? ("food" as const) : null,
   })).reverse();
   const live = liveData({ data: monthData({ transactions }) });
@@ -829,25 +829,38 @@ test("Inbox pages tracking order inside the payment month without changing Spent
   const replace = vi.spyOn(window.history, "replaceState");
   await mount(live);
   expect(ids()).toEqual(
-    Array.from({ length: 20 }, (_, index) => `nota-entry-${String(index).padStart(2, "0")}`),
+    Array.from({ length: 20 }, (_, index) => `nota-entry-${String(44 - index).padStart(2, "0")}`),
   );
   expect([...container.querySelectorAll('[aria-label="Transaksi"] h2')].map(text)).toEqual([
-    "1 November 2026",
-    "31 Oktober 2026",
+    "27 Oktober 2026",
   ]);
-  expect(text(document.getElementById("nota-entry-00")!)).toContain("1 Okt 2026 · 00:00");
+  expect(text(document.getElementById("nota-entry-44")!)).toContain("27 Okt 2026 · 21:00");
   expect(total()).toBe("Rp 600.000");
   expect(button("Previous").disabled).toBe(true);
   await click(button("Next"));
   await render();
-  expect(ids()[0]).toBe("nota-entry-20");
+  expect(ids()).toEqual(
+    Array.from({ length: 20 }, (_, index) => `nota-entry-${String(24 - index).padStart(2, "0")}`),
+  );
   expect(ids()).toHaveLength(20);
   expect([...container.querySelectorAll('[aria-label="Transaksi"] h2')].map(text)).toEqual([
-    "31 Oktober 2026",
+    "27 Oktober 2026",
+    "26 Oktober 2026",
   ]);
+  expect(text(document.getElementById("nota-entry-23")!)).toContain("27 Okt 2026 · 00:00");
+  expect(text(document.getElementById("nota-entry-22")!)).toContain("26 Okt 2026 · 23:00");
   await click(button("Next"));
   await render();
-  expect(ids()).toHaveLength(5);
+  expect(ids()).toEqual([
+    "nota-entry-04",
+    "nota-entry-03",
+    "nota-entry-02",
+    "nota-entry-00",
+    "nota-entry-01",
+  ]);
+  expect([...container.querySelectorAll('[aria-label="Transaksi"] h2')].map(text)).toEqual([
+    "26 Oktober 2026",
+  ]);
   expect(button("Next").disabled).toBe(true);
   expect(total()).toBe("Rp 600.000");
 
@@ -861,7 +874,7 @@ test("Inbox pages tracking order inside the payment month without changing Spent
   expect(ids()).toHaveLength(20);
   await click(button("Next"));
   await render();
-  expect(ids()).toEqual(["nota-entry-40", "nota-entry-42", "nota-entry-44"]);
+  expect(ids()).toEqual(["nota-entry-04", "nota-entry-02", "nota-entry-00"]);
   expect(total()).toBe("Rp 600.000");
 
   const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -878,7 +891,7 @@ test("Inbox pages tracking order inside the payment month without changing Spent
   expect(total()).toBe("Rp 600.000");
 
   await mount(live, "/trends?month=2026-10&group=food&q=absent");
-  live.unseen = new Set(["entry-44"]);
+  live.unseen = new Set(["entry-00"]);
   await render();
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -889,7 +902,7 @@ test("Inbox pages tracking order inside the payment month without changing Spent
     await new Promise(requestAnimationFrame);
   });
   expect(window.location.search).toBe("?month=2026-10&page=3");
-  expect(document.getElementById("nota-entry-44")?.scrollIntoView).toHaveBeenCalledWith({
+  expect(document.getElementById("nota-entry-00")?.scrollIntoView).toHaveBeenCalledWith({
     block: "center",
     behavior: "smooth",
   });

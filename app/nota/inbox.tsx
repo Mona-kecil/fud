@@ -45,8 +45,8 @@ export function inboxParams(month: string, selection: InboxSelection) {
 }
 
 const inboxPageSize = 20;
-const trackingOrder = (a: MonthTransaction, b: MonthTransaction) =>
-  b._creationTime - a._creationTime || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0);
+const transactionDateOrder = (a: MonthTransaction, b: MonthTransaction) =>
+  b.occurredAt - a.occurredAt || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0);
 
 export function inboxPageForTransaction({
   transactions,
@@ -55,7 +55,7 @@ export function inboxPageForTransaction({
   transactions: readonly MonthTransaction[];
   id: string;
 }) {
-  const index = transactions.toSorted(trackingOrder).findIndex((row) => row._id === id);
+  const index = transactions.toSorted(transactionDateOrder).findIndex((row) => row._id === id);
   return index < 0 ? null : Math.floor(index / inboxPageSize) + 1;
 }
 
@@ -82,7 +82,7 @@ export function MonthSelect() {
   );
 }
 
-const trackingDate = new Intl.DateTimeFormat("id-ID", {
+const transactionDate = new Intl.DateTimeFormat("id-ID", {
   day: "numeric",
   month: "long",
   year: "numeric",
@@ -104,7 +104,7 @@ export function Inbox({
   const { data } = live;
   const query = selection.query.trim().toLocaleLowerCase("id-ID");
   const matches = [...(data?.transactions ?? [])]
-    .sort(trackingOrder)
+    .sort(transactionDateOrder)
     .filter(
       (transaction) =>
         (selection.group === undefined || transaction.group === selection.group) &&
@@ -117,7 +117,7 @@ export function Inbox({
   const rows = matches.slice((page - 1) * inboxPageSize, page * inboxPageSize);
   const days = new Map<string, MonthTransaction[]>();
   for (const transaction of rows) {
-    const day = jakartaDate(transaction._creationTime);
+    const day = jakartaDate(transaction.occurredAt);
     const transactions = days.get(day) ?? [];
     transactions.push(transaction);
     days.set(day, transactions);
@@ -191,7 +191,7 @@ export function Inbox({
               {[...days].map(([day, transactions]) => (
                 <section key={day} className={styles.trackingDay}>
                   <h2 className={styles.dayHead}>
-                    {trackingDate.format(transactions[0]._creationTime)}
+                    {transactionDate.format(transactions[0].occurredAt)}
                   </h2>
                   {transactions.map((transaction) => (
                     <TransactionRow key={transaction._id} transaction={transaction} />
