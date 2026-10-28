@@ -13,8 +13,12 @@ export type RecordData = {
   publicKey: string | null;
 };
 
+export class ReadTransportError extends Error {}
+
 export async function read<T>(path: string): Promise<T> {
-  const response = await fetch(`/api/fud/${path}`, { cache: "no-store" });
+  const response = await fetch(`/api/fud/${path}`, { cache: "no-store" }).catch(() => {
+    throw new ReadTransportError("Couldn’t reach your record. Try Refresh.");
+  });
   if (!response.ok) throw new Error("Couldn’t load your record. Try Refresh.");
   return response.json();
 }

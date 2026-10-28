@@ -21,6 +21,7 @@ import {
   importGmail,
   ownsPushSubscription,
   read,
+  ReadTransportError,
   setPayeeGroup,
   savePreferences,
   subscribe,
@@ -34,38 +35,43 @@ import { readPushState } from "./push-control";
 const Revision = createContext(0);
 
 function useResource<T>(path: string | null, revision: number) {
-  const [result, setResult] = useState<{ path: string | null; data: T | null }>();
+  const [result, setResult] = useState<{ path: string | null; data: T | null; failed: boolean }>();
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [cache, setCache] = useState({ revision, data: new Map<string, T>() });
   const cached = useRef(cache.data);
   const cacheRevision = useRef(revision);
   const request = useRef(0);
-  const load = useCallback(() => {
-    const attempt = ++request.current;
-    if (path === null) return Promise.resolve();
-    const finish = (data: T | null) => {
-      if (request.current !== attempt || cacheRevision.current !== revision) return;
-      if (data !== null) {
-        cached.current = new Map(cached.current).set(path, data);
-        setCache({ revision, data: cached.current });
-      }
-      setResult({ path, data });
-      setRefreshing(null);
-    };
-    return read<T>(path).then(finish, () => finish(null));
-  }, [path, revision]);
+  const load = useCallback(
+    (fallback?: T) => {
+      const attempt = ++request.current;
+      if (path === null) return Promise.resolve();
+      const finish = (data: T | null, failed = false) => {
+        if (request.current !== attempt || cacheRevision.current !== revision) return;
+        if (data !== null) {
+          cached.current = new Map(cached.current).set(path, data);
+          setCache({ revision, data: cached.current });
+        }
+        setResult({ path, data, failed });
+        setRefreshing(null);
+      };
+      return read<T>(path).then(finish, (error: unknown) =>
+        finish(error instanceof ReadTransportError ? (fallback ?? null) : null, true),
+      );
+    },
+    [path, revision],
+  );
   const active = useRef({ path, revision, load });
   useLayoutEffect(() => {
     active.current = { path, revision, load };
   }, [path, revision, load]);
-  const refresh = useCallback(() => {
+  const refresh = useCallback((retain = false) => {
     const { path, revision, load } = active.current;
     const previous = path === null ? undefined : cached.current.get(path);
-    if (previous !== undefined) setResult({ path, data: previous });
+    if (previous !== undefined) setResult({ path, data: previous, failed: false });
     cached.current = new Map();
     setCache({ revision, data: cached.current });
     setRefreshing(path);
-    return load();
+    return load(retain ? previous : undefined);
   }, []);
   const cancel = useCallback(() => {
     request.current++;
@@ -87,7 +93,12 @@ function useResource<T>(path: string | null, revision: number) {
         : cache.revision === revision
           ? cache.data.get(path)
           : undefined;
-  return { data, loading: path !== null && (refreshing === path || data === undefined), refresh };
+  return {
+    data,
+    failed: result?.path === path && result.failed,
+    loading: path !== null && (refreshing === path || data === undefined),
+    refresh,
+  };
 }
 
 function usePayeeData(name: string, today: string) {
@@ -151,11 +162,14 @@ function OwnerNota({ initialView }: { initialView?: string }) {
   const gmail = useResource<GmailStatus>("gmail", 0);
   const refreshRecord = record.refresh;
   const refreshGmail = gmail.refresh;
-  const refresh = useCallback(async () => {
-    setNow(Date.now());
-    await Promise.all([refreshRecord(), refreshGmail()]);
-    setRevision((value) => value + 1);
-  }, [refreshRecord, refreshGmail]);
+  const refresh = useCallback(
+    async (retainRecord = false) => {
+      setNow(Date.now());
+      await Promise.all([refreshRecord(retainRecord), refreshGmail()]);
+      setRevision((value) => value + 1);
+    },
+    [refreshRecord, refreshGmail],
+  );
   const ids = useMemo(() => record.data?.data.transactions.map(({ _id }) => _id), [record.data]);
   const { unseen, markSeen } = useUnseen(month, ids);
   const live: Live = {
@@ -188,9 +202,9 @@ function OwnerNota({ initialView }: { initialView?: string }) {
     usePayee: usePayeeData,
     unseen,
     markSeen,
-    refresh,
+    refresh: () => refresh(true),
     refreshing: record.loading || gmail.loading,
-    refreshError: record.data === null,
+    refreshError: record.failed,
     setPayeeGroup: async (counterparty, group) => {
       await setPayeeGroup(counterparty, group);
       await refresh();
