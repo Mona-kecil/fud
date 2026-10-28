@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { Drawer } from "vaul";
 import { groups, type GroupId } from "../../domain/groups";
 import { netAmount } from "../money";
@@ -27,6 +27,9 @@ export function GroupSheet({
   const { wide, live } = useNota();
   const heading = useRef<HTMLHeadingElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
+  const historyStep = useRef<
+    { kind: "closed" } | { kind: "open"; id: string } | { kind: "closing" }
+  >({ kind: "closed" });
   const current = sheet.payees[sheet.index];
   const errors = sheet.errors.filter(({ request }) => sheet.requests.includes(request));
   const pending = sheet.pending.filter(({ request }) => sheet.requests.includes(request));
@@ -44,6 +47,67 @@ export function GroupSheet({
   useEffect(() => {
     if (sheet.open) heading.current?.focus();
   }, [sheet.open, sheet.index, payee?.name]);
+
+  const syncHistory = useEffectEvent((traversed: boolean, previousIndex?: number) => {
+    const marker: unknown = window.history.state?.fudGroupSheet;
+    const step = historyStep.current;
+    if (step.kind === "open" && marker !== step.id) {
+      historyStep.current = { kind: "closed" };
+      onClose();
+      if (typeof marker !== "string") return;
+    }
+    if (traversed && step.kind === "closing") historyStep.current = { kind: "closed" };
+    const current = historyStep.current;
+    if (current.kind === "closed") {
+      if (typeof marker === "string") {
+        const navigation = window.navigation;
+        if (navigation) {
+          const index = navigation.currentEntry?.index;
+          const forward =
+            previousIndex !== undefined &&
+            index !== undefined &&
+            previousIndex < index &&
+            navigation.canGoForward;
+          historyStep.current = { kind: "closing" };
+          window.history.go(forward ? 1 : -1);
+        } else window.history.replaceState(null, "");
+      } else if (sheet.open && !wide) {
+        const id = crypto.randomUUID();
+        historyStep.current = { kind: "open", id };
+        window.history.pushState({ fudGroupSheet: id }, "");
+      }
+    } else if (current.kind === "open" && (!sheet.open || wide)) {
+      if (marker === current.id) {
+        historyStep.current = { kind: "closing" };
+        window.history.back();
+      } else historyStep.current = { kind: "closed" };
+    }
+  });
+
+  useEffect(() => {
+    const navigation = window.navigation;
+    if (navigation) {
+      const traverse = (event: NavigationCurrentEntryChangeEvent) =>
+        syncHistory(
+          event.navigationType === "traverse",
+          event.navigationType === "traverse" ? event.from.index : undefined,
+        );
+      navigation.addEventListener("currententrychange", traverse);
+      if (historyStep.current.kind === "closed")
+        syncHistory(
+          navigation.activation?.navigationType === "traverse",
+          navigation.activation?.from?.index,
+        );
+      return () => navigation.removeEventListener("currententrychange", traverse);
+    }
+    const traverse = () => syncHistory(true);
+    window.addEventListener("popstate", traverse);
+    return () => window.removeEventListener("popstate", traverse);
+  }, []);
+
+  useEffect(() => {
+    syncHistory(false);
+  }, [sheet.open, wide]);
 
   return (
     <Drawer.Root
@@ -64,7 +128,7 @@ export function GroupSheet({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            trigger.current?.focus();
+            trigger.current?.focus({ preventScroll: true });
           }}
         >
           {!wide && <Drawer.Handle className={styles.handle} />}

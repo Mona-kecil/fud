@@ -147,7 +147,9 @@ test("required Owner onboarding survives a URL without setup and stays through G
 
 test("Group sheet cannot leave keyboard focus behind it and restores its opener on Escape", async () => {
   const live = liveData();
-  await mount(live, "/payee?name=GRAB&month=2026-10");
+  await mount(live);
+  await click(button(/Lantern Gate → Maple Court/));
+  await act(async () => root.render(createElement(Nota, { live })));
   const opener = button("Ubah");
   opener.focus();
   await click(opener);
@@ -186,6 +188,62 @@ test("Group sheet cannot leave keyboard focus behind it and restores its opener 
   expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
   expect(document.activeElement).toBe(opener);
   expect(live.setPayeeGroup).not.toHaveBeenCalled();
+  await click(button("Kembali"));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(window.location.pathname).toBe("/");
+});
+
+test("Group sheet Back preserves Payee and pending saves without forcing another traversal", async () => {
+  const save = Promise.withResolvers<unknown>();
+  const live = liveData({
+    setPayeeGroup: vi.fn(() => save.promise),
+  });
+  const render = () => act(async () => root.render(createElement(Nota, { live })));
+  const traverse = (direction: "back" | "forward") =>
+    act(async () => {
+      window.history[direction]();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  await mount(live);
+  await click(button(/Lantern Gate → Maple Court/));
+  await render();
+  const payeeUrl = window.location.href;
+  await click(button("Ubah"));
+  expect(dialog()).not.toBeNull();
+  await traverse("back");
+  await render();
+  expect(window.location.href).toBe(payeeUrl);
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  await click(button("Ubah"));
+  await click(button("Makan & minum", dialog()));
+  await traverse("back");
+  await render();
+  expect(window.location.href).toBe(payeeUrl);
+  await act(async () => save.reject(new Error("fixture write failure")));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal menyimpan");
+  expect(window.location.href).toBe(payeeUrl);
+  expect(live.setPayeeGroup).toHaveBeenCalledTimes(1);
+  await traverse("back");
+  await render();
+  expect(window.location.pathname).toBe("/");
+  await click(button(/Lantern Gate → Maple Court/));
+  await render();
+  await click(button("Ubah"));
+  window.history.pushState(null, "", "/trends?month=2026-10");
+  await render();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  const back = vi.spyOn(window.history, "back");
+  await traverse("back");
+  await render();
+  expect(back).toHaveBeenCalledOnce();
+  expect(window.location.pathname).toBe("/payee");
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
 });
 
 test.each([
@@ -325,6 +383,14 @@ test("opening a Payee from a Month row shows its name; Change opens the Group sh
     "food",
   );
   expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await click(button("Kembali"));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(window.location.pathname).toBe("/");
 });
 
 test("a suggested Group saves the Payee counterparty and closes the sheet", async () => {
