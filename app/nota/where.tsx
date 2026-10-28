@@ -210,11 +210,7 @@ export function WhereSlip() {
         )}
       </div>
       <div key={view} className={styles.swap}>
-        {view === "blocks" && !historyPending ? (
-          <Mosaic groups={data.groups} against={data.against} />
-        ) : (
-          <TallyRows />
-        )}
+        {view === "blocks" ? <Mosaic groups={data.groups} against={data.against} /> : <TallyRows />}
       </div>
       <OwnLine />
     </Slip>

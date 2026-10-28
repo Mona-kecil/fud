@@ -115,7 +115,6 @@ export function projectMonth(
     ...summary,
     transactions: data.transactions.map((transaction) => byId.get(transaction._id) ?? transaction),
     suggestions: data.suggestions.filter(({ name }) => !changes.has(name)),
-    // This snapshot has no historical Payee contributions. Comparisons wait for refresh.
     against: summary.groups
       .filter(({ group }) => group !== "own")
       .map(({ group, amountMinor }) => ({ group, amountMinor, usualMinor: null })),
