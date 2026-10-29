@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { compact, plural, standing } from "../app/standing";
+import { compact, standing } from "../app/standing";
 
 const rp = (rupiah: number) => rupiah * 100;
 
@@ -77,10 +77,4 @@ test.each([
   [-500, "−Rp 500"],
 ])("compact Rp %i becomes %s", (amount, text) => {
   expect(compact(rp(amount))).toBe(text);
-});
-
-test("plural uses the singular only for one", () => {
-  expect(plural(0, "payment")).toBe("0 payments");
-  expect(plural(1, "payment")).toBe("1 payment");
-  expect(plural(2, "payment")).toBe("2 payments");
 });

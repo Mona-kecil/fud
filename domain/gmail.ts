@@ -40,7 +40,7 @@ export type GmailStatus = {
   };
 };
 
-export function isEmailSourceId(value: unknown): value is EmailSourceId {
+function isEmailSourceId(value: unknown): value is EmailSourceId {
   return typeof value === "string" && emailSources.some(({ id }) => id === value);
 }
 

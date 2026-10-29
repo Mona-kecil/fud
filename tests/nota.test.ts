@@ -849,7 +849,6 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   expect(ids()).toEqual(
     Array.from({ length: 20 }, (_, index) => `nota-entry-${String(24 - index).padStart(2, "0")}`),
   );
-  expect(ids()).toHaveLength(20);
   expect(
     [...container.querySelectorAll('[aria-label="Transaksi"] h2 span:first-child')].map(text),
   ).toEqual(["27 Oktober 2026", "26 Oktober 2026"]);

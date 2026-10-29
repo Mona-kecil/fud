@@ -160,7 +160,7 @@ export async function gmailAddress(token: string): Promise<string> {
   return profile.emailAddress.toLowerCase();
 }
 
-export function receiptQuery(filter: ReceiptFilter) {
+function receiptQuery(filter: ReceiptFilter) {
   const branches = emailSources
     .filter(({ id }) => filter.sources.includes(id))
     .map((source) => {

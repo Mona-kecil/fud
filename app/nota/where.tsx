@@ -77,7 +77,7 @@ const choices: { id: View; label: string; Icon: () => React.ReactNode }[] = [
 const steps: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 /** A two-way switch whose thumb slides, so the change reads as one control moving. */
-export function ViewSwitch() {
+function ViewSwitch() {
   const { view, setView } = useNota();
   // A radio group is one tab stop; arrows move the choice and the focus together.
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {

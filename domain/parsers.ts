@@ -29,7 +29,7 @@ export type ParsedGrabReceipt = {
 };
 
 // Existing Transaction Parsers omit the discriminator.
-export type ParserOutput =
+type ParserOutput =
   | (ParsedTransaction & { type?: "transaction" })
   | { type: "grabReceipt"; grabReceipt: ParsedGrabReceipt };
 
