@@ -1103,16 +1103,18 @@ test("Demo keeps backfill under September payment dates and order across reload 
       container.querySelector<HTMLSelectElement>('[aria-label="Bulan transaksi"]')?.value,
     ).toBe(month);
     const rows = container.querySelector('[aria-label="Transaksi"]')!;
-    expect([...rows.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual(
-      days.map((day) => `${day} ${headingMonth} 2026`),
-    );
+    expect(
+      [...rows.querySelectorAll("h2 span:first-child")].map((heading) => heading.textContent),
+    ).toEqual(days.map((day) => `${day} ${headingMonth} 2026`));
     expect([...rows.querySelectorAll("button time")].map((time) => time.textContent)).toEqual(
       days.map((day) => `${day} ${rowMonth} 2026 · 12:00`),
     );
     expect(rows.querySelectorAll("button")).toHaveLength(10);
     expect(rows.querySelector("button")?.textContent).toContain("Maple Market");
     const backfill = rows.querySelector(`#nota-demo-${month}-0`)!;
-    expect(backfill.parentElement?.querySelector("h2")?.textContent).toBe(`2 ${headingMonth} 2026`);
+    expect(backfill.parentElement?.querySelector("h2 span:first-child")?.textContent).toBe(
+      `2 ${headingMonth} 2026`,
+    );
     expect(backfill.querySelector("time")?.textContent).toBe(`2 ${rowMonth} 2026 · 12:00`);
     return rows.textContent;
   };

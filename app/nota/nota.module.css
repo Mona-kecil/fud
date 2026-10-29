@@ -1118,6 +1118,7 @@
 .trackingDay {
   border-top: 1px solid var(--rule);
   padding-top: 12px;
+  padding-bottom: 12px;
 }
 
 .inboxList .row {

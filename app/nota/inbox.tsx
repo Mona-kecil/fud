@@ -2,13 +2,7 @@
 
 import { useEffect, useLayoutEffect, type RefObject } from "react";
 import { groups, type GroupId } from "../../domain/groups";
-import {
-  jakartaDate,
-  monthLabel,
-  shiftMonth,
-  transactionName,
-  type MonthTransaction,
-} from "../month";
+import { daysFor, monthLabel, shiftMonth, transactionName, type MonthTransaction } from "../month";
 import { netAmount } from "../money";
 import { groupLabel, useNota } from "./context";
 import { TransactionRow } from "./month";
@@ -115,13 +109,7 @@ export function Inbox({
   const pages = Math.max(1, Math.ceil(matches.length / inboxPageSize));
   const page = Math.min(selection.page, pages);
   const rows = matches.slice((page - 1) * inboxPageSize, page * inboxPageSize);
-  const days = new Map<string, MonthTransaction[]>();
-  for (const transaction of rows) {
-    const day = jakartaDate(transaction.occurredAt);
-    const transactions = days.get(day) ?? [];
-    transactions.push(transaction);
-    days.set(day, transactions);
-  }
+  const days = daysFor(rows);
   useEffect(() => {
     if (data && page !== selection.page) onChange({ kind: "clamp-page", page });
   }, [data, page, selection.page, onChange]);
@@ -188,14 +176,22 @@ export function Inbox({
                     : "Tidak ada transaksi yang cocok."}
                 </p>
               )}
-              {[...days].map(([day, transactions]) => (
-                <section key={day} className={styles.trackingDay}>
+              {days.map((day) => (
+                <section key={day.date} className={styles.trackingDay}>
                   <h2 className={styles.dayHead}>
-                    {transactionDate.format(transactions[0].occurredAt)}
+                    <span>{transactionDate.format(day.transactions[0].occurredAt)}</span>
+                    <span className={styles.num}>{day.transactions.length}×</span>
                   </h2>
-                  {transactions.map((transaction) => (
+                  {day.transactions.map((transaction) => (
                     <TransactionRow key={transaction._id} transaction={transaction} />
                   ))}
+                  <div className={styles.subtotal}>
+                    <span>Subtotal</span>
+                    <span className={styles.leader} />
+                    <span className={`${styles.num} ${styles.amount}`}>
+                      {netAmount(day.amountMinor)}
+                    </span>
+                  </div>
                 </section>
               ))}
             </>

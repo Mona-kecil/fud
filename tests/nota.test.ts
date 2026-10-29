@@ -816,6 +816,9 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
     ...template,
     _id: `entry-${String(index).padStart(2, "0")}`,
     counterparty: `Fictional entry ${index}`,
+    amountMinor: 100_000,
+    direction: "debit" as const,
+    currency: "IDR",
     trip: undefined,
     occurredAt: Date.parse("2026-10-26T02:00:00+07:00") + Math.max(0, index - 1) * 3_600_000,
     _creationTime: Date.parse("2026-10-31T17:00:00Z") - (index === 0 ? 2 : index) * 60_000,
@@ -831,9 +834,13 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   expect(ids()).toEqual(
     Array.from({ length: 20 }, (_, index) => `nota-entry-${String(44 - index).padStart(2, "0")}`),
   );
-  expect([...container.querySelectorAll('[aria-label="Transaksi"] h2')].map(text)).toEqual([
-    "27 Oktober 2026",
-  ]);
+  expect(
+    [...container.querySelectorAll('[aria-label="Transaksi"] h2 span:first-child')].map(text),
+  ).toEqual(["27 Oktober 2026"]);
+  expect(container.querySelector('[aria-label="Transaksi"] h2')?.textContent).toContain("20×");
+  expect(text(container.querySelector('[aria-label="Transaksi"] section')!)).toContain(
+    "SubtotalRp 20.000",
+  );
   expect(text(document.getElementById("nota-entry-44")!)).toContain("27 Okt 2026 · 21:00");
   expect(total()).toBe("Rp 600.000");
   expect(button("Previous").disabled).toBe(true);
@@ -843,10 +850,9 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
     Array.from({ length: 20 }, (_, index) => `nota-entry-${String(24 - index).padStart(2, "0")}`),
   );
   expect(ids()).toHaveLength(20);
-  expect([...container.querySelectorAll('[aria-label="Transaksi"] h2')].map(text)).toEqual([
-    "27 Oktober 2026",
-    "26 Oktober 2026",
-  ]);
+  expect(
+    [...container.querySelectorAll('[aria-label="Transaksi"] h2 span:first-child')].map(text),
+  ).toEqual(["27 Oktober 2026", "26 Oktober 2026"]);
   expect(text(document.getElementById("nota-entry-23")!)).toContain("27 Okt 2026 · 00:00");
   expect(text(document.getElementById("nota-entry-22")!)).toContain("26 Okt 2026 · 23:00");
   await click(button("Next"));
@@ -858,9 +864,9 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
     "nota-entry-00",
     "nota-entry-01",
   ]);
-  expect([...container.querySelectorAll('[aria-label="Transaksi"] h2')].map(text)).toEqual([
-    "26 Oktober 2026",
-  ]);
+  expect(
+    [...container.querySelectorAll('[aria-label="Transaksi"] h2 span:first-child')].map(text),
+  ).toEqual(["26 Oktober 2026"]);
   expect(button("Next").disabled).toBe(true);
   expect(total()).toBe("Rp 600.000");
 
