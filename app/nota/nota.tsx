@@ -19,6 +19,7 @@ import type { GroupId } from "../../domain/groups";
 import { defaultPreferences } from "../../domain/preferences";
 import { formatUnsignedAmount } from "../money";
 import { Settings } from "./settings";
+import { signOut } from "../snapshot";
 import {
   emptySheet,
   payeeKey,
@@ -880,7 +881,7 @@ function SignOut() {
   if (live.demo) return null;
   return (
     <div className={styles.signOut}>
-      <a className={styles.chip} href="/sign-out">
+      <a className={styles.chip} href="/sign-out" onClick={signOut} onAuxClick={signOut}>
         Keluar
       </a>
     </div>

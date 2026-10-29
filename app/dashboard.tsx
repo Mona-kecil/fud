@@ -21,6 +21,8 @@ import {
   importGmail,
   ownsPushSubscription,
   read,
+  ReadAuthError,
+  ReadServerError,
   ReadTransportError,
   setPayeeGroup,
   savePreferences,
@@ -31,15 +33,24 @@ import {
 import type { Live, PayeeData } from "./nota/context";
 import { Nota } from "./nota/nota";
 import { readPushState } from "./push-control";
+import { clearSnapshots, generationKey, readSnapshot, saveSnapshot } from "./snapshot";
 
 const Revision = createContext(0);
 
-function useResource<T>(path: string | null, revision: number) {
+function useResource<T>(
+  path: string | null,
+  revision: number,
+  snapshot?: {
+    read: (path: string) => Promise<T | undefined>;
+    save: (path: string, data: T) => Promise<void>;
+  },
+) {
   const [result, setResult] = useState<{
     path: string | null;
     revision: number;
     data: T | null;
     failed: boolean;
+    snapshot?: boolean;
   }>();
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const [cache, setCache] = useState({ revision, data: new Map<string, T>() });
@@ -47,36 +58,78 @@ function useResource<T>(path: string | null, revision: number) {
   const cacheRevision = useRef(revision);
   const request = useRef(0);
   const load = useCallback(
-    (fallback?: T) => {
+    (fallback?: T, restore = false) => {
       const attempt = ++request.current;
       if (path === null) return Promise.resolve();
+      setRefreshing(path);
+      let settled = false;
+      const saved =
+        restore && snapshot
+          ? snapshot.read(path).catch(() => undefined)
+          : Promise.resolve(undefined);
+      void saved.then((data) => {
+        if (
+          data === undefined ||
+          settled ||
+          request.current !== attempt ||
+          cacheRevision.current !== revision
+        )
+          return;
+        setResult({ path, revision, data, failed: false, snapshot: true });
+      });
       const finish = (data: T | null, failed = false) => {
+        settled = true;
         if (request.current !== attempt || cacheRevision.current !== revision) return;
-        if (data !== null) {
+        if (data !== null && !failed) {
           cached.current = new Map(cached.current).set(path, data);
           setCache({ revision, data: cached.current });
         }
-        setResult({ path, revision, data, failed });
+        setResult({ path, revision, data, failed, snapshot: failed });
         setRefreshing(null);
       };
-      return read<T>(path).then(finish, (error: unknown) =>
-        finish(error instanceof ReadTransportError ? (fallback ?? null) : null, true),
+      return read<T>(path).then(
+        (data) => {
+          if (request.current === attempt && cacheRevision.current === revision && snapshot)
+            void snapshot.save(path, data).catch(() => {});
+          finish(data);
+        },
+        async (error: unknown) => {
+          if (error instanceof ReadAuthError) {
+            if (snapshot) void clearSnapshots().catch(() => {});
+            return finish(null, true);
+          }
+          if (
+            !(error instanceof ReadTransportError) &&
+            !(snapshot && error instanceof ReadServerError)
+          )
+            return finish(null, true);
+          finish(fallback ?? (await saved) ?? null, true);
+        },
       );
     },
-    [path, revision],
+    [path, revision, snapshot],
   );
-  const active = useRef({ path, revision, load });
+  const active = useRef({ path, revision, load, result });
   useLayoutEffect(() => {
-    active.current = { path, revision, load };
-  }, [path, revision, load]);
+    active.current = { path, revision, load, result };
+  }, [path, revision, load, result]);
   const refresh = useCallback((retain = false) => {
-    const { path, revision, load } = active.current;
-    const previous = path === null ? undefined : cached.current.get(path);
-    if (previous !== undefined) setResult({ path, revision, data: previous, failed: false });
+    const { path, revision, load, result } = active.current;
+    const previous =
+      path === null
+        ? undefined
+        : (cached.current.get(path) ??
+          (result?.path === path && result.revision === revision
+            ? (result.data ?? undefined)
+            : undefined));
+    const fromSnapshot =
+      result?.path === path && result.revision === revision && result.snapshot === true;
+    if (previous !== undefined)
+      setResult({ path, revision, data: previous, failed: false, snapshot: fromSnapshot });
     cached.current = new Map();
     setCache({ revision, data: cached.current });
     setRefreshing(path);
-    return load(retain ? previous : undefined);
+    return load(retain || fromSnapshot ? previous : undefined);
   }, []);
   const cancel = useCallback(() => {
     request.current++;
@@ -87,7 +140,7 @@ function useResource<T>(path: string | null, revision: number) {
       cacheRevision.current = revision;
     }
     if (path !== null && cached.current.has(path)) return;
-    void load();
+    void load(undefined, true);
     return cancel;
   }, [load, revision, cancel, path]);
   const data =
@@ -102,6 +155,7 @@ function useResource<T>(path: string | null, revision: number) {
     data,
     failed: result?.path === path && result.revision === revision && result.failed,
     loading: path !== null && (refreshing === path || data === undefined),
+    snapshot: result?.path === path && result.revision === revision && result.snapshot === true,
     refresh,
   };
 }
@@ -144,7 +198,14 @@ function useUnseen(month: string, ids: string[] | undefined) {
   return { unseen, markSeen };
 }
 
-function OwnerNota({ initialView }: { initialView?: string }) {
+function OwnerNota({ initialView, owner }: { initialView?: string; owner?: string }) {
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (event.key === generationKey) window.location.reload();
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
   const pushState = useRef<ReturnType<typeof readPushState> | null>(null);
   const readPush = useCallback(() => {
     pushState.current ??= readPushState(ownsPushSubscription).catch((error) => {
@@ -163,7 +224,21 @@ function OwnerNota({ initialView }: { initialView?: string }) {
   const today = jakartaDate(now);
   const currentMonth = today.slice(0, 7);
   const month = shownMonth(params.get("month"), currentMonth);
-  const record = useResource<RecordData>(`dashboard?${new URLSearchParams({ month, today })}`, 0);
+  const snapshot = useMemo(
+    () =>
+      owner
+        ? {
+            read: (path: string) => readSnapshot(owner, path),
+            save: (path: string, data: RecordData) => saveSnapshot(owner, path, data),
+          }
+        : undefined,
+    [owner],
+  );
+  const record = useResource<RecordData>(
+    `dashboard?${new URLSearchParams({ month, today })}`,
+    0,
+    snapshot,
+  );
   const gmail = useResource<GmailStatus>("gmail", 0);
   const refreshRecord = record.refresh;
   const refreshGmail = gmail.refresh;
@@ -175,7 +250,10 @@ function OwnerNota({ initialView }: { initialView?: string }) {
     },
     [refreshRecord, refreshGmail],
   );
-  const ids = useMemo(() => record.data?.data.transactions.map(({ _id }) => _id), [record.data]);
+  const ids = useMemo(
+    () => (record.snapshot ? undefined : record.data?.data.transactions.map(({ _id }) => _id)),
+    [record.data, record.snapshot],
+  );
   const { unseen, markSeen } = useUnseen(month, ids);
   const live: Live = {
     preferences: record.data?.preferences,
@@ -239,10 +317,10 @@ function OwnerNota({ initialView }: { initialView?: string }) {
   );
 }
 
-export function Dashboard({ initialView }: { initialView?: string }) {
+export function Dashboard({ initialView, owner }: { initialView?: string; owner?: string }) {
   return (
     <Suspense>
-      <OwnerNota initialView={initialView} />
+      <OwnerNota initialView={initialView} owner={owner} />
     </Suspense>
   );
 }

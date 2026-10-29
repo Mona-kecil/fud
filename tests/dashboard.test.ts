@@ -14,8 +14,23 @@ import type { GmailStatus } from "../domain/gmail";
 import { monthData } from "./fixtures/nota";
 import { payeeData } from "./fixtures/payee";
 
-const mocks = vi.hoisted(() => ({ withAuth: vi.fn(), cookies: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  withAuth: vi.fn(),
+  cookies: vi.fn(),
+  snapshots: new Map<string, unknown>(),
+}));
 vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: mocks.withAuth }));
+vi.mock("../app/snapshot", () => ({
+  readSnapshot: async (owner: string, path: string) => mocks.snapshots.get(`${owner}:${path}`),
+  saveSnapshot: async (owner: string, path: string, data: unknown) => {
+    mocks.snapshots.set(`${owner}:${path}`, data);
+  },
+  signOut: () => {},
+  generationKey: "fud.snapshot-generation",
+  clearSnapshots: async () => {
+    mocks.snapshots.clear();
+  },
+}));
 vi.mock("next/headers", () => ({ cookies: mocks.cookies }));
 vi.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,
@@ -45,6 +60,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-08T17:00:00Z"));
   localStorage.clear();
+  mocks.snapshots.clear();
   sessionStorage.clear();
   window.history.replaceState(null, "", "/?month=2026-08");
   container = document.createElement("div");
@@ -95,7 +111,129 @@ test("a second signed-in user reaches their record without the removed singleton
   mocks.cookies.mockResolvedValue({ get: () => ({ value: "blocks" }) });
   const page = await OwnerPage();
   expect(page.type).toBe(Dashboard);
-  expect(page.props).toEqual({ initialView: "blocks" });
+  expect(page.props).toEqual({ initialView: "blocks", owner: "a-different-user" });
+});
+
+test("a restart shows only the Owner's saved record until the fresh response arrives", async () => {
+  const response = Promise.withResolvers<Response>();
+  let pending = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+      return pending ? (await response.promise).clone() : Response.json(record());
+    }),
+  );
+  mocks.cookies.mockResolvedValue({ get: () => undefined });
+  mocks.withAuth.mockResolvedValue({ user: { id: "first" } });
+  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(null));
+  pending = true;
+  await act(async () => root.render(await OwnerPage()));
+  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
+  mocks.withAuth.mockResolvedValue({ user: { id: "second" } });
+  await act(async () => root.render(await OwnerPage()));
+  expect(summary()).toBe("…");
+  await act(async () =>
+    response.resolve(Response.json({ ...record(), data: monthData({ spentMinor: 90_000_000 }) })),
+  );
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp900.000");
+});
+
+test("a failed refresh keeps the saved record for a network error but hides it after an authorization error", async () => {
+  let failure = false;
+  let unauthorized = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+      if (failure) throw new TypeError("offline");
+      return unauthorized ? new Response(null, { status: 401 }) : Response.json(record());
+    }),
+  );
+  mocks.cookies.mockResolvedValue({ get: () => undefined });
+  mocks.withAuth.mockResolvedValue({ user: { id: "first" } });
+  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(null));
+  failure = true;
+  await act(async () => root.render(await OwnerPage()));
+  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
+  expect(container.textContent).toContain("Catatan belum dapat dimuat");
+  await act(async () => root.render(null));
+  failure = false;
+  unauthorized = true;
+  await act(async () => root.render(await OwnerPage()));
+  expect(summary()).toBe("…");
+});
+
+test("a failed snapshot is fetched again after changing months and server outages retain it", async () => {
+  let offline = false;
+  let outage = false;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    if (offline) throw new TypeError("offline");
+    if (outage) return new Response(null, { status: 503 });
+    return Response.json(record());
+  });
+  vi.stubGlobal("fetch", fetch);
+  mocks.cookies.mockResolvedValue({ get: () => undefined });
+  mocks.withAuth.mockResolvedValue({ user: { id: "first" } });
+  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(null));
+  offline = true;
+  await act(async () => root.render(await OwnerPage()));
+  expect(container.textContent).toContain("Catatan belum dapat dimuat");
+  offline = false;
+  window.history.replaceState(null, "", "/?month=2026-09");
+  await act(async () => root.render(await OwnerPage()));
+  window.history.replaceState(null, "", "/?month=2026-08");
+  const before = fetch.mock.calls.filter(([path]) => path.includes("month=2026-08")).length;
+  await act(async () => root.render(await OwnerPage()));
+  expect(fetch.mock.calls.filter(([path]) => path.includes("month=2026-08"))).toHaveLength(
+    before + 1,
+  );
+  outage = true;
+  await click(button("Muat ulang"));
+  expect(
+    container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent?.replace(/\s/g, ""),
+  ).toContain("Rp600.000");
+  expect(container.textContent).toContain("Catatan belum dapat dimuat");
+});
+
+test("refreshing a saved snapshot does not mark the first fresh transactions as new", async () => {
+  let offline = false;
+  let pending = false;
+  const fresh = Promise.withResolvers<Response>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+      if (offline) throw new TypeError("offline");
+      return pending ? fresh.promise : Response.json(record());
+    }),
+  );
+  mocks.cookies.mockResolvedValue({ get: () => undefined });
+  mocks.withAuth.mockResolvedValue({ user: { id: "first" } });
+  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(null));
+  offline = true;
+  await act(async () => root.render(await OwnerPage()));
+  offline = false;
+  pending = true;
+  await click(button("Muat ulang"));
+  const data = record();
+  const transaction = { ...data.data.transactions[0], _id: "new-transaction" };
+  await act(async () =>
+    fresh.resolve(
+      Response.json({
+        ...data,
+        data: { ...data.data, transactions: [...data.data.transactions, transaction] },
+      }),
+    ),
+  );
+  expect(container.querySelector('[aria-label="Baru"]')).toBeNull();
 });
 
 test("tab changes and revisited months reuse data while Refresh and Group changes invalidate cached months", async () => {
