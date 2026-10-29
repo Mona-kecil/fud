@@ -1,8 +1,15 @@
+"use client";
+
 import Image from "next/image";
 import styles from "./nota/nota.module.css";
 import Link from "next/link";
+import { useEffect } from "react";
+import { clearSnapshots } from "./snapshot";
 
 export function SignedOutView() {
+  useEffect(() => {
+    void clearSnapshots().catch(() => {});
+  }, []);
   return (
     <main className={`${styles.theme} ${styles.root}`}>
       <div className={styles.gate}>

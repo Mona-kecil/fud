@@ -14,11 +14,16 @@ export type RecordData = {
 };
 
 export class ReadTransportError extends Error {}
+export class ReadAuthError extends Error {}
+export class ReadServerError extends Error {}
 
 export async function read<T>(path: string): Promise<T> {
   const response = await fetch(`/api/fud/${path}`, { cache: "no-store" }).catch(() => {
     throw new ReadTransportError("Couldn’t reach your record. Try Refresh.");
   });
+  if (response.status === 401 || response.status === 403)
+    throw new ReadAuthError("Couldn’t load your record. Try Refresh.");
+  if (response.status >= 500) throw new ReadServerError("Couldn’t load your record. Try Refresh.");
   if (!response.ok) throw new Error("Couldn’t load your record. Try Refresh.");
   return response.json();
 }

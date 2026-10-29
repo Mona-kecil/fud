@@ -6,6 +6,7 @@ import { useState } from "react";
 import { groups, type GroupId } from "../../domain/groups";
 import { readPreferencesInput, type OwnerPreferences } from "../../domain/preferences";
 import { PushControl } from "../push-control";
+import { signOut } from "../snapshot";
 import { groupLabel, useNota } from "./context";
 import { GmailControl } from "./gmail";
 import { BigPaymentHelp } from "./paper";
@@ -196,7 +197,7 @@ export function Settings(
               </button>
             </div>
           ) : (
-            <a className={styles.chip} href="/sign-out">
+            <a className={styles.chip} href="/sign-out" onClick={signOut} onAuxClick={signOut}>
               Keluar
             </a>
           )}
