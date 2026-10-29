@@ -453,7 +453,3 @@ export class Ledger {
       .run();
   }
 }
-
-export type MonthData = Awaited<ReturnType<Ledger["month"]>>;
-export type TrendsData = Awaited<ReturnType<Ledger["trends"]>>;
-export type PayeeData = Awaited<ReturnType<Ledger["payee"]>>;

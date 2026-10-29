@@ -2,9 +2,6 @@ import { signGap, signLevel, type SignLevel } from "../domain/spendingRules";
 import { compact } from "../domain/money";
 import { formatUnsignedAmount } from "./money";
 
-export const plural = (count: number, word: string) =>
-  `${count} ${count === 1 ? word : `${word}s`}`;
-
 export { compact } from "../domain/money";
 export type Level = SignLevel;
 type Standing = { text: string; level: Level; gap: number | null };

@@ -11,7 +11,7 @@ export const aiGrant = z.object({
 });
 export type AiGrant = z.infer<typeof aiGrant>;
 
-export const groupChange = z.strictObject({
+const groupChange = z.strictObject({
   payeeKey: z.string().trim().min(1).max(200),
   from: groupId.nullable(),
   to: groupId.nullable(),
@@ -29,7 +29,6 @@ export const groupBatch = z.object({
   expiresAt: z.number().int(),
   appliedVersion: z.number().int().nullable(),
 });
-export type GroupBatch = z.infer<typeof groupBatch>;
 
 export const aiSettings = z.object({
   grants: z.array(aiGrant),

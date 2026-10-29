@@ -1,5 +1,5 @@
 import type { EmailPayload } from "./emailPayload";
-import type { ParsedGrabReceipt, ParsedTransaction } from "./parsers";
+import type { ParsedTransaction } from "./parsers";
 
 export type Transaction = ParsedTransaction & {
   _id: string;
@@ -19,5 +19,3 @@ export type InboundEmail = Omit<EmailPayload, "text" | "html"> & {
   _creationTime: number;
   parse: ParseStatus;
 };
-
-export type GrabReceipt = ParsedGrabReceipt & { _id: string; emailId: string };

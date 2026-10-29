@@ -121,10 +121,6 @@ export function projectMonth(
   };
 }
 
-export function payeeHref(name: string, month: string) {
-  return `/payee?name=${encodeURIComponent(name)}&month=${month}`;
-}
-
 export const monthLabel = (month: string, year = true) =>
   new Intl.DateTimeFormat("id-ID", {
     month: "long",
