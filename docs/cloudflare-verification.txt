@@ -11,8 +11,15 @@ Cloudflare platform check passed. SSR, Owner and token isolation, PKCE, account 
 --dry-run: exiting now.
 
 Live account checks
-fud-web created with no deployed version. Production and Preview hosts disabled.
-Access application creation returned HTTP 403 auth.forbidden.
-User-scoped setup token verifies active and can read Workers, but Builds returns HTTP 403.
-check:preview-access and deploy:web both refuse to publish while Access is unconfigured.
-Workers Builds connection and hosted Access remain pending.
+The existing user token now grants Workers Builds Configuration Edit and Account Access Apps and Policies Edit.
+Safari confirmed the token update. Builds token listing returns HTTP 200.
+Fud preview reviewers Access application exists with a native preview_worker destination for fud-web.
+Its single allow policy includes only the Owner's email. No Bypass policies or public paths exist.
+pnpm check:preview-access passes against the live account.
+Workers Builds connects Mona-kecil/fud, production branch main, with isolated Worker Previews enabled.
+Build command: pnpm build:cloudflare. Production command: pnpm deploy:web. Preview command: pnpm preview:web.
+Build variables: NODE_VERSION=24, SKIP_DEPENDENCY_INSTALL=1, and the Cloudflare account id.
+Builds uses the account's existing Workers Builds token. No credentials are application runtime variables.
+The initial connection created legacy branch triggers. The migrate_to_previews API converted the new connection to isolated Worker Previews.
+Production workers.dev remains disabled. The production custom domain has not changed.
+First hosted branch build and Access sign-in verification remain pending.
