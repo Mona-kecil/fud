@@ -1,0 +1,30 @@
+Local verification output
+Source head 545ac142aaf3e3404703c8b6b6938b84ef628a26
+
+$ pnpm test
+RUN  v5.0.3 /Users/monakecil/.t3/worktrees/fud/t3-0a813780
+Test Files  26 passed (26)
+Tests  645 passed (645)
+Start at  17:20:12
+Duration  11.34s (tests 55%, transform 23%, import 14%, environment 7%, worker 1%)
+
+$ pnpm typecheck
+svelte-check found 0 errors and 0 warnings
+
+$ pnpm build
+✓ built in 2.57s
+✓ built in 1.32s
+> Using @sveltejs/adapter-cloudflare
+✔ done
+
+$ pnpm check:platform
+Cloudflare platform check passed. Populated SSR, concurrent Owner isolation, token isolation, demo bypass, same-host PKCE, Owner-switch callback and sign-out passed.
+
+$ node scripts/check-web.mjs
+$ node scripts/check-web-interactions.mjs
+$ node scripts/check-web-links.mjs
+Verified 16 demo screens without private API calls or browser errors.
+Verified Group focus, history, persistence, view preference, onboarding, and reset.
+Verified transaction navigation with JavaScript disabled.
+
+Providers use fixtures. Physical iPhone and production consent checks remain for cutover.
