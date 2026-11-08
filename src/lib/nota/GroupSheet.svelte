@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { resolve } from "$app/paths";
   import { groups, type GroupId } from "../../../domain/groups";
   import { netAmount } from "../../../app/money";
   import {
@@ -58,6 +59,10 @@
   );
   const historyMarker = () =>
     "fudGroupSheet" in page.state ? page.state.fudGroupSheet : undefined;
+  function sheetPath() {
+    const url = page.shallow?.url ?? page.url;
+    return `${url.pathname}${url.search}${url.hash}`;
+  }
   function removeMarker() {
     const navigation = window.navigation;
     if (navigation) {
@@ -71,7 +76,11 @@
     }
     const state = { ...page.state };
     if ("fudGroupSheet" in state) delete state.fudGroupSheet;
-    void goto((page.shallow?.url ?? page.url).href, { shallow: true, replace: true, state });
+    void goto(resolve(sheetPath()), {
+      shallow: true,
+      replace: true,
+      state,
+    });
   }
   $effect(() => {
     const wide = nota.wide;
@@ -95,7 +104,7 @@
     } else if (!marker && active && !wide && !closing) {
       marker = crypto.randomUUID();
       pushing = true;
-      void goto((page.shallow?.url ?? page.url).href, {
+      void goto(resolve(sheetPath()), {
         shallow: true,
         state: { ...page.state, fudGroupSheet: marker },
       }).finally(() => {
@@ -177,7 +186,7 @@
   function pointerDown(event: PointerEvent) {
     if (event.button !== 0) return;
     start = { x: event.clientX, y: event.clientY, time: event.timeStamp };
-    event.currentTarget instanceof HTMLElement &&
+    if (event.currentTarget instanceof HTMLElement)
       event.currentTarget.setPointerCapture(event.pointerId);
   }
   function pointerMove(event: PointerEvent) {
@@ -192,10 +201,8 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_redundant_roles (The existing browser checks query the explicit dialog role.) -->
 <dialog
   bind:this={dialog}
-  role="dialog"
   aria-modal="true"
   aria-labelledby="group-sheet-title"
   aria-describedby="group-sheet-description"
@@ -234,10 +241,9 @@
     }
   }}
 >
-  {#if !nota.wide}<div
+  {#if !nota.wide}<button
       class={styles.handle}
-      role="button"
-      tabindex="0"
+      type="button"
       aria-label="Tutup kategori"
       style="touch-action: none"
       onpointerdown={pointerDown}
@@ -247,10 +253,8 @@
         drag = 0;
         start = null;
       }}
-      onkeydown={(event) => {
-        if (event.key === "Enter" || event.key === " ") onClose();
-      }}
-    ></div>{/if}
+      onclick={onClose}
+    ></button>{/if}
   {#if !payee || sheet.payees.length > 1}<p class={cx(styles.rowSub, styles.num)}>
       {payee
         ? `${Math.min(sheet.index + 1, sheet.payees.length)} dari ${sheet.payees.length}`

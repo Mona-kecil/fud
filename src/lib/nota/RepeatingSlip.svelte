@@ -72,7 +72,7 @@
                   </span>
                 </span>
                 <span class={cx(styles.rowSub, soon && styles.red)}>
-                  {payment.nextDate < live.today ? "Perkiraan" : "Berikutnya"}{" "}
+                  {payment.nextDate < live.today ? "Perkiraan" : "Berikutnya"}
                   {dayLabel(payment.nextDate, false)}
                   {soon ? ` · ${days} hari lagi` : ""}
                 </span>

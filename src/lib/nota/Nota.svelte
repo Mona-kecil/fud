@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { onMount, untrack } from "svelte";
   import { page } from "$app/state";
   import { cubicBezier } from "motion";
@@ -369,14 +370,14 @@
         >{/if}
       {@render brand()}
       <div class={styles.phoneActions}>
-        {#if live.demo}<a class={styles.chip} href="/sign-in">Masuk</a>{:else}<button
+        {#if live.demo}<a class={styles.chip} href={resolve("/sign-in")}>Masuk</a>{:else}<button
             class={styles.iconButton}
             aria-label={live.refreshing ? "Memuat…" : "Muat ulang"}
             disabled={live.refreshing}
             onclick={() => void live.refresh?.()}><Icon name="RepeatIcon" /></button
           >{/if}
         <a
-          href={phoneHref("settings", live.month, selection, base)}
+          href={resolve(phoneHref("settings", live.month, selection, base))}
           class={styles.iconButton}
           aria-label="Pengaturan"
           onclick={inPlace(() => go(phoneHref("settings", live.month, selection, base)))}
@@ -393,7 +394,7 @@
         {#if live.demo}<span>Demo · data contoh</span><button
             class={styles.chip}
             onclick={live.demo.reset}>Atur ulang demo</button
-          ><a class={styles.chip} href="/sign-in">Masuk</a>
+          ><a class={styles.chip} href={resolve("/sign-in")}>Masuk</a>
         {:else}<button
             class={styles.chip}
             disabled={live.refreshing}
@@ -448,7 +449,7 @@
       <nav class={styles.rail} aria-label="Navigasi Fud">
         {@render brand()}
         {#each tabs as item (item.id)}<a
-            href={tabHref(item.id, live.month, base)}
+            href={resolve(tabHref(item.id, live.month, base))}
             class={styles.railItem}
             aria-current={tab === item.id ? "page" : undefined}
             onclick={inPlace(() => showTab(item.id))}
@@ -462,8 +463,11 @@
           >{/each}
         <div class={styles.railFoot}>
           {#if !live.demo}<div class={styles.signOut}>
-              <a class={styles.chip} href="/sign-out" onclick={signOut} onauxclick={signOut}
-                >Keluar</a
+              <a
+                class={styles.chip}
+                href={resolve("/sign-out")}
+                onclick={signOut}
+                onauxclick={signOut}>Keluar</a
               >
             </div>{/if}
         </div>
@@ -520,7 +524,7 @@
         {/if}
         <nav class={styles.tabbar} aria-label="Navigasi Fud">
           {#each phoneTabs as item (item.id)}<a
-              href={phoneHref(item.id, live.month, selection, base)}
+              href={resolve(phoneHref(item.id, live.month, selection, base))}
               class={styles.tab}
               aria-current={phoneTab === item.id ? "page" : undefined}
               onclick={inPlace(() => go(phoneHref(item.id, live.month, selection, base)))}

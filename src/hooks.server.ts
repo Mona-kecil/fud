@@ -25,7 +25,6 @@ export const handle: Handle = async ({ event, resolve }) => {
   try {
     authenticate = authHandle();
   } catch {
-    // Missing configuration still allows the signed-out view to render.
     const response = await resolve(event);
     for (const [name, value] of Object.entries(privateHeaders)) response.headers.set(name, value);
     return response;

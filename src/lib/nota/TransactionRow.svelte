@@ -19,7 +19,6 @@
     const mark = markSeen;
     if (!unseen || !element) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // A mark clears after the row has sat in view long enough to be read.
     const observer = new IntersectionObserver(
       ([entry]) => {
         clearTimeout(timer);
@@ -78,10 +77,10 @@
             month: "short",
             year: "numeric",
             timeZone: "Asia/Jakarta",
-          }).format(transaction.occurredAt)}{" "}
+          }).format(transaction.occurredAt)}
           · {clock(transaction.occurredAt)}
-        </time>{" "}
-        ·{" "}
+        </time>
+        ·
       {/if}
 
       <Dot group={transaction.group} />

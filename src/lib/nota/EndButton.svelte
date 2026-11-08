@@ -26,7 +26,6 @@
     ? `Konfirmasi: akhiri pembayaran rutin ke ${name} dalam ${payment.currency}`
     : `Akhiri pembayaran rutin ke ${name} dalam ${payment.currency}`}
   onclick={() => {
-    // A second tap confirms, so a stray tap on a list row ends nothing.
     if (!armed) return (armed = true);
     armed = false;
     endPayment(payment);

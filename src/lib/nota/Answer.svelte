@@ -28,10 +28,10 @@
   </p>
 {:else}
   <p class={styles.answer}>
-    Pengeluaran harian{" "}
+    Pengeluaran harian
     <span class={styles.level} data-level={level ?? undefined}>
       <Rolling value={Math.abs(gap)} />
-    </span>{" "}
+    </span>
     {gap > 0 ? "di atas" : "di bawah"} kebiasaan {when}.
   </p>
 {/if}

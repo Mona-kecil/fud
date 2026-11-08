@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import {
     inboxParams,
     inboxPageSize,
@@ -55,8 +56,9 @@
   });
   let positionKey = $derived(inboxParams(live.month, selection).toString());
   $effect(() => {
+    const key = positionKey;
     if (data && page === selection.page && listRef)
-      listRef.scrollTop = positions.get(positionKey) ?? 0;
+      listRef.scrollTop = untrack(() => positions.get(key)) ?? 0;
   });
 </script>
 

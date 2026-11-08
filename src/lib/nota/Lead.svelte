@@ -37,7 +37,7 @@
   <p class={styles.answer}>
     {fresh
       ? "Kategori dengan pembanding tidak melebihi kebiasaan"
-      : "Semua kategori tidak melebihi kebiasaan"}{" "}
+      : "Semua kategori tidak melebihi kebiasaan"}
     sampai {by}.
   </p>
 {:else if lead.usualMinor <= 0}
@@ -47,14 +47,14 @@
   <p class={styles.lead}>Biasanya belum ada pengeluaran pada tanggal ini.</p>
 {:else}
   <p class={styles.answer}>
-    {groupLabel(lead.group)} mencapai{" "}
+    {groupLabel(lead.group)} mencapai
     <span class={styles.level} data-level={level ?? undefined}>
       <Rolling value={lead.gap} />
-    </span>{" "}
+    </span>
     di atas kebiasaan.
   </p>
   <p class={styles.lead}>
-    <strong class={styles.num}>{netAmount(lead.amountMinor)}</strong> sampai {by}, biasanya{" "}
+    <strong class={styles.num}>{netAmount(lead.amountMinor)}</strong> sampai {by}, biasanya
     <strong class={styles.num}>{formatUnsignedAmount(lead.usualMinor)}</strong>.
   </p>
 {/if}

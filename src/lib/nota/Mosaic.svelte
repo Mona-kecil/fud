@@ -179,7 +179,7 @@
         <span class={styles.tileFoot}>
           {#if roomy}
             <span class={styles.tileMeta}>
-              {share}% ·{" "}
+              {share}% ·
               {standing.gap === null ? `${tile.count} pembayaran` : standing.text}
             </span>
           {/if}
@@ -202,7 +202,7 @@
         onclick={() => showGroup(filter === tile.group ? undefined : tile.group)}
       >
         <Dot group={tile.group} />
-        {groupLabel(tile.group)}{" "}
+        {groupLabel(tile.group)}
         <span class={styles.num}>{compact(tile.amountMinor)}</span>
         <Sign level={levelOf(tile)} />
       </button>
@@ -215,7 +215,7 @@
         onclick={() => showGroup(filter === credit.group ? undefined : credit.group)}
       >
         <Dot group={credit.group} />
-        {groupLabel(credit.group)}{" "}
+        {groupLabel(credit.group)}
         <span class={styles.num}>+{compact(-credit.amountMinor)}</span>
       </button>
     {/each}

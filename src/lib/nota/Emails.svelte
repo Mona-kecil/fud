@@ -25,15 +25,15 @@
 <GmailControl />
 <p class={styles.lead}>
   {#if latestEmailAt === undefined}
-    {"Memeriksa email…"}
+    Memeriksa email…
   {:else if latestEmailAt === null}
-    {"Belum ada email."}
+    Belum ada email.
   {:else}
-    Email terakhir{" "}
+    Email terakhir
     <time datetime={new Date(latestEmailAt).toISOString()}>
       <strong>{ago(now, latestEmailAt)}</strong>
     </time>
-    .{" "}
+    .
     {failed > 0
       ? `${failed} gagal dibaca.`
       : unknown > 0
@@ -75,7 +75,7 @@
               data-failed={email.parse.status === "failed" ? "" : undefined}
             >
               {statusLabel[email.parse.status]}
-            </span>{" "}
+            </span>
             · {email.from.replace(/\s*<.*>$/, "")}
           </p>
 

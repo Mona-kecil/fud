@@ -167,7 +167,7 @@
         {#if payee.firstDate}
           <time datetime={payee.firstDate}>{fullDate(payee.firstDate)}</time>
         {:else}
-          {"—"}
+          —
         {/if}
       </dd>
     </div>
@@ -177,7 +177,7 @@
         {#if payee.latestDate}
           <time datetime={payee.latestDate}>{fullDate(payee.latestDate)}</time>
         {:else}
-          {"—"}
+          —
         {/if}
       </dd>
     </div>
@@ -215,7 +215,7 @@
               class={cx(styles.rowSub, styles.num)}
               datetime={new Date(transaction.occurredAt).toISOString()}
             >
-              {dayLabel(jakartaDate(transaction.occurredAt), false)} ·{" "}
+              {dayLabel(jakartaDate(transaction.occurredAt), false)} ·
               {clock(transaction.occurredAt)}
               {transaction.big ? " · Pembayaran besar" : ""}
             </time>

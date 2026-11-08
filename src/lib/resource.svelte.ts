@@ -37,7 +37,6 @@ export function createResource<T>(
       restore && snapshot
         ? snapshot.read(target).catch(() => undefined)
         : Promise.resolve(undefined);
-    // Private snapshots may appear only after the server has ruled out an auth failure.
     try {
       const next = await read<T>(target);
       if (!current()) return;

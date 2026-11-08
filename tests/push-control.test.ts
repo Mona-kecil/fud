@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { PushControl, readPushState, type PushSettings } from "../app/push-control";
-import { ServiceWorker } from "../app/service-worker";
+import PushControl from "../src/lib/nota/PushControl.svelte";
+import { readPushState, type PushSettings } from "../src/lib/push";
+import LayoutHarness from "./fixtures/LayoutHarness.svelte";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -24,7 +24,6 @@ const owns = vi.fn();
 let settings: PushSettings;
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   vi.stubGlobal("PushManager", class {});
   notification.permission = "default";
@@ -73,6 +72,8 @@ const button = () => {
   return control;
 };
 const click = () => act(async () => button().click());
+const statusText = () =>
+  container.querySelector('[role="status"]')?.textContent?.replace(/\s+/g, " ").trim();
 
 test("an uninstalled iPhone must show reachable Home Screen instructions without subscribing", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -82,7 +83,7 @@ test("an uninstalled iPhone must show reachable Home Screen instructions without
   expect(button().getAttribute("aria-expanded")).toBe("false");
   await click();
   expect(button().getAttribute("aria-expanded")).toBe("true");
-  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+  expect(statusText()).toContain(
     "buka Fud di Safari, pilih Bagikan → Tambahkan ke Layar Utama, lalu buka Fud dari sana.",
   );
   expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
@@ -101,7 +102,7 @@ test("unsupported Web Push must show browser instructions without claiming notif
   expect(button().getAttribute("aria-expanded")).toBe("false");
   await click();
   expect(button().getAttribute("aria-expanded")).toBe("true");
-  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+  expect(statusText()).toContain(
     "Browser ini belum mendukung Web Push. Buka Fud di browser yang mendukung notifikasi,",
   );
   expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
@@ -121,7 +122,7 @@ test("denied permission must leave settings instructions reachable without reque
   expect(button().getAttribute("aria-expanded")).toBe("false");
   await click();
   expect(button().getAttribute("aria-expanded")).toBe("true");
-  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+  expect(statusText()).toContain(
     "Buka pengaturan situs di browser, izinkan notifikasi untuk Fud, lalu muat ulang halaman.",
   );
   await click();
@@ -149,9 +150,7 @@ test("enabling must preserve the permission gesture and subscription payload bef
     auth: "fictional-auth",
   });
   expect(button().textContent).toBe("Matikan notifikasi");
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Notifikasi aktif di perangkat ini.",
-  );
+  expect(statusText()).toBe("Notifikasi aktif di perangkat ini.");
   await click();
   expect(settings.unsubscribe).toHaveBeenCalledExactlyOnceWith({ endpoint: subscription.endpoint });
   expect(subscription.unsubscribe).toHaveBeenCalledOnce();
@@ -178,9 +177,7 @@ test("a previous Owner's browser subscription must stay off until the current Ow
     auth: "fictional-auth",
   });
   expect(button().textContent).toBe("Matikan notifikasi");
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Notifikasi aktif di perangkat ini.",
-  );
+  expect(statusText()).toBe("Notifikasi aktif di perangkat ini.");
   expect(notification.requestPermission).toHaveBeenCalledOnce();
 });
 
@@ -188,9 +185,7 @@ test("the same Owner's saved device remains active on reload without resubscribi
   pushManager.getSubscription.mockResolvedValue(subscription);
   await mount();
   expect(button().textContent).toBe("Matikan notifikasi");
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Notifikasi aktif di perangkat ini.",
-  );
+  expect(statusText()).toBe("Notifikasi aktif di perangkat ini.");
   expect(settings.subscribe).not.toHaveBeenCalled();
   expect(subscription.unsubscribe).not.toHaveBeenCalled();
   expect(notification.requestPermission).not.toHaveBeenCalled();
@@ -224,7 +219,7 @@ test("denying the prompt must open settings help on the next click without anoth
   expect(button().disabled).toBe(false);
   await click();
   expect(button().getAttribute("aria-expanded")).toBe("true");
-  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+  expect(statusText()).toContain(
     "Buka pengaturan situs di browser, izinkan notifikasi untuk Fud, lalu muat ulang halaman.",
   );
   expect(notification.requestPermission).toHaveBeenCalledOnce();
@@ -252,7 +247,7 @@ test("missing VAPID setup must show configuration help without requesting permis
   expect(button().getAttribute("aria-expanded")).toBe("false");
   await click();
   expect(button().getAttribute("aria-expanded")).toBe("true");
-  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+  expect(statusText()).toContain(
     "Konfigurasi notifikasi Fud belum tersedia. Muat ulang halaman untuk memeriksa lagi.",
   );
   expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
@@ -310,9 +305,7 @@ test("a failed backend removal must retain the browser subscription until a succ
   expect(subscription.unsubscribe).not.toHaveBeenCalled();
   expect(button().textContent).toBe("Matikan notifikasi");
   expect(button().disabled).toBe(false);
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Notifikasi aktif di perangkat ini.",
-  );
+  expect(statusText()).toBe("Notifikasi aktif di perangkat ini.");
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "Notifikasi belum berubah. Periksa koneksi lalu coba lagi.",
   );
@@ -325,6 +318,6 @@ test("a failed backend removal must retain the browser subscription until a succ
 });
 
 test("the client registers the root service worker", async () => {
-  await act(async () => root.render(createElement(ServiceWorker)));
+  await act(async () => root.render(createElement(LayoutHarness)));
   expect(register).toHaveBeenCalledWith("/sw.js");
 });

@@ -6,7 +6,6 @@ import { pathToFileURL } from "node:url";
 import type { render } from "svelte/server";
 import type { Component } from "svelte";
 
-/** Render the actual server compile while the behavior suite uses client components. */
 export async function renderSvelte(filename: string, props: Record<string, unknown> = {}) {
   await mkdir("node_modules/.cache", { recursive: true });
   const directory = await mkdtemp("node_modules/.cache/fud-ssr-");
@@ -36,7 +35,9 @@ export async function renderSvelte(filename: string, props: Record<string, unkno
               contents:
                 args.path === "$app/state"
                   ? `export const page = { url: new URL(${JSON.stringify(window.location.href)}), state: {} };`
-                  : 'export function goto() { throw new Error("Navigation cannot run during SSR"); }',
+                  : args.path === "$app/paths"
+                    ? 'export const resolve = (path) => path.replace(/\\/\\[\\[[^\\]]+\\]\\]/g, "");'
+                    : 'export function goto() { throw new Error("Navigation cannot run during SSR"); }',
               loader: "js",
             }));
             builder.onLoad({ filter: /\.module\.css$/ }, () => ({

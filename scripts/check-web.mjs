@@ -36,15 +36,16 @@ try {
       ["month", "/demo", "3.197.000"],
       ["daily", "/demo?section=daily", "Harian"],
       ["groups", "/demo?section=categories", "Kategori"],
-      ["repeating", "/demo?section=repeating", "Rutin"],
+      ["repeating", "/demo?section=repeating", device === "mobile" ? "Rutin" : "Pembayaran rutin"],
       ["trends", "/demo/trends", "Pengeluaran tiap bulan"],
       ["emails", "/demo/emails", device === "mobile" ? "Pengaturan" : "Sample receipt"],
       ["settings", "/demo/settings", "Batas pembayaran besar"],
       ["payee", "/demo/payee?name=MAPLE%20MARKET&month=2026-10", "Maple Market"],
     ]) {
       const response = await page.goto(new URL(path, origin).href);
+      await page.waitForLoadState("networkidle");
       assert.equal(response.status(), 200, `${device} ${name} HTTP status`);
-      await page.getByText(content, { exact: false }).first().waitFor();
+      await page.getByText(content, { exact: false }).filter({ visible: true }).first().waitFor();
       await page.evaluate(() => document.fonts.ready);
       assert.deepEqual(errors, [], `${device} ${name} browser errors`);
       assert.deepEqual(privateRequests, [], "The demo must not fetch a private API");

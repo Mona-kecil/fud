@@ -116,7 +116,6 @@ test("transport failure may retain the active record but a committed write canno
   await resource.refresh(true);
   expect(resource.data).toEqual({ version: 1 });
   await resource.refresh(false);
-  // Once a record is a fallback, a second manual refresh still retains it.
   expect(resource.data).toEqual({ version: 1 });
   const writeResource = createResource("record", { kind: "ready", data: { version: 1 } }, snapshot);
   await writeResource.refresh(false);

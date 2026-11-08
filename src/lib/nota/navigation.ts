@@ -1,4 +1,5 @@
 import { goto } from "$app/navigation";
+import { resolve } from "$app/paths";
 import type { Tab } from "./context";
 import { inboxParams, type InboxSelection } from "./inbox";
 export const tabs = [
@@ -33,7 +34,7 @@ export function tabHref(tab: Tab, month: string, base = "") {
   return `${base && path === "/" ? base : base + path}?month=${month}`;
 }
 export function go(url: string, replace = false) {
-  void goto(url, { shallow: true, replace });
+  void goto(resolve(url), { shallow: true, replace });
 }
 export function inPlace(navigate: () => void) {
   return (event: MouseEvent) => {

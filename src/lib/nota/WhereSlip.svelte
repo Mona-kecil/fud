@@ -26,10 +26,10 @@
 {#snippet note()}
   {#if view === "blocks"}
     {#if back > 0}
-      Bagian dari <span class={styles.num}>{formatUnsignedAmount(paid)}</span> sebelum{" "}
+      Bagian dari <span class={styles.num}>{formatUnsignedAmount(paid)}</span> sebelum
       <span class={styles.num}>{formatUnsignedAmount(back)}</span> dikembalikan
     {:else}
-      Bagian dari <span class={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span>{" "} pengeluaran
+      Bagian dari <span class={styles.num}>{formatUnsignedAmount(data.spentMinor)}</span> pengeluaran
     {/if}
   {:else if historyPending}
     Memperbarui pembanding…

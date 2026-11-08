@@ -882,7 +882,7 @@ test("demo preference edits recompute Month, Trends and Payee without hiding his
     "Pembayaran besar",
   );
   await click(button("Ubah"));
-  const sheet = document.querySelector('[role="dialog"]')!;
+  const sheet = document.querySelector('dialog')!;
   expect(sheet.textContent).toContain("Tempat tinggal");
   expect(sheet.textContent).toContain("Rekening sendiri");
   expect(sheet.textContent).toContain("Makan & minum");

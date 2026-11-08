@@ -6,11 +6,12 @@ export default defineConfig([
   ...ts.configs.recommended,
   ...svelte.configs.recommended,
   {
-    files: ["**/*.svelte"],
+    files: ["**/*.svelte", "**/*.svelte.ts"],
     languageOptions: { parserOptions: { parser: ts.parser } },
   },
   {
     rules: {
+      "svelte/prefer-svelte-reactivity": "off",
       "@typescript-eslint/no-unused-vars": [
         "error",
         { varsIgnorePattern: "^_", argsIgnorePattern: "^_" },

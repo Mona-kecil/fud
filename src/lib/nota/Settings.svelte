@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { toast } from "./toast";
 
   import PushControl from "./PushControl.svelte";
@@ -99,7 +100,9 @@
           </button>
         </div>
       {:else}
-        <a class={styles.chip} href="/sign-out" onclick={signOut} onauxclick={signOut}> Keluar </a>
+        <a class={styles.chip} href={resolve("/sign-out")} onclick={signOut} onauxclick={signOut}>
+          Keluar
+        </a>
       {/if}
     {/if}
   </div>

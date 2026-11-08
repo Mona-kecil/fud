@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 
 import { afterEach, expect, test, vi } from "vitest";
-import type { MouseEvent } from "react";
 import { IDBFactory } from "fake-indexeddb";
 import { readSnapshot, signOut } from "../app/snapshot";
 import { defaultPreferences } from "../domain/preferences";
@@ -15,7 +14,7 @@ afterEach(() => {
 test("opening the sign-out context menu does not clear stored records", () => {
   const open = vi.fn();
   vi.stubGlobal("indexedDB", { open });
-  signOut({ button: 2 } as MouseEvent<HTMLAnchorElement>);
+  signOut(new MouseEvent("auxclick", { button: 2 }));
   expect(open).not.toHaveBeenCalled();
 });
 

@@ -31,7 +31,6 @@ function configuration(origin: string): AuthKitConfig {
 export function authHandle(): Handle {
   if (sessionHandle) return sessionHandle;
   if (!env.WORKOS_REDIRECT_URI) throw new Error("Authentication unavailable.");
-  // Only SDK configuration is shared. Owner auth stays on each request's locals.
   const config = configuration(new URL(env.WORKOS_REDIRECT_URI).origin);
   configureAuthKit(config);
   configure(config);

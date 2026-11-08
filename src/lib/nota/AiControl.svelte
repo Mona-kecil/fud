@@ -121,7 +121,7 @@
     {#each data.batches as batch (batch.id)}
       <details class={styles.aiDetails}>
         <summary>
-          {batch.changes.length} kategori ·{" "}
+          {batch.changes.length} kategori ·
           {new Date(batch.createdAt).toLocaleDateString("id-ID")}
           {batch.consentId ? " · AI" : " · Fud"}
         </summary>

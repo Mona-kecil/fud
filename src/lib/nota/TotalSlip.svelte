@@ -47,9 +47,7 @@
   </div>
 
   {#if historyPending}
-    <p class={styles.rule} aria-hidden="true">
-      {"\u00a0"}
-    </p>
+    <p class={styles.rule} aria-hidden="true">&nbsp;</p>
   {:else if data.normalMinor !== null}
     <p class={styles.rule}>
       {current
@@ -70,10 +68,10 @@
   {#if open}
     <p class={styles.rule}>
       Pengeluaran menghitung pembayaran IDR dikurangi pengembalian dana, di luar transfer ke
-      rekening sendiri. Pembayaran mulai{" "}
+      rekening sendiri. Pembayaran mulai
       {formatUnsignedAmount(
         live.preferences?.bigThresholdMinor ?? defaultPreferences.bigThresholdMinor,
-      )}{" "}
+      )}
       masuk pembayaran besar. Sisanya masuk harian. Kebiasaan memakai median harian dari hingga enam bulan
       sebelumnya pada tanggal yang sama, setelah tersedia tiga bulan.
     </p>

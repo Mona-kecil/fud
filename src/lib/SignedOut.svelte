@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { onMount } from "svelte";
   import { clearSnapshots } from "../../app/snapshot";
   import styles from "../../app/nota/nota.module.css";
@@ -19,7 +20,7 @@
         fetchpriority="high"
       />
     </h1>
-    <a class={styles.button} href="/sign-in">Masuk dengan Google</a>
-    <a class={styles.chip} href="/demo" style="margin-top: 12px">Coba demo</a>
+    <a class={styles.button} href={resolve("/sign-in")}>Masuk dengan Google</a>
+    <a class={styles.chip} href={resolve("/demo/[[screen=screen]]", {})} style="margin-top: 12px">Coba demo</a>
   </div>
 </main>

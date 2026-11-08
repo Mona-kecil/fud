@@ -36,6 +36,7 @@ try {
   };
 
   await page.goto(new URL("/demo?group=ungrouped&q=nasi", origin).href);
+  await page.waitForLoadState("networkidle");
   await expect(page.getByRole("searchbox", { name: "Cari transaksi" })).toHaveValue("nasi");
   await expect(page.getByRole("combobox", { name: "Kategori transaksi" })).toHaveValue("ungrouped");
   await page.getByRole("button", { name: /^Nasi Blossom/ }).click();
@@ -68,6 +69,7 @@ try {
   });
   assert.equal(storedGroup, "food", "The confirmed Group is persisted in the demo");
   await page.reload();
+  await page.waitForLoadState("networkidle");
   await expect(page.getByRole("heading", { name: "Nasi Blossom", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Pilih Makan & minum", exact: true })).toHaveCount(
     0,
@@ -75,15 +77,18 @@ try {
   await capture("group-confirmed");
 
   await page.goto(new URL("/demo?section=categories", origin).href);
+  await page.waitForLoadState("networkidle");
   const blocks = page.getByRole("radio", { name: "Blok", exact: true });
   await blocks.click();
   await expect(blocks).toHaveAttribute("aria-checked", "true");
   await page.reload();
+  await page.waitForLoadState("networkidle");
   await expect(blocks).toHaveAttribute("aria-checked", "true");
   assert.equal(await page.evaluate(() => localStorage.getItem("demo.nota.view")), "blocks");
   await capture("groups-persisted");
 
   await page.goto(new URL("/demo/settings", origin).href);
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Coba pengenalan", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Atur Fud untukmu" })).toBeVisible();
   await page.goBack();
@@ -94,6 +99,7 @@ try {
   await capture("onboarding-forward");
 
   await page.goto(new URL("/demo/settings", origin).href);
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Atur ulang demo", exact: true }).click();
   assert.equal(await page.evaluate(() => sessionStorage.getItem("fud.demo.v1")), null);
   assert.deepEqual(errors, [], "Completed demo interactions without browser errors");

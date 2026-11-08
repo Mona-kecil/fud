@@ -12,7 +12,6 @@ const unitless = new Set([
   "zIndex",
 ]);
 
-/** Keep React's numeric pixel values when sharing the existing CSS module. */
 export function css(value: Style | Style[]): string {
   if (Array.isArray(value)) return value.map(css).filter(Boolean).join(";");
   if (!value) return "";

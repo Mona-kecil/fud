@@ -23,14 +23,17 @@ export async function goto(url: string | URL, options: { replace?: boolean; stat
   syncLocation();
   await tick();
 }
+function eraseProps<P extends Record<string, unknown>>(component: Component<P>): View["component"] {
+  return component as View["component"];
+}
 export function createElement<P extends Record<string, unknown>>(
   component: Component<P>,
-  props?: P,
+  ...args: Record<string, never> extends P ? [props?: P] : [props: P]
 ): View {
-  // Svelte's dynamic host erases props after the typed component call has checked them.
+  const [props] = args;
   const next: Record<string, unknown> = { ...props };
   if (typeof next.live === "object" && next.live !== null) next.live = new Proxy(next.live, {});
-  return { component: component as Component<Record<string, unknown>>, props: next };
+  return { component: eraseProps(component), props: next };
 }
 export async function act(action: () => unknown | Promise<unknown>) {
   await action();

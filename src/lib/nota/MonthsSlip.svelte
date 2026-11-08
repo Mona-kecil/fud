@@ -78,7 +78,7 @@
       <div class={styles.line} style={css({ alignItems: "center", marginTop: 2 })}>
         <span class={styles.rowSub}>
           {#if usual === null}
-            {"Belum ada pembanding bulanan"}
+            Belum ada pembanding bulanan
           {:else}
             <span class={styles.keyDash} aria-hidden="true"></span>
             Biasanya sebulan <span class={styles.num}>{formatUnsignedAmount(usual)}</span>

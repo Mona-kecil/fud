@@ -69,7 +69,6 @@
   function pointerDay(event: PointerEvent & { currentTarget: HTMLDivElement }) {
     const box = event.currentTarget.getBoundingClientRect();
     if (box.width === 0) return null;
-    // Past today only the usual line has anything to say.
     const next = paceDayAt(event.clientX, box.left, box.width, days);
     return usual ? next : Math.min(next, shown);
   }

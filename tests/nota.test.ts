@@ -89,7 +89,7 @@ function radio(name: string) {
   return matches[0];
 }
 const dialog = () => {
-  const element = document.querySelector('[role="dialog"]');
+  const element = document.querySelector('dialog');
   expect(element).not.toBeNull();
   return element!;
 };
@@ -135,7 +135,7 @@ test("category choices project exact figures, block conflicting edits, then roll
   await mount(live, "/payee?name=GRAB&month=2026-10");
   await click(button("Ubah"));
   await click(button(/^Rekening sendiri/, dialog()));
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
@@ -164,7 +164,7 @@ test("category choices project exact figures, block conflicting edits, then roll
   await mount(live, "/payee?name=GRAB&month=2026-10");
   expect(button("Menyimpan…").disabled).toBe(true);
   await click(button("Menyimpan…"));
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   expect(live.setPayeeGroup).toHaveBeenCalledTimes(1);
   serverGroup = "own";
   live.data = confirmed(serverGroup);
@@ -188,7 +188,7 @@ test("category choices project exact figures, block conflicting edits, then roll
     window.history.back();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   await act(async () => second.reject(new Error("latest write rejection")));
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal menyimpan");
   await click(button("Coba lagi", container));
@@ -223,7 +223,7 @@ test("batch choices advance and close at the last selection while history views 
   await click(button("Makan & minum", dialog()));
   expect(dialog().querySelector("h2")?.textContent).toBe("Fictional last");
   await click(button("Belanja dapur", dialog()));
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   expect(text(button(/^Makan & minum/))).toContain("Rp 30.000");
   expect(text(button(/^Belanja dapur/))).toContain("Rp 20.000");
   await act(async () => {
@@ -328,7 +328,7 @@ test("Group sheet cannot leave keyboard focus behind it and restores its opener 
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   expect(document.activeElement).toBe(opener);
   expect(live.setPayeeGroup).not.toHaveBeenCalled();
   await click(button("Kembali"));
@@ -359,14 +359,14 @@ test("Group sheet Back preserves Payee and pending saves without forcing another
   await traverse("back");
   await render();
   expect(window.location.href).toBe(payeeUrl);
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   await click(button("Ubah"));
   await click(button("Makan & minum", dialog()));
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   await render();
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   expect(window.location.href).toBe(payeeUrl);
   await act(async () => save.reject(new Error("fixture write failure")));
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal menyimpan");
@@ -389,7 +389,7 @@ test("Group sheet Back preserves Payee and pending saves without forcing another
   await render();
   expect(back).toHaveBeenCalledOnce();
   expect(window.location.pathname).toBe("/payee");
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
 });
 
 test.each([
@@ -531,7 +531,7 @@ test("opening a Payee from a Month row shows its name; Change opens the Group sh
     data.transactions[0].counterparty,
     "food",
   );
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
@@ -552,7 +552,7 @@ test("a suggested Group saves the Payee counterparty and closes the sheet", asyn
     data.transactions[0].counterparty,
     "transport",
   );
-  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
 });
 
 test("Payee renders its stats, Jakarta dates, monthly links, trip label, and foreign currency notice", async () => {
@@ -590,7 +590,7 @@ test.each([
 ])("Payee handles $message", async ({ value, message }) => {
   await mount(liveData({ usePayee: () => value }), "/payee?name=GRAB");
   expect(paragraphs()).toContain(message);
-  expect(document.querySelector('[role="dialog"][open]')).toBeNull();
+  expect(document.querySelector('dialog[open]')).toBeNull();
 });
 
 test("an empty Payee omits earlier payments and the foreign notice", async () => {

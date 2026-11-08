@@ -8,6 +8,8 @@ The user chose SvelteKit with populated server-rendered private pages and the ex
 
 The page renders `<Root {bootstrap} />` from `src/lib/Root.svelte`. The shell is keyed by verified Owner. Browser state is created per component instance. A ready server record seeds the same resource cache used after hydration. An auth failure clears private snapshots and cannot display cached data. Transport and server failures may restore an Owner-scoped snapshot.
 
+Observable state uses Svelte runes. Request caches, scroll positions, and temporary grouping collections use plain Maps and Sets. The blanket lint preference for reactive collections is disabled because reactive bookkeeping can mutate state while a derived Payee lookup runs. The controller tests cover that lookup and stale-response behavior.
+
 Use SvelteKit 3.1.1, Svelte 5.57.3, Cloudflare adapter 8.0.2, and Vite plugin Svelte 7.3.1. Current Kit uses configuration in `vite.config.ts`. Shallow navigation uses `goto` with `shallow: true` and reads `page.shallow?.url ?? page.url`. Follow the installed types and current docs.
 
 ## Source ownership

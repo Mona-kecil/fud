@@ -14,7 +14,7 @@
 {#if own}
   <p class={cx(styles.rowSub, styles.ownLine)}>
     <Dot group="own" />
-    Rekening sendiri memindahkan{" "}
+    Rekening sendiri memindahkan
     <span class={styles.num}>{formatUnsignedAmount(own.amountMinor)}</span>. Di luar pengeluaran.
   </p>
 {/if}
