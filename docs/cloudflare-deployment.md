@@ -53,26 +53,22 @@ A private integration environment needs a test API and test WorkOS settings. Use
 
 The first `wrangler deploy --config wrangler.web.jsonc --env preview` created the Worker and its custom domain. Builds then run `wrangler versions upload` and `wrangler versions deploy` against it, with Workers Builds' name and tag pins cleared. Those commands leave the custom domain alone, so the build token needs no zone permissions.
 
-## Configure production runtime
+## Production runtime
 
-Set these under the web Worker's **Variables and Secrets**, not under build variables.
+`fud-web` serves `https://fud.monosodiums.com` through the custom domain in `wrangler.web.jsonc`. Each push to `main` deploys it through Workers Builds. Its runtime settings are Worker secrets, not build variables.
 
-| Name                     | Value                                            |
-| ------------------------ | ------------------------------------------------ |
-| `FUD_API_URL`            | The existing API origin                          |
-| `WORKOS_CLIENT_ID`       | The existing app's client id                     |
-| `WORKOS_REDIRECT_URI`    | `https://fud.monosodiums.com/callback`           |
-| `WORKOS_API_KEY`         | The existing WorkOS API key, stored as a secret  |
-| `WORKOS_COOKIE_PASSWORD` | The existing cookie password, stored as a secret |
+| Name                     | Value                                           |
+| ------------------------ | ----------------------------------------------- |
+| `FUD_API_URL`            | The `fud-api` workers.dev origin                |
+| `WORKOS_CLIENT_ID`       | The WorkOS Production client in Kecil's Project |
+| `WORKOS_REDIRECT_URI`    | `https://fud.monosodiums.com/callback`          |
+| `WORKOS_API_KEY`         | That environment's API key                      |
+| `WORKOS_COOKIE_PASSWORD` | 48 random bytes, base64url                      |
 
-The checked-in config sets `workers_dev: false`, so deploying a production version does not publish a public `fud-web.<account>.workers.dev` hostname. Preview URLs are enabled separately and require the Access setup above. Add the production custom domain only at cutover. `keep_vars` preserves runtime variables maintained in Cloudflare when deploying the checked-in web config. Secrets remain in Cloudflare. Keep backend Gmail and VAPID credentials on `fud-api`.
+Change one with `pnpm exec wrangler secret put <NAME> --config wrangler.web.jsonc`. Secrets persist across deploys and never reach branch Previews or `fud-web-preview`. A new cookie password signs every device out once. `workers_dev: false` keeps the `fud-web.<account>.workers.dev` hostname off. Keep backend Gmail and VAPID credentials on `fud-api`.
 
-## Activate and cut over
+## Cutover record
 
-1. Create the web Worker without assigning the production hostname. Apply Preview-only Access before publishing review URLs.
-2. Connect Builds and confirm the Access preflight passes. If the new Worker has no uploaded version, run `pnpm deploy:web` once with the verified build and no runtime credentials. Confirm that Wrangler reports no targets deployed. Enable Preview URLs while keeping the production workers.dev URL disabled. Run a branch build. Check that unauthenticated requests for `/demo` and static assets reach Access, including the unique deployment URL. After Access sign-in, run the browser checks from the review guide.
-3. Configure and test a stable integration host with test-provider credentials. Check sign-in, cookies, SSR, Group saves, sign-out, Gmail, and device Alerts.
-4. After reviewing the result, deploy the production web Worker and move `fud.monosodiums.com` to it. Preserve callback paths, the API hostname, the cookie password, and the VAPID pair. Check both an existing session and a fresh login.
-5. Retire Vercel's Git deployment integration and required check after the Cloudflare host passes. Retain the previous web deployment through the rollback window. No D1 migration is needed for this web move.
+On 2026-11-08 `fud.monosodiums.com` moved from Vercel to `fud-web`. The Vercel project could not reveal its secret values, so the cutover used a new cookie password and signed existing sessions out. Wrangler cannot attach a custom domain over an external DNS record, so one script deleted the DNS-only Vercel CNAME and ran `wrangler triggers deploy` right after, restoring the record if the attach failed. That swap needs a token with Zone DNS Edit on `monosodiums.com`.
 
-Changing the hostname and production deployment remain explicit cutover actions. Repository checks do not prove that hosted Access, GitHub builds, OAuth, or physical iPhone behavior works. The [SvelteKit review guide](sveltekit-review.md) contains the local checks and screen evidence.
+The Vercel project `kecildev/fud` has no Git connection and still holds its last Next.js deployment. To roll back, delete the `fud-web` custom domain and create a DNS-only CNAME from `fud` to `e698d8c7bf47175c.vercel-dns-017.com`. Delete the Vercel project after the rollback window.

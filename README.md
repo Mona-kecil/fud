@@ -73,15 +73,14 @@ D1's paid per-database limit is 10 GB. Retained receipt metadata and Transaction
 
 ## Deploy the web app
 
-For Cloudflare GitHub builds, protected branch previews, and the hosting cutover, follow [Deploy Fud with Cloudflare](docs/cloudflare-deployment.md).
+For Cloudflare GitHub builds, branch previews, runtime secrets, and rollback, follow [Deploy Fud with Cloudflare](docs/cloudflare-deployment.md).
 
 The SvelteKit web Worker renders private records and owns session cookies and the same-origin API gateway. It forwards the verified session token to the API Worker. Session tokens stay out of page data and JavaScript storage. The public demo bypasses WorkOS and the private API.
 
-1. Keep `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, `WORKOS_REDIRECT_URI`, and `FUD_API_URL` in the web environment. Configure the web runtime through Cloudflare after Preview Access is in place. Keep secrets out of build variables. Set `FUD_API_URL` to the existing API Worker origin. Keep the existing cookie password to preserve compatible sessions.
-2. Set `WORKOS_REDIRECT_URI` to the canonical web origin plus `/callback`. Register `/callback` in WorkOS for every web host. Each sign-in seals the host that started it into its PKCE state and returns to that host.
+1. `fud-web` serves `fud.monosodiums.com`. Each push to `main` deploys it through Workers Builds. Its WorkOS settings and `FUD_API_URL` are Worker secrets.
+2. Register `/callback` in WorkOS for every web host. Each sign-in seals the host that started it into its PKCE state and returns to that host.
 3. Run `pnpm build` and `pnpm check:web`. The Cloudflare adapter writes `.svelte-kit/cloudflare` with the web Worker and static assets.
-4. After reviewing the build and environment, deploy with `pnpm deploy:web`. This command verifies Preview Access before publishing. Configure the web hostname for this Worker. Keep the API hostname, D1, Queues, Cron, and Gmail redirect settings on the existing API deployment.
-5. After the Cloudflare cutover passes existing-session, fresh-login, Gmail, and device checks, retire the previous Vercel Git deployment integration and its required branch check. Its Next.js preset cannot build this SvelteKit branch. Keep the previous deployment available until the rollback window ends.
+4. Keep the API hostname, D1, Queues, Cron, and Gmail redirect settings on the existing API deployment.
 
 `pnpm start` runs the built web Worker locally. For local WorkOS settings, use `.env.local` with `pnpm dev`. `pnpm start` loads only `.env.local` for web bindings. Do not copy backend credentials into the web environment.
 
