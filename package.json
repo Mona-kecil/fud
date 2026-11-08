@@ -8,22 +8,25 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "dev": "concurrently --kill-others-on-fail --names next,worker \"next dev --port 3100\" \"CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --port 8787\"",
-    "build": "next build",
-    "start": "next start --port 3100",
-    "typecheck": "tsc --noEmit",
+    "dev": "concurrently --kill-others-on-fail --names web,worker \"vite dev\" \"CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --config wrangler.jsonc --port 8787\"",
+    "build": "vite build",
+    "start": "wrangler dev --config wrangler.web.jsonc --env-file .env.local --port 3100",
+    "typecheck": "svelte-kit sync && svelte-check --tsconfig tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "lint": "eslint .",
     "test": "vitest run",
     "db:local": "wrangler d1 migrations apply fud --local",
     "migrate:convex": "node scripts/import-convex.mjs",
     "deploy:worker": "wrangler deploy --env production",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "check:web": "wrangler deploy --config wrangler.web.jsonc --dry-run",
+    "check:platform": "node scripts/check-web-platform.mjs"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@workos-inc/authkit-nextjs": "4.4.0",
     "@workos-inc/node": "^10.14.0",
+    "@workos/authkit-session": "0.5.1",
     "@workos/authkit-sveltekit": "0.3.0",
     "jose": "6.2.13",
     "motion": "14.1.0",

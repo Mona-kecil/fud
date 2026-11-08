@@ -1,10 +1,14 @@
 import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import ts from "typescript-eslint";
+import svelte from "eslint-plugin-svelte";
 
 export default defineConfig([
-  ...nextVitals,
-  ...nextTs,
+  ...ts.configs.recommended,
+  ...svelte.configs.recommended,
+  {
+    files: ["**/*.svelte"],
+    languageOptions: { parserOptions: { parser: ts.parser } },
+  },
   {
     rules: {
       "@typescript-eslint/no-unused-vars": [
@@ -14,12 +18,14 @@ export default defineConfig([
     },
   },
   globalIgnores([
+    ".svelte-kit/**",
     ".next/**",
     ".convex/**",
     ".wrangler/**",
     ".agents/**",
     ".claude/**",
     ".design-system/**",
+    ".verify/**",
     "next-env.d.ts",
   ]),
 ]);

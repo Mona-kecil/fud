@@ -13,16 +13,29 @@
     "isolatedModules": true,
     "jsx": "react-jsx",
     "incremental": true,
-    "types": ["node", "vite/client"],
-    "plugins": [{ "name": "next" }],
-    "paths": { "@/*": ["./*"] }
+    "types": ["node", "vite/client", "$app/types"],
+    "paths": {
+      "$lib/*": ["./src/lib/*"]
+    }
   },
   "include": [
-    "next-env.d.ts",
-    "**/*.ts",
-    "**/*.tsx",
-    ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    "app/**/*.ts",
+    "domain/**/*.ts",
+    "worker/**/*.ts",
+    "tests/**/*.ts",
+    "vite.config.ts",
+    "vitest.config.ts"
   ],
-  "exclude": ["node_modules", ".agents", ".claude", ".convex", ".wrangler", ".verify"]
+  "exclude": [
+    "node_modules",
+    ".agents",
+    ".claude",
+    ".convex",
+    ".wrangler",
+    ".verify",
+    "app/**/*.tsx"
+  ],
+  "extends": "$app/tsconfig"
 }
