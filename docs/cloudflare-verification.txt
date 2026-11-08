@@ -28,4 +28,12 @@ pnpm preview:web uploaded the demo-only branch Preview. The Workers subdomain AP
 The new web Worker needed an initial upload before Preview routing worked. pnpm deploy:web uploaded the verified build with ASSETS as its only binding and reported no targets deployed.
 Safari reaches the Fud preview reviewers Access sign-in page at the unique deployment URL.
 Branch URL: https://t3-map-fud-architecture-fud-web.flowyourminds.workers.dev/demo
-Automatic branch build and authenticated preview verification remain pending.
+Automatic branch build 379acdb3-b814-41d2-a010-bccd46e36fa1 succeeded for commit 8c06544.
+Cloudflare ran the full verification command and published the branch Preview. All 664 tests passed.
+Hosted check without cookies: branch /demo and /icon.png return HTTP 302 to Cloudflare Access.
+Hosted check without cookies: unique deployment /demo and its JavaScript asset return HTTP 302 to Cloudflare Access.
+Production fud-web workers.dev returns HTTP 404. The backend's last deployment remains 2026-10-28.
+The hosted backend dry run revealed Cloudflare's web Worker name override. check:worker now removes that override for the API bundle check.
+CLOUDFLARE_WORKERS_CI_OVERRIDE_NAME=fud-web pnpm check:worker passes with no Worker name mismatch warning.
+Authenticated hosted demo verification still needs the Owner's Cloudflare Access email code. The connected mail service withholds authentication codes.
+Production provider checks, physical-device checks, and canonical-domain cutover remain pending.

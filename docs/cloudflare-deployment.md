@@ -64,7 +64,7 @@ The checked-in config sets `workers_dev: false`, so deploying a production versi
 ## Activate and cut over
 
 1. Create the web Worker without assigning the production hostname. Apply Preview-only Access before publishing review URLs.
-2. Connect Builds and confirm the Access preflight passes. Run a branch build. Check that unauthenticated requests for `/demo` and static assets reach Access, including the unique deployment URL. After Access sign-in, run the browser checks from the review guide.
+2. Connect Builds and confirm the Access preflight passes. If the new Worker has no uploaded version, run `pnpm deploy:web` once with the verified build and no runtime credentials. Confirm that Wrangler reports no targets deployed. Enable Preview URLs while keeping the production workers.dev URL disabled. Run a branch build. Check that unauthenticated requests for `/demo` and static assets reach Access, including the unique deployment URL. After Access sign-in, run the browser checks from the review guide.
 3. Configure and test a stable integration host with test-provider credentials. Check sign-in, cookies, SSR, Group saves, sign-out, Gmail, and device Alerts.
 4. After reviewing the result, deploy the production web Worker and move `fud.monosodiums.com` to it. Preserve callback paths, the API hostname, the cookie password, and the VAPID pair. Check both an existing session and a fresh login.
 5. Retire Vercel's Git deployment integration and required check after the Cloudflare host passes. Retain the previous web deployment through the rollback window. No D1 migration is needed for this web move.
