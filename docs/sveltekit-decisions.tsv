@@ -1,0 +1,7 @@
+ts	phase	decision	why	evidence	result
+2026-11-08T09:10:00Z	frame	Keep the financial Worker and replace only the web application	Preserve the Owner boundary and background work while migrating the chosen framework	docs/sveltekit-migration.md	open
+2026-11-08T09:10:01Z	baseline	Install frozen dependencies and run the current tests	Establish the existing behavior before replacing framework code	pnpm test	620 tests passed in 24 files
+2026-11-08T09:10:02Z	verification	Add a browser check outside the protected skill directories	The existing verifier requires the retired Convex backend	.claude/skills/verify/SKILL.md	open
+2026-11-08T09:06:32Z	correction	The initial three timestamps were placeholders and do not record event times	Use the helper clock for all subsequent decisions	docs/sveltekit-decisions.tsv:2	The baseline result and scope remain valid
+2026-11-08T09:11:53Z	design	Combine populated SSR with a persistent per-Owner browser controller	The user chose SSR and the existing UI needs pending saves and navigation state to survive route changes	docs/sveltekit-interfaces.md	Independent design judge accepted the combination
+2026-11-08T09:11:53Z	baseline	Capture sixteen mobile and desktop demo screens before the port	Compare the actual interface and ensure the demo makes no private API requests	scripts/check-web.mjs	16 screens passed without browser errors
