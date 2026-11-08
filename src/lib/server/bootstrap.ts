@@ -38,10 +38,10 @@ export async function loadBootstrap(event: BootstrapEvent): Promise<{ bootstrap:
   event.setHeaders(privateHeaders);
   const { url, cookies } = event;
   const now = Date.now();
-  const initialView = cookies.get("nota.view") ?? null;
+  const demo = url.pathname === "/demo" || url.pathname.startsWith("/demo/");
+  const initialView = cookies.get(demo ? "demo.nota.view" : "nota.view") ?? null;
   const inputUrl = url.href;
-  if (url.pathname === "/demo" || url.pathname.startsWith("/demo/"))
-    return { bootstrap: { kind: "demo", now, initialView, url: inputUrl } };
+  if (demo) return { bootstrap: { kind: "demo", now, initialView, url: inputUrl } };
   const { user, accessToken } = event.locals.auth;
   if (!user || !accessToken) return { bootstrap: { kind: "signed-out" } };
   const today = jakartaDate(now);

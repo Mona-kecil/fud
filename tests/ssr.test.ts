@@ -166,8 +166,12 @@ test("demo and signed-out pages read no private data", async () => {
   expect(demo.bootstrap).toMatchObject({
     kind: "demo",
     now,
+    initialView: null,
     url: "https://fud.example/demo/settings?month=2026-08",
   });
+  const chosen = request("/demo");
+  chosen.cookies.set("demo.nota.view", "blocks", { path: "/" });
+  expect((await loadBootstrap(chosen)).bootstrap).toMatchObject({ initialView: "blocks" });
   expect(await loadBootstrap(event(new Request("https://fud.example/settings")))).toEqual({
     bootstrap: { kind: "signed-out" },
   });

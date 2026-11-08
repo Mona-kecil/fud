@@ -98,10 +98,18 @@ test("a matching verifier bypasses reentry while incomplete and failed callbacks
     "https://fud.example/callback?error=private-provider-error",
   ]) {
     const response = await callback(callbackEvent(url, cookies));
-    expect(response.headers.get("Location")).toBe("/sign-in?error=auth");
+    expect(response.headers.get("Location")).toBe("/?auth=failed");
     expect(await response.text()).toBe("");
   }
   expect(complete).toHaveBeenCalledTimes(2);
   expect(error).not.toHaveBeenCalled();
   expect(warn).not.toHaveBeenCalled();
+});
+
+test("sign-in without working WorkOS settings returns to the signed-out page", async () => {
+  authHandle();
+  vi.spyOn(AuthService.prototype, "createSignIn").mockRejectedValue(new Error("No API key"));
+  const response = await signIn(event(new Request("https://fud.example/sign-in")));
+  expect(response.status).toBe(303);
+  expect(response.headers.get("Location")).toBe("/?auth=unavailable");
 });

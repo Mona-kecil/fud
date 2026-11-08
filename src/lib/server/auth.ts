@@ -68,10 +68,18 @@ function appendHeaders(target: Headers, bag: HeadersBag | undefined) {
 
 export async function signIn(event: RequestEvent) {
   const response = new Response(null, { status: 302, headers: privateHeaders });
-  const result = await service(event).createSignIn(response, { returnPathname: "/" });
-  appendHeaders(response.headers, result.headers);
-  response.headers.set("Location", result.url);
-  return response;
+  try {
+    const result = await service(event).createSignIn(response, { returnPathname: "/" });
+    appendHeaders(response.headers, result.headers);
+    response.headers.set("Location", result.url);
+    return response;
+  } catch {
+    // The public demo host has no WorkOS credentials.
+    return new Response(null, {
+      status: 303,
+      headers: { ...privateHeaders, Location: "/?auth=unavailable" },
+    });
+  }
 }
 
 export function reentry(event: Pick<RequestEvent, "url" | "cookies">) {
@@ -104,7 +112,7 @@ export async function callback(event: RequestEvent) {
   const sdk = service(event);
   const response = new Response(null, {
     status: 303,
-    headers: { ...privateHeaders, Location: "/sign-in?error=auth" },
+    headers: { ...privateHeaders, Location: "/?auth=failed" },
   });
   const state = event.url.searchParams.get("state") ?? undefined;
   const code = event.url.searchParams.get("code");

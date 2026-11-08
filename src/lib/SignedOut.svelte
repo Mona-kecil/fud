@@ -1,8 +1,15 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { onMount } from "svelte";
   import { clearSnapshots } from "../../app/snapshot";
   import styles from "../../app/nota/nota.module.css";
+  const notice = $derived(
+    {
+      failed: "Login gagal. Coba lagi.",
+      unavailable: "Login tidak tersedia di sini. Coba demo.",
+    }[page.url.searchParams.get("auth") ?? ""],
+  );
   onMount(() => {
     void clearSnapshots().catch(() => {});
   });
@@ -20,6 +27,7 @@
         fetchpriority="high"
       />
     </h1>
+    {#if notice}<p class={styles.muted} role="alert" style="margin: 0 0 16px">{notice}</p>{/if}
     <a class={styles.button} href={resolve("/sign-in")}>Masuk dengan Google</a>
     <a class={styles.chip} href={resolve("/demo/[[screen=screen]]", {})} style="margin-top: 12px"
       >Coba demo</a
