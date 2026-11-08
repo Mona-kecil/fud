@@ -19,7 +19,13 @@ pnpm check:preview-access passes against the live account.
 Workers Builds connects Mona-kecil/fud, production branch main, with isolated Worker Previews enabled.
 Build command: pnpm build:cloudflare. Production command: pnpm deploy:web. Preview command: pnpm preview:web.
 Build variables: NODE_VERSION=24, SKIP_DEPENDENCY_INSTALL=1, and the Cloudflare account id.
-Builds uses the account's existing Workers Builds token. No credentials are application runtime variables.
+Builds uses a Fud-specific credential record containing the current user token. No credentials are application runtime variables.
 The initial connection created legacy branch triggers. The migrate_to_previews API converted the new connection to isolated Worker Previews.
 Production workers.dev remains disabled. The production custom domain has not changed.
-First hosted branch build and Access sign-in verification remain pending.
+The first branch event stopped before initialization with no logs.
+A dashboard retry reported a deleted or rolled stored build credential. A new Fud-specific Builds credential record stores the current valid token.
+pnpm preview:web uploaded the demo-only branch Preview. The Workers subdomain API enables Preview URLs and keeps the production URL disabled.
+The new web Worker needed an initial upload before Preview routing worked. pnpm deploy:web uploaded the verified build with ASSETS as its only binding and reported no targets deployed.
+Safari reaches the Fud preview reviewers Access sign-in page at the unique deployment URL.
+Branch URL: https://t3-map-fud-architecture-fud-web.flowyourminds.workers.dev/demo
+Automatic branch build and authenticated preview verification remain pending.
