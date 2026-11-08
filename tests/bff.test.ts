@@ -1,30 +1,39 @@
 import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
-import { ResponseCookies } from "next/dist/compiled/@edge-runtime/cookies";
+import { event, CookieStore } from "./fixtures/server-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { GET, POST } from "../app/api/fud/[...path]/route";
-import { GET as signOut } from "../app/sign-out/route";
+import { forward } from "../src/lib/server/gateway";
+import { signOut as signOutHandler } from "../src/lib/server/sign-out";
 import { Ledger } from "../worker/ledger";
 
-const mocks = vi.hoisted(() => ({ withAuth: vi.fn(), cookies: vi.fn(), signOut: vi.fn() }));
-vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: mocks.withAuth, signOut: mocks.signOut }));
-vi.mock("next/headers", () => ({ cookies: mocks.cookies }));
+const mocks = vi.hoisted(() => ({ withAuth: vi.fn(), signOut: vi.fn() }));
+vi.mock("../src/lib/server/auth", () => ({ endSession: mocks.signOut }));
 let cookieHeaders: Headers;
-let cookieStore: ResponseCookies;
+let cookieStore: CookieStore;
 beforeEach(() => {
   cookieHeaders = new Headers();
-  cookieStore = new ResponseCookies(cookieHeaders);
-  mocks.cookies.mockResolvedValue(cookieStore);
+  cookieStore = new CookieStore(cookieHeaders);
 });
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
-const context = (path: string) => ({ params: Promise.resolve({ path: path.split("/") }) });
+const context = (path: string) => path;
+async function GET(request: Request, path: string) {
+  const auth = await mocks.withAuth();
+  return forward(event(request, { auth, path, cookies: cookieStore }));
+}
+const POST = GET;
+async function signOut() {
+  return signOutHandler(
+    event(new Request("https://fud.example/sign-out"), {
+      auth: await mocks.withAuth(),
+      cookies: cookieStore,
+    }),
+  );
+}
 
 test("browser identity headers and arbitrary paths cannot escape the cookie-authenticated BFF route set", async () => {
-  vi.stubEnv("FUD_API_URL", "https://worker.example");
   mocks.withAuth.mockResolvedValue({ user: { id: "cookie-user" }, accessToken: "cookie-token" });
   const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ ok: true }));
   vi.stubGlobal("fetch", fetch);
@@ -47,7 +56,7 @@ test("browser identity headers and arbitrary paths cannot escape the cookie-auth
     method: "GET",
     headers: { Authorization: "Bearer cookie-token" },
     cache: "no-store",
-    redirect: "error",
+    redirect: "manual",
   });
   expect(init?.headers).not.toHaveProperty("X-User-Id");
   expect(init?.headers).not.toHaveProperty("Cookie");
@@ -177,7 +186,6 @@ test("push cookies bind consent to the signed-in Owner and logout removes only t
           .map((sql) => db.prepare(sql)),
       );
     }
-    vi.stubEnv("FUD_API_URL", "https://worker.example");
     let owner = "alice";
     let failRemoval = false;
     mocks.withAuth.mockImplementation(async () => ({
@@ -274,7 +282,7 @@ test("push cookies bind consent to the signed-in Owner and logout removes only t
       body: JSON.stringify({ endpoint: subscription.endpoint }),
       headers: { Authorization: "Bearer fixture-bob", "Content-Type": "application/json" },
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
     });
     expect(mocks.signOut).toHaveBeenCalledOnce();
     expect(cookieStore.get("__Host-fud-push-endpoint")?.value).toBe("");
@@ -285,7 +293,6 @@ test("push cookies bind consent to the signed-in Owner and logout removes only t
 }, 30_000);
 
 test("OAuth codes never reach the Worker URL or browser redirect and upstream errors stay private", async () => {
-  vi.stubEnv("FUD_API_URL", "https://worker.example");
   mocks.withAuth.mockResolvedValue({ user: { id: "cookie-user" }, accessToken: "session-token" });
   const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ connected: true }));
   vi.stubGlobal("fetch", fetch);
@@ -315,8 +322,23 @@ test("OAuth codes never reach the Worker URL or browser redirect and upstream er
   );
   const apiError = await GET(new Request("https://fud.example/api/fud/gmail"), context("gmail"));
   expect(await apiError.text()).not.toContain("Google private");
-  mocks.withAuth.mockRejectedValue(new Error("private session error"));
+  mocks.withAuth.mockResolvedValue({ user: null });
   expect((await GET(request, context("gmail/callback"))).headers.get("Location")).toBe(
     "/emails?gmail=error",
   );
+});
+
+test("upstream redirects are rejected without following them or exposing their destination", async () => {
+  mocks.withAuth.mockResolvedValue({ user: { id: "cookie-user" }, accessToken: "fixture-token" });
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async () =>
+      new Response(null, { status: 302, headers: { Location: "https://other.example/private" } }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const response = await GET(new Request("https://fud.example/api/fud/gmail"), context("gmail"));
+  expect(response.status).toBe(502);
+  expect(response.headers.get("Location")).toBeNull();
+  expect(await response.text()).not.toContain("other.example");
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual" });
 });

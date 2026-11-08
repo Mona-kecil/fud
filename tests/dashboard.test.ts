@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
+import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Dashboard } from "../app/dashboard";
-import { Demo } from "../app/demo";
-import { OwnerPage } from "../app/owner-page";
-import { SignedOutView } from "../app/signed-out";
+import type { Component } from "svelte";
+import { renderSvelte } from "./fixtures/render-svelte";
+import Dashboard from "./fixtures/DashboardHarness.svelte";
+import Demo from "../src/lib/Demo.svelte";
+import ShellRoot from "../src/lib/Root.svelte";
+import type { Bootstrap } from "../src/lib/bootstrap";
 import { defaultPreferences, type OwnerPreferences } from "../domain/preferences";
 import type { GroupId } from "../domain/groups";
 import type { GmailStatus } from "../domain/gmail";
@@ -15,11 +15,8 @@ import { monthData } from "./fixtures/nota";
 import { payeeData } from "./fixtures/payee";
 
 const mocks = vi.hoisted(() => ({
-  withAuth: vi.fn(),
-  cookies: vi.fn(),
   snapshots: new Map<string, unknown>(),
 }));
-vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: mocks.withAuth }));
 vi.mock("../app/snapshot", () => ({
   readSnapshot: async (owner: string, path: string) => mocks.snapshots.get(`${owner}:${path}`),
   saveSnapshot: async (owner: string, path: string, data: unknown) => {
@@ -31,19 +28,21 @@ vi.mock("../app/snapshot", () => ({
     mocks.snapshots.clear();
   },
 }));
-vi.mock("next/headers", () => ({ cookies: mocks.cookies }));
-vi.mock("next/navigation", () => ({
-  usePathname: () => window.location.pathname,
-  useSearchParams: () => new URLSearchParams(window.location.search),
+vi.mock("$app/state", async () => ({
+  page: (await import("./fixtures/svelte-harness.svelte")).page,
+}));
+vi.mock("$app/navigation", async () => ({
+  goto: (await import("./fixtures/svelte-harness.svelte")).goto,
 }));
 
+let owner = "fixture-owner";
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  owner = "fixture-owner";
   vi.stubGlobal("matchMedia", (media: string) => ({
     media,
-    matches: media === "(prefers-reduced-motion)",
+    matches: media.includes("prefers-reduced-motion"),
     addListener: vi.fn(),
     removeListener: vi.fn(),
     addEventListener: vi.fn(),
@@ -76,13 +75,15 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   vi.resetAllMocks();
 });
-const mount = async (component = Dashboard, url = "/?month=2026-08") => {
+const mount = async (component: Component = Dashboard, url = "/?month=2026-08") => {
   window.history.replaceState(null, "", url);
   await act(async () => root.render(createElement(component)));
 };
 const button = (label: string) => {
   const found = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-    (element) => element.textContent === label || element.getAttribute("aria-label") === label,
+    (element) =>
+      element.textContent?.replace(/\s+/g, " ").trim() === label ||
+      element.getAttribute("aria-label") === label,
   );
   expect(found, `button ${label}`).toBeDefined();
   return found!;
@@ -100,18 +101,33 @@ function record() {
   };
 }
 
-test("a second signed-in user reaches their record without the removed singleton Owner gate", async () => {
-  mocks.withAuth.mockResolvedValue({ user: null });
-  expect(renderToStaticMarkup(await OwnerPage())).toBe(
-    renderToStaticMarkup(createElement(SignedOutView)),
+test("the shell renders signed-out access and accepts a second verified Owner bootstrap", async () => {
+  const signedOut: Bootstrap = { kind: "signed-out" };
+  expect(await renderSvelte("src/lib/Root.svelte", { bootstrap: signedOut })).toBe(
+    await renderSvelte("src/lib/SignedOut.svelte"),
   );
-  expect(mocks.cookies).not.toHaveBeenCalled();
-  expect(renderToStaticMarkup(createElement(SignedOutView))).toContain('href="/demo"');
-  mocks.withAuth.mockResolvedValue({ user: { id: "a-different-user" } });
-  mocks.cookies.mockResolvedValue({ get: () => ({ value: "blocks" }) });
-  const page = await OwnerPage();
-  expect(page.type).toBe(Dashboard);
-  expect(page.props).toEqual({ initialView: "blocks", owner: "a-different-user" });
+  expect(await renderSvelte("src/lib/SignedOut.svelte")).toContain('href="/demo"');
+  const bootstrap: Bootstrap = {
+    kind: "owner",
+    owner: "a-different-user",
+    initialView: "blocks",
+    now: Date.now(),
+    url: "/?month=2026-08",
+    recordPath: "dashboard?month=2026-08&today=2026-10-09",
+    record: { kind: "ready", data: record() },
+    gmail: { configured: true, connection: null },
+    payee: null,
+  };
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const html = await renderSvelte("src/lib/Root.svelte", { bootstrap });
+  expect(html.replace(/\s/g, "")).toContain("Rp600.000");
+  expect(html).not.toContain("Memuat bulan ini");
+  await act(async () => root.render(createElement(ShellRoot, { bootstrap })));
+  expect(
+    container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent?.replace(/\s/g, ""),
+  ).toContain("Rp600.000");
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("a restart shows only the Owner's saved record until the fresh response arrives", async () => {
@@ -124,16 +140,15 @@ test("a restart shows only the Owner's saved record until the fresh response arr
       return pending ? (await response.promise).clone() : Response.json(record());
     }),
   );
-  mocks.cookies.mockResolvedValue({ get: () => undefined });
-  mocks.withAuth.mockResolvedValue({ user: { id: "first" } });
-  await act(async () => root.render(await OwnerPage()));
+  owner = "first";
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   await act(async () => root.render(null));
   pending = true;
-  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
   expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
-  mocks.withAuth.mockResolvedValue({ user: { id: "second" } });
-  await act(async () => root.render(await OwnerPage()));
+  owner = "second";
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   expect(summary()).toBe("…");
   await act(async () =>
     response.resolve(Response.json({ ...record(), data: monthData({ spentMinor: 90_000_000 }) })),
@@ -152,19 +167,18 @@ test("a failed refresh keeps the saved record for a network error but hides it a
       return unauthorized ? new Response(null, { status: 401 }) : Response.json(record());
     }),
   );
-  mocks.cookies.mockResolvedValue({ get: () => undefined });
-  mocks.withAuth.mockResolvedValue({ user: { id: "first" } });
-  await act(async () => root.render(await OwnerPage()));
+  owner = "first";
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   await act(async () => root.render(null));
   failure = true;
-  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
   expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
   expect(container.textContent).toContain("Catatan belum dapat dimuat");
   await act(async () => root.render(null));
   failure = false;
   unauthorized = true;
-  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   expect(summary()).toBe("…");
 });
 
@@ -178,19 +192,18 @@ test("a failed snapshot is fetched again after changing months and server outage
     return Response.json(record());
   });
   vi.stubGlobal("fetch", fetch);
-  mocks.cookies.mockResolvedValue({ get: () => undefined });
-  mocks.withAuth.mockResolvedValue({ user: { id: "first" } });
-  await act(async () => root.render(await OwnerPage()));
+  owner = "first";
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   await act(async () => root.render(null));
   offline = true;
-  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   expect(container.textContent).toContain("Catatan belum dapat dimuat");
   offline = false;
   window.history.replaceState(null, "", "/?month=2026-09");
-  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   window.history.replaceState(null, "", "/?month=2026-08");
   const before = fetch.mock.calls.filter(([path]) => path.includes("month=2026-08")).length;
-  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   expect(fetch.mock.calls.filter(([path]) => path.includes("month=2026-08"))).toHaveLength(
     before + 1,
   );
@@ -214,12 +227,11 @@ test("refreshing a saved snapshot does not mark the first fresh transactions as 
       return pending ? fresh.promise : Response.json(record());
     }),
   );
-  mocks.cookies.mockResolvedValue({ get: () => undefined });
-  mocks.withAuth.mockResolvedValue({ user: { id: "first" } });
-  await act(async () => root.render(await OwnerPage()));
+  owner = "first";
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   await act(async () => root.render(null));
   offline = true;
-  await act(async () => root.render(await OwnerPage()));
+  await act(async () => root.render(createElement(Dashboard, { owner })));
   offline = false;
   pending = true;
   await click(button("Muat ulang"));
@@ -396,7 +408,7 @@ test("manual transport failures retain the active record with an error and recov
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
-test("manual fallback does not disguise HTTP or JSON failures as offline or borrow another month or request day", async () => {
+test("manual fallback does not disguise auth or JSON failures as offline or borrow another month or request day", async () => {
   let fail: (() => Promise<Response>) | undefined;
   let pending: Promise<Response> | undefined;
   const fetch = vi.fn(async (path: string) => {
@@ -422,7 +434,7 @@ test("manual fallback does not disguise HTTP or JSON failures as offline or borr
   await mount(Dashboard, "/?month=2026-09");
   await mount();
   for (const rejection of [
-    ...[401, 403, 503].map((status) => async () => new Response(null, { status })),
+    ...[401, 403].map((status) => async () => new Response(null, { status })),
     async () => new Response("{"),
     async () => {
       const response = Response.json(record());
@@ -437,6 +449,13 @@ test("manual fallback does not disguise HTTP or JSON failures as offline or borr
     await click(button("Muat ulang"));
     expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
   }
+  fail = async () => new Response(null, { status: 503 });
+  await click(button("Muat ulang"));
+  expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
+  expect(container.textContent).toContain("Catatan belum dapat dimuat");
+  expect(button("Muat ulang").disabled).toBe(false);
+  fail = undefined;
+  await click(button("Muat ulang"));
   const held = Promise.withResolvers<Response>();
   pending = held.promise;
   await click(button("Muat ulang"));
@@ -461,7 +480,9 @@ test("manual fallback does not disguise HTTP or JSON failures as offline or borr
   vi.mocked(Date.now).mockReturnValue(Date.parse("2026-10-09T17:00:00Z"));
   await click(button("Muat ulang"));
   unavailable();
-  expect(fetch.mock.calls.at(-1)?.[0]).toContain("today=2026-10-10");
+  expect(
+    fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?")).at(-1)?.[0],
+  ).toContain("today=2026-10-10");
 });
 
 test("a committed Group or End followed by transport failure stays a read error and does not restore pre-write data", async () => {
@@ -538,8 +559,7 @@ test("a committed Group or End followed by transport failure stays a read error 
 });
 
 test("an Owner change discards the previous Owner's cached record and held manual fallback before the next response arrives", async () => {
-  mocks.cookies.mockResolvedValue({ get: () => undefined });
-  mocks.withAuth.mockResolvedValue({ user: { id: "owner-first" } });
+  owner = "owner-first";
   const nextOwner = Promise.withResolvers<Response>();
   const previousRefresh = Promise.withResolvers<Response>();
   let refreshing = false;
@@ -553,15 +573,15 @@ test("an Owner change discards the previous Owner's cached record and held manua
         : Response.json(record());
   });
   vi.stubGlobal("fetch", fetch);
-  const first = await OwnerPage();
+  const first = createElement(Dashboard, { owner });
   await act(async () => root.render(first));
   expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')).not.toBeNull();
   refreshing = true;
   await click(button("Muat ulang"));
 
   next = true;
-  mocks.withAuth.mockResolvedValue({ user: { id: "owner-second" } });
-  const second = await OwnerPage();
+  owner = "owner-second";
+  const second = createElement(Dashboard, { owner });
   await act(async () => root.render(second));
   expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent).toBe("…");
   expect(container.textContent).toContain("Memuat bulan ini");
@@ -759,7 +779,6 @@ test("demo edits survive reload, Reset restores samples, and navigation never ca
   await mount(Demo, "/demo?section=categories");
   expect(button("Pilih Makan & minum")).toBeDefined();
   expect(fetch).not.toHaveBeenCalled();
-  expect(mocks.withAuth).not.toHaveBeenCalled();
 });
 
 const setAmount = async (value: string) => {
@@ -852,7 +871,7 @@ test("demo preference edits recompute Month, Trends and Payee without hiding his
   root = createRoot(container);
   await mount(Demo, "/demo?section=daily");
   const summary = container.querySelector('[aria-label="Ringkasan pengeluaran"]')!;
-  expect(summary.textContent).toContain("HarianRp 0");
+  expect(summary.textContent).toContain("Harian Rp 0");
   expect(summary.textContent).toContain("Rp 3.197.000");
   expect(total).toContain("Rp 3.197.000");
   expect(container.textContent).toContain("Lantern House Rent");
@@ -863,14 +882,14 @@ test("demo preference edits recompute Month, Trends and Payee without hiding his
     "Pembayaran besar",
   );
   await click(button("Ubah"));
-  const sheet = document.querySelector('[role="dialog"]')!;
+  const sheet = document.querySelector("dialog")!;
   expect(sheet.textContent).toContain("Tempat tinggal");
   expect(sheet.textContent).toContain("Rekening sendiri");
   expect(sheet.textContent).toContain("Makan & minum");
   expect(sheet.textContent).not.toContain("Belanja dapur");
   await click(
     [...sheet.querySelectorAll<HTMLButtonElement>("button")].find(
-      (element) => element.textContent === "Tempat tinggal",
+      (element) => element.textContent?.trim() === "Tempat tinggal",
     )!,
   );
   await mount(Demo, "/demo/settings");
@@ -933,7 +952,7 @@ test.each([
             : "Aktifkan notifikasi";
     expect(button(label).disabled).toBe(false);
     await click(button(label));
-    expect(container.textContent).toContain(instructions);
+    expect(container.textContent?.replace(/\s+/g, " ")).toContain(instructions);
     expect(requestPermission).not.toHaveBeenCalled();
     expect(subscribe).not.toHaveBeenCalled();
     expect(fetch.mock.calls.every(([path]) => !String(path).includes("push/"))).toBe(true);
@@ -1106,16 +1125,20 @@ test("Demo keeps backfill under September payment dates and order across reload 
     expect(
       [...rows.querySelectorAll("h2 span:first-child")].map((heading) => heading.textContent),
     ).toEqual(days.map((day) => `${day} ${headingMonth} 2026`));
-    expect([...rows.querySelectorAll("button time")].map((time) => time.textContent)).toEqual(
-      days.map((day) => `${day} ${rowMonth} 2026 · 12:00`),
-    );
-    expect(rows.querySelectorAll("button")).toHaveLength(10);
-    expect(rows.querySelector("button")?.textContent).toContain("Maple Market");
+    expect(
+      [...rows.querySelectorAll("[data-transaction] time")].map((time) =>
+        time.textContent?.replace(/\s+/g, " ").trim(),
+      ),
+    ).toEqual(days.map((day) => `${day} ${rowMonth} 2026 · 12:00`));
+    expect(rows.querySelectorAll("[data-transaction]")).toHaveLength(10);
+    expect(rows.querySelector("[data-transaction]")?.textContent).toContain("Maple Market");
     const backfill = rows.querySelector(`#nota-demo-${month}-0`)!;
     expect(backfill.parentElement?.querySelector("h2 span:first-child")?.textContent).toBe(
       `2 ${headingMonth} 2026`,
     );
-    expect(backfill.querySelector("time")?.textContent).toBe(`2 ${rowMonth} 2026 · 12:00`);
+    expect(backfill.querySelector("time")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      `2 ${rowMonth} 2026 · 12:00`,
+    );
     return rows.textContent;
   };
   await mount(Demo, "/demo?month=2026-09");

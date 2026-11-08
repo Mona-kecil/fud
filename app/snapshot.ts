@@ -1,5 +1,4 @@
 import type { RecordData } from "./data";
-import type { MouseEvent } from "react";
 
 // Increment when the dashboard response shape changes.
 const snapshotVersion = 1;
@@ -158,14 +157,16 @@ export async function clearSnapshots(): Promise<void> {
   }
 }
 
-export function signOut(event: MouseEvent<HTMLAnchorElement>): void {
+export function signOut(event: MouseEvent): void {
   if (event.button === 2) return;
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
     void clearSnapshots().catch(() => {});
     return;
   }
   event.preventDefault();
-  const target = event.currentTarget.href;
+  const link = event.currentTarget;
+  if (!(link instanceof HTMLAnchorElement)) return;
+  const target = link.href;
   void clearSnapshots()
     .catch(() => {})
     .finally(() => window.location.assign(target));

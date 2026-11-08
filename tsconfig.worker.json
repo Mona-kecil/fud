@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "types": ["node", "@cloudflare/workers-types"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "esModuleInterop": true
+  },
+  "include": [
+    "worker/**/*.ts",
+    "domain/**/*.ts",
+    "app/month.ts",
+    "app/money.ts",
+    "app/pace.ts",
+    "app/standing.ts"
+  ]
+}

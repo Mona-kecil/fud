@@ -1,13 +1,16 @@
-import { authkitProxy } from "@workos-inc/authkit-nextjs";
-import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
-import { NextRequest, type NextFetchEvent } from "next/server";
-import { expect, test, vi } from "vitest";
-import proxy, { config } from "../proxy";
+import { beforeEach, expect, test, vi } from "vitest";
+import { handle, isPublicPath } from "../src/hooks.server";
+import { event } from "./fixtures/server-event";
 
-vi.mock("@workos-inc/authkit-nextjs", () => ({ authkitProxy: vi.fn(() => vi.fn()) }));
+const mocks = vi.hoisted(() => ({ authenticate: vi.fn(), authHandle: vi.fn() }));
+vi.mock("../src/lib/server/auth", () => ({ authHandle: mocks.authHandle }));
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.authenticate.mockImplementation(({ event, resolve }) => resolve(event));
+  mocks.authHandle.mockReturnValue(mocks.authenticate);
+});
 
-test("public app images bypass AuthKit while private pages and similar paths stay protected", () => {
-  const matches = (url: string) => unstable_doesMiddlewareMatch({ config, nextConfig: {}, url });
+test("public app assets and demo bypass AuthKit while private and similar paths use it", async () => {
   const publicPaths = [
     "/icon.png?icon=fixture",
     "/mascot-hug-v1.png",
@@ -18,8 +21,7 @@ test("public app images bypass AuthKit while private pages and similar paths sta
     "/icons/icon-512.png",
     "/manifest.webmanifest",
     "/sw.js",
-    "/_next/static/chunks/app.js",
-    "/_next/image?url=%2Fmascot-hug-v1.png&w=96&q=75",
+    "/_app/immutable/app.js",
     "/demo?month=2026-10",
     "/demo/payee?name=fixture",
   ];
@@ -38,17 +40,63 @@ test("public app images bypass AuthKit while private pages and similar paths sta
     "/iconXpng",
     "/democracy",
   ];
-  expect(publicPaths.filter(matches)).toEqual([]);
-  expect(privatePaths.filter((path) => !matches(path))).toEqual([]);
+  for (const path of [...publicPaths, ...privatePaths]) {
+    const request = event(new Request(`https://fud.example${path}`));
+    const resolve = vi.fn(async () => new Response("fixture"));
+    await handle({ event: request, resolve });
+    expect(isPublicPath(request.url.pathname)).toBe(publicPaths.includes(path));
+    expect(resolve).toHaveBeenCalledOnce();
+    expect(request.locals.auth).toEqual({ user: null });
+  }
+  expect(mocks.authHandle).toHaveBeenCalledTimes(privatePaths.length);
+  expect(mocks.authenticate).toHaveBeenCalledTimes(privatePaths.length);
 });
 
-test.each(["https://fud.example", "https://fud.monosodiums.test"])(
-  "login started on %s returns to the same host",
-  async (origin) => {
-    const request = new NextRequest(`${origin}/`);
-    await proxy(request, {} as NextFetchEvent);
-    expect(authkitProxy).toHaveBeenLastCalledWith(
-      expect.objectContaining({ redirectUri: `${origin}/callback` }),
-    );
+test("private HTML stays signed out without a forced redirect and is never cached", async () => {
+  const response = await handle({
+    event: event(new Request("https://fud.example/settings")),
+    resolve: async () => new Response("signed out"),
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Location")).toBeNull();
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+});
+
+test("sign-out cannot be undone by AuthKit appending a refreshed session after the route", async () => {
+  mocks.authenticate.mockImplementation(async ({ event, resolve }) => {
+    const response = await resolve(event);
+    response.headers.append("Set-Cookie", "wos-session=fixture-refreshed; Path=/; HttpOnly");
+    return response;
+  });
+  const request = event(new Request("https://fud.example/sign-out"));
+  const response = await handle({
+    event: request,
+    resolve: async () =>
+      new Response(null, {
+        status: 303,
+        headers: { Location: "/", "Set-Cookie": "wos-session=; Path=/; Max-Age=0; HttpOnly" },
+      }),
+  });
+  expect(response.headers.getSetCookie()).toEqual(["wos-session=; Path=/; Max-Age=0; HttpOnly"]);
+});
+
+test.each(["/sign-in", "/callback?code=fixture&state=fixture"])(
+  "%s cannot refresh a previous Owner over the authentication route's cookies",
+  async (path) => {
+    mocks.authenticate.mockImplementation(async ({ event, resolve }) => {
+      const response = await resolve(event);
+      response.headers.append("Set-Cookie", "wos-session=previous-owner; Path=/; HttpOnly");
+      return response;
+    });
+    const response = await handle({
+      event: event(new Request(`https://fud.example${path}`)),
+      resolve: async () =>
+        new Response(null, {
+          status: 303,
+          headers: { Location: "/", "Set-Cookie": "wos-session=new-owner; Path=/; HttpOnly" },
+        }),
+    });
+    expect(mocks.authenticate).not.toHaveBeenCalled();
+    expect(response.headers.getSetCookie()).toEqual(["wos-session=new-owner; Path=/; HttpOnly"]);
   },
 );

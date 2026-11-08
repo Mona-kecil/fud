@@ -2221,3 +2221,101 @@
   margin: 0 auto 16px;
   object-fit: contain;
 }
+
+/* Native dialog supplies the modal focus boundary and background inertness. */
+dialog.sheet {
+  top: auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  color: var(--ink);
+  transition:
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 180ms var(--ease-out),
+    display 280ms allow-discrete,
+    overlay 280ms allow-discrete;
+}
+
+dialog.sheet:not([open]) {
+  display: none;
+  transform: translateY(100%);
+  opacity: 0;
+}
+
+dialog.sheet[data-side] {
+  top: 0;
+  height: 100dvh;
+  width: 400px;
+}
+
+dialog.sheet[data-side]:not([open]) {
+  transform: translateX(100%);
+}
+
+dialog.sheet::backdrop {
+  background: rgba(25, 18, 8, 0.38);
+  transition:
+    opacity 180ms var(--ease-out),
+    display 280ms allow-discrete,
+    overlay 280ms allow-discrete;
+}
+
+dialog.sheet:not([open])::backdrop {
+  opacity: 0;
+}
+
+@starting-style {
+  dialog.sheet[open] {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  dialog.sheet[data-side][open] {
+    transform: translateX(100%);
+  }
+  dialog.sheet[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.toastStack {
+  position: fixed;
+  z-index: 60;
+  top: calc(72px + env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+.toastStack .toast {
+  pointer-events: auto;
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--paper);
+}
+@media (min-width: 900px) {
+  .toastStack {
+    top: 24px;
+    left: 50%;
+    right: auto;
+    width: 360px;
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.sheet {
+    transition-duration: 0ms;
+  }
+  dialog.sheet:not([open]),
+  dialog.sheet[data-side]:not([open]) {
+    transform: none;
+  }
+  @starting-style {
+    dialog.sheet[open],
+    dialog.sheet[data-side][open] {
+      transform: none;
+    }
+  }
+}

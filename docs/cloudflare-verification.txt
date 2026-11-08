@@ -1,0 +1,40 @@
+Cloudflare preparation verification
+
+$ pnpm build:cloudflare
+svelte-check found 0 errors and 0 warnings
+Test Files  27 passed (27)
+Tests  664 passed (664)
+✓ built in 844ms
+✓ built in 712ms
+--dry-run: exiting now.
+Cloudflare platform check passed. SSR, Owner and token isolation, PKCE, account switching, sign-out and demo-only Preview isolation passed.
+--dry-run: exiting now.
+
+Live account checks
+The existing user token now grants Workers Builds Configuration Edit and Account Access Apps and Policies Edit.
+Safari confirmed the token update. Builds token listing returns HTTP 200.
+Fud preview reviewers Access application exists with a native preview_worker destination for fud-web.
+Its single allow policy includes only the Owner's email. No Bypass policies or public paths exist.
+pnpm check:preview-access passes against the live account.
+Workers Builds connects Mona-kecil/fud, production branch main, with isolated Worker Previews enabled.
+Build command: pnpm build:cloudflare. Production command: pnpm deploy:web. Preview command: pnpm preview:web.
+Build variables: NODE_VERSION=24, SKIP_DEPENDENCY_INSTALL=1, and the Cloudflare account id.
+Builds uses a Fud-specific credential record containing the current user token. No credentials are application runtime variables.
+The initial connection created legacy branch triggers. The migrate_to_previews API converted the new connection to isolated Worker Previews.
+Production workers.dev remains disabled. The production custom domain has not changed.
+The first branch event stopped before initialization with no logs.
+A dashboard retry reported a deleted or rolled stored build credential. A new Fud-specific Builds credential record stores the current valid token.
+pnpm preview:web uploaded the demo-only branch Preview. The Workers subdomain API enables Preview URLs and keeps the production URL disabled.
+The new web Worker needed an initial upload before Preview routing worked. pnpm deploy:web uploaded the verified build with ASSETS as its only binding and reported no targets deployed.
+Safari reaches the Fud preview reviewers Access sign-in page at the unique deployment URL.
+Branch URL: https://t3-map-fud-architecture-fud-web.flowyourminds.workers.dev/demo
+Automatic branch build 379acdb3-b814-41d2-a010-bccd46e36fa1 succeeded for commit 8c06544.
+Cloudflare ran the full verification command and published the branch Preview. All 664 tests passed.
+Hosted check without cookies: branch /demo and /icon.png return HTTP 302 to Cloudflare Access.
+Hosted check without cookies: unique deployment /demo and its JavaScript asset return HTTP 302 to Cloudflare Access.
+Production fud-web workers.dev returns HTTP 404. The backend's last deployment remains 2026-10-28.
+The hosted backend dry run revealed Cloudflare's web Worker name override. check:worker now removes that override for the API bundle check.
+WRANGLER_CI_OVERRIDE_NAME=fud-web pnpm check:worker passes with no Worker name mismatch warning.
+The first attempted fix used an unrelated environment variable. The installed Wrangler source identifies WRANGLER_CI_OVERRIDE_NAME as the actual override.
+Authenticated hosted demo verification still needs the Owner's Cloudflare Access email code. The connected mail service withholds authentication codes.
+Production provider checks, physical-device checks, and canonical-domain cutover remain pending.

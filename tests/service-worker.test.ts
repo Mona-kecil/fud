@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { expect, test, vi } from "vitest";
 
-const source = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../static/sw.js", import.meta.url), "utf8");
 
 function worker() {
   const handlers = new Map<string, (event: unknown) => void>();

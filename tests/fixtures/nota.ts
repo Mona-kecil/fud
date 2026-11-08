@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { MonthData } from "../../app/month";
-import type { Live } from "../../app/nota/context";
+import type { Live } from "../../src/lib/record-types";
 import { payeeData } from "./payee";
 
 export function monthData(fields: Partial<MonthData> = {}): MonthData {
