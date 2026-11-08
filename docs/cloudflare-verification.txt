@@ -1,0 +1,18 @@
+Cloudflare preparation verification
+
+$ pnpm build:cloudflare
+svelte-check found 0 errors and 0 warnings
+Test Files  27 passed (27)
+Tests  664 passed (664)
+✓ built in 844ms
+✓ built in 712ms
+--dry-run: exiting now.
+Cloudflare platform check passed. SSR, Owner and token isolation, PKCE, account switching, sign-out and demo-only Preview isolation passed.
+--dry-run: exiting now.
+
+Live account checks
+fud-web created with no deployed version. Production and Preview hosts disabled.
+Access application creation returned HTTP 403 auth.forbidden.
+User-scoped setup token verifies active and can read Workers, but Builds returns HTTP 403.
+check:preview-access and deploy:web both refuse to publish while Access is unconfigured.
+Workers Builds connection and hosted Access remain pending.

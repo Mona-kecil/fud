@@ -2,6 +2,8 @@
 
 Fud moves its web application from Next.js and React to SvelteKit. Private pages return financial records in the initial HTML. The Svelte shell keeps the existing screen state, optimistic edits, and navigation behavior after hydration.
 
+The [Cloudflare deployment continuation](cloudflare-deployment.md) adds the native build commands, private-preview gate, and account activation steps. Its [verification output](cloudflare-verification.txt) records the later checks.
+
 The checked-in web deployment moves from Vercel to a separate Cloudflare Worker. This PR does not change the live host. After cutover, requests follow this path.
 
 ```mermaid

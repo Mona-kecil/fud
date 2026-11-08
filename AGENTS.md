@@ -12,6 +12,8 @@ Commands:
 - `pnpm test`
 - `pnpm check:web` checks the web Worker bundle.
 - `pnpm check:platform` checks built SSR and authentication in local Workers.
+- `pnpm build:cloudflare` runs the frozen install and all deployment checks.
+- `pnpm preview:web` verifies Cloudflare Access before it uploads a branch Preview.
 - `pnpm format`
 - `pnpm db:local` — apply local D1 migrations
 - `pnpm exec wrangler deploy --dry-run` — backend bundle check

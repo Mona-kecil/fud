@@ -16,10 +16,16 @@
     "test": "vitest run",
     "db:local": "wrangler d1 migrations apply fud --local",
     "migrate:convex": "node scripts/import-convex.mjs",
-    "deploy:worker": "wrangler deploy --env production",
+    "deploy:worker": "wrangler deploy --config wrangler.jsonc --env production",
     "format": "prettier --write .",
     "check:web": "wrangler deploy --config wrangler.web.jsonc --dry-run",
-    "check:platform": "node scripts/check-web-platform.mjs"
+    "check:platform": "node scripts/check-web-platform.mjs",
+    "check:worker": "wrangler deploy --config wrangler.jsonc --env production --dry-run",
+    "build:cloudflare": "pnpm install --frozen-lockfile && pnpm verify",
+    "deploy:web": "pnpm check:preview-access && wrangler deploy --config wrangler.web.jsonc",
+    "preview:web": "node scripts/preview-web.ts",
+    "check:preview-access": "node scripts/preview-web.ts --check-only",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm check:web && pnpm check:platform && pnpm check:worker"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",

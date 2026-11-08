@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { Miniflare, createFetchMock } from "miniflare";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { sessionEncryption } from "@workos/authkit-session";
+import { experimental_readRawConfig } from "wrangler";
 
 const output = resolve(".verify/web-platform");
 await mkdir(output, { recursive: true });
@@ -315,8 +316,45 @@ try {
     "A previous Owner cannot overwrite the callback's new session",
   );
   assert.equal(authentications, beforeCallback + 1, "A callback must exchange only its new code");
+  const { rawConfig } = experimental_readRawConfig({ config: "wrangler.web.jsonc" });
+  assert(rawConfig.previews, "Declare Preview configuration separately from production");
+  const preview = new Miniflare({
+    modules: [{ type: "ESModule", path: resolve(output, "_worker.js") }],
+    compatibilityDate: rawConfig.compatibility_date,
+    compatibilityFlags: rawConfig.compatibility_flags,
+    bindings: rawConfig.previews.vars ?? {},
+    serviceBindings: { ASSETS: () => new Response(null, { status: 404 }) },
+    fetchMock: remote,
+  });
+  try {
+    const beforePreview = privateReads;
+    const headers = { Cookie: sessions.get("bob").cookie };
+    const record = await preview.dispatchFetch("https://preview.example/", { headers });
+    assert.equal(record.status, 200);
+    const html = await record.text();
+    assert(
+      !html.includes("SSR FIXTURE BOB CAFE"),
+      "A production cookie cannot seed Preview records",
+    );
+    const demo = await preview.dispatchFetch("https://preview.example/demo", { headers });
+    assert.equal(demo.status, 200);
+    assert((await demo.text()).includes("Maple Market"), "Preview renders the fictional demo");
+    const write = await preview.dispatchFetch("https://preview.example/api/fud/payee-group", {
+      method: "POST",
+      headers: {
+        ...headers,
+        Origin: "https://preview.example",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ counterparty: "FIXTURE", group: "food" }),
+    });
+    assert.equal(write.status, 401, "Preview cannot authenticate a production write");
+    assert.equal(privateReads, beforePreview, "Preview makes no private API reads");
+  } finally {
+    await preview.dispose();
+  }
   console.log(
-    "Cloudflare platform check passed. Populated SSR, concurrent Owner isolation, token isolation, demo bypass, same-host PKCE, Owner-switch callback and sign-out passed.",
+    "Cloudflare platform check passed. SSR, Owner and token isolation, PKCE, account switching, sign-out and demo-only Preview isolation passed.",
   );
 } finally {
   await runtime.dispose();
