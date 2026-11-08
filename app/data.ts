@@ -1,17 +1,8 @@
 import type { GmailSettings, GmailDisconnectResult } from "../domain/gmail";
 import type { OwnerPreferences, PreferencesInput } from "../domain/preferences";
-import type { InboundEmail } from "../domain/model";
-import type { GroupId, MonthData, RepeatingPaymentEnd, TrendsData } from "./month";
-import type { PushSettings } from "./push-control";
-
-export type RecordData = {
-  preferences: OwnerPreferences;
-  data: MonthData;
-  trends: TrendsData;
-  emails: InboundEmail[];
-  latestEmailAt: number | null;
-  publicKey: string | null;
-};
+import type { GroupId, RepeatingPaymentEnd } from "./month";
+import type { PushSettings } from "../src/lib/record-types";
+export type { RecordData } from "../src/lib/record-types";
 
 export class ReadTransportError extends Error {}
 export class ReadAuthError extends Error {}

@@ -1,13 +1,12 @@
 // @vitest-environment happy-dom
 
-import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { renderToString } from "react-dom/server";
+import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Demo } from "../app/demo";
-import { AiControl } from "../app/nota/ai";
-import { Nota } from "../app/nota/nota";
-import { groupLabel, type InboundEmail, type Live, type PayeeData } from "../app/nota/context";
+import { renderSvelte } from "./fixtures/render-svelte";
+import Demo from "../src/lib/Demo.svelte";
+import AiControl from "../src/lib/nota/AiControl.svelte";
+import Nota from "../src/lib/nota/Nota.svelte";
+import { groupLabel, type InboundEmail, type Live, type PayeeData } from "../src/lib/nota/context";
 import { netAmount } from "../app/money";
 import { groups } from "../domain/groups";
 import { defaultPreferences } from "../domain/preferences";
@@ -15,18 +14,19 @@ import { summarizeMonth, summarizePayee } from "../domain/spendingRules";
 import { payeeData } from "./fixtures/payee";
 import { liveData, monthData } from "./fixtures/nota";
 
-vi.mock("next/navigation", () => ({
-  usePathname: () => window.location.pathname,
-  useSearchParams: () => new URLSearchParams(window.location.search),
+vi.mock("$app/state", async () => ({
+  page: (await import("./fixtures/svelte-harness.svelte")).page,
+}));
+vi.mock("$app/navigation", async () => ({
+  goto: (await import("./fixtures/svelte-harness.svelte")).goto,
 }));
 
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", (media: string) => ({
     media,
-    matches: media === "(prefers-reduced-motion)",
+    matches: media.includes("prefers-reduced-motion"),
     addListener: vi.fn(),
     removeListener: vi.fn(),
     addEventListener: vi.fn(),
@@ -195,7 +195,7 @@ test("category choices project exact figures, block conflicting edits, then roll
   expect(container.querySelector('[role="alert"]')).toBeNull();
   await mount(live, "/?month=2026-10&section=daily");
   expect(summary()).toContain("Rp 850.000");
-  expect(summary()).toContain("Harian−Rp 150.000");
+  expect(summary()).toContain("Harian −Rp 150.000");
   expect(summary()).toMatch(/Pembayaran besar.*Rp 1.000.000/);
   serverGroup = null;
   live.data = confirmed(serverGroup);
@@ -304,7 +304,7 @@ test("Group sheet cannot leave keyboard focus behind it and restores its opener 
   await click(opener);
   const sheet = dialog();
   expect(document.activeElement).toBe(sheet.querySelector("h2"));
-  const choices = [...sheet.querySelectorAll("button")];
+  const choices = [...sheet.querySelectorAll<HTMLElement>('button, [tabindex="0"]')];
   const first = choices[0];
   const last = choices.at(-1)!;
   last.focus();
@@ -325,12 +325,6 @@ test("Group sheet cannot leave keyboard focus behind it and restores its opener 
   await act(async () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
-  // Happy DOM reads Vaul's CSS but does not run its closing animation.
-  await act(async () =>
-    sheet.dispatchEvent(
-      new AnimationEvent("animationend", { animationName: getComputedStyle(sheet).animationName }),
-    ),
-  );
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
@@ -437,7 +431,10 @@ test("Groups Usual/Blocks switch persists to storage and the cookie, survives re
 
 test("the server paints the cookie's Groups view, and an unknown stored view falls back to Usual", async () => {
   window.history.replaceState(null, "", "/?month=2026-10&section=categories");
-  const html = renderToString(createElement(Nota, { live: liveData(), initialView: "blocks" }));
+  const html = await renderSvelte("src/lib/nota/Nota.svelte", {
+    live: liveData(),
+    initialView: "blocks",
+  });
   expect(html).toMatch(/aria-checked="true"[^>]*>(?:(?!<\/button>).)*Blok/);
   localStorage.setItem("nota.view", "bogus");
   await mount(liveData(), "/?month=2026-10&section=categories");
@@ -495,7 +492,7 @@ test("a Big Payment refund reads as money back", async () => {
   const slip = [...container.querySelectorAll("section")].find(
     (section) => section.querySelector("h2")?.textContent === "Pembayaran besar",
   )!;
-  expect(text(slip)).toContain("+Rp 2.000.000");
+  expect(text(slip)).toContain("+ Rp 2.000.000");
   expect(text(slip)).toContain("pengembalian dana");
   const heads = [...container.querySelectorAll("span")].filter(
     (span) => span.textContent === "Pembayaran besar",
@@ -562,17 +559,17 @@ test("Payee renders its stats, Jakarta dates, monthly links, trip label, and for
   await mount(liveData(), "/payee?name=GRAB&month=2026-08");
   expect([...container.querySelectorAll("h1")].map(text)).toContain("Grab");
   const facts = [...container.querySelectorAll("dl > div")].map(text);
-  expect(facts).toContain("Pembayaran4");
-  expect(facts).toContain("Rata-rata pembayaranRp 152");
-  expect(facts).toContain("Pembayaran pertama1 Jan 2024");
-  expect(facts).toContain("Pembayaran terakhir2 Okt 2026");
+  expect(facts).toContain("Pembayaran 4");
+  expect(facts).toContain("Rata-rata pembayaran Rp 152");
+  expect(facts).toContain("Pembayaran pertama 1 Jan 2024");
+  expect(facts).toContain("Pembayaran terakhir 2 Okt 2026");
   expect(container.querySelector('ul[aria-label="Pengeluaran tiap bulan"]')).not.toBeNull();
   expect(
     container.querySelector(`a[aria-label="Oktober 2026: ${netAmount(9100)}"]`),
   ).not.toBeNull();
   const transactions = container.querySelector('section[aria-label="Transaksi penerima"]')!;
   expect(text(transactions)).toContain("Lantern Gate → Maple Court");
-  expect(text(transactions)).toContain("+Rp 10");
+  expect(text(transactions)).toContain("+ Rp 10");
   expect(text(transactions)).toContain("US$5,00");
   expect(text(container)).toContain("Hanya IDR");
   for (const month of ["2026-10", "2026-09", "2024-01"]) {
@@ -593,7 +590,7 @@ test.each([
 ])("Payee handles $message", async ({ value, message }) => {
   await mount(liveData({ usePayee: () => value }), "/payee?name=GRAB");
   expect(paragraphs()).toContain(message);
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector('[role="dialog"][open]')).toBeNull();
 });
 
 test("an empty Payee omits earlier payments and the foreign notice", async () => {
@@ -611,7 +608,7 @@ test("an empty Payee omits earlier payments and the foreign notice", async () =>
   expect(paragraphs()).toContain("Belum ada transaksi untuk penerima ini.");
   expect(text(container)).not.toContain("Tampilkan pembayaran sebelumnya");
   expect(text(container)).not.toContain("Hanya IDR");
-  expect([...container.querySelectorAll("dl > div")].map(text)).toContain("Rata-rata pembayaran—");
+  expect([...container.querySelectorAll("dl > div")].map(text)).toContain("Rata-rata pembayaran —");
 });
 
 const historyMonths = [
@@ -695,14 +692,14 @@ test("Emails lists each Parse Status and leads with the last email and failed co
     removeEventListener: vi.fn(),
   }));
   await mount(liveData({ now, emails, latestEmailAt: now - 5 * 60_000 }), "/emails");
-  expect(paragraphs()).toContain("Email terakhir 5 menit lalu. 1 gagal dibaca.");
+  expect(paragraphs()).toContain("Email terakhir 5 menit lalu . 1 gagal dibaca.");
   const rows = [...container.querySelectorAll("li")].map(text);
-  expect(rows).toContain("Fictional payment5 menit laluTerbaca · Fictional Bank");
+  expect(rows).toContain("Fictional payment 5 menit lalu Terbaca · Fictional Bank");
   expect(rows).toContain(
-    "Fictional unknown email5 menit laluFormat belum dikenal · Fictional Bank",
+    "Fictional unknown email 5 menit lalu Format belum dikenal · Fictional Bank",
   );
   expect(rows).toContain(
-    "Fictional unreadable email5 menit laluGagal dibaca · Fictional BankFictional missing amount",
+    "Fictional unreadable email 5 menit lalu Gagal dibaca · Fictional Bank Fictional missing amount",
   );
 });
 
@@ -839,7 +836,7 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   ).toEqual(["27 Oktober 2026"]);
   expect(container.querySelector('[aria-label="Transaksi"] h2')?.textContent).toContain("20×");
   expect(text(container.querySelector('[aria-label="Transaksi"] section')!)).toContain(
-    "SubtotalRp 20.000",
+    "Subtotal Rp 20.000",
   );
   expect(text(document.getElementById("nota-entry-44")!)).toContain("27 Okt 2026 · 21:00");
   expect(total()).toBe("Rp 600.000");
@@ -909,7 +906,7 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   expect(window.location.search).toBe("?month=2026-10&page=3");
   expect(document.getElementById("nota-entry-00")?.scrollIntoView).toHaveBeenCalledWith({
     block: "center",
-    behavior: "smooth",
+    behavior: "instant",
   });
   live.unseen = new Set();
   live.data = undefined;
@@ -1134,6 +1131,8 @@ test("Rutin retains past-month payments and end confirmation while desktop keeps
     ...monthData().transactions[0],
     _id: `desktop-${index}`,
   }));
+  await act(() => root.unmount());
+  root = createRoot(container);
   await mount(liveData({ data: monthData({ transactions: rows }) }));
   expect([...container.querySelectorAll('nav[aria-label="Navigasi Fud"] > a')].map(text)).toEqual([
     "Bulan",

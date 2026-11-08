@@ -1,4 +1,4 @@
-import type { PayeeData } from "../../app/nota/context";
+import type { PayeeData } from "../../src/lib/record-types";
 import type { Transaction } from "../../domain/model";
 import type { GroupId } from "../../domain/groups";
 import { summarizePayee } from "../../domain/spendingRules";
