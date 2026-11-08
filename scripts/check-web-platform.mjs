@@ -318,6 +318,7 @@ try {
   assert.equal(authentications, beforeCallback + 1, "A callback must exchange only its new code");
   const { rawConfig } = experimental_readRawConfig({ config: "wrangler.web.jsonc" });
   assert(rawConfig.previews, "Declare Preview configuration separately from production");
+  assert.equal(rawConfig.env?.preview?.vars, undefined, "The public Preview host has no variables");
   const preview = new Miniflare({
     modules: [{ type: "ESModule", path: resolve(output, "_worker.js") }],
     compatibilityDate: rawConfig.compatibility_date,

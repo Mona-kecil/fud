@@ -47,6 +47,12 @@ The checked-in `previews` block is empty. Production variables and secrets do no
 
 A private integration environment needs a test API and test WorkOS settings. Use a stable web hostname whose WorkOS and Google callback URLs are registered. Native Worker Previews cannot consume Queues or run Cron, so Gmail testing needs a separately deployed test API Worker. See [Preview configuration](https://developers.cloudflare.com/workers/previews/configuration/) and [resource isolation](https://developers.cloudflare.com/workers/previews/resources/).
 
+## Public demo host
+
+`pnpm preview:web` also publishes each branch build to `fud-web-preview`, the `preview` environment in `wrangler.web.jsonc`, at `https://preview.fud.monosodiums.com`. The latest build wins. The host is public and has no Access gate. It has no runtime variables or secrets, so it cannot reach the API or sign anyone in; only `/demo` renders records, all fictional. Never add variables or secrets to `fud-web-preview`. `keep_vars` is top-level only, so a variable set in the dashboard would survive deploys.
+
+The first `wrangler deploy --config wrangler.web.jsonc --env preview` created the Worker and its custom domain. Builds then run `wrangler versions upload` and `wrangler versions deploy` against it, with Workers Builds' name and tag pins cleared. Those commands leave the custom domain alone, so the build token needs no zone permissions.
+
 ## Configure production runtime
 
 Set these under the web Worker's **Variables and Secrets**, not under build variables.

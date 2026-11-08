@@ -17,4 +17,13 @@
     "redact_query_string": true,
     "logs": { "invocation_logs": false },
   },
+  "env": {
+    // fud-web-preview serves the latest branch build publicly. Without runtime variables it
+    // cannot reach the API, so only /demo renders records, all fictional.
+    "preview": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "preview.fud.monosodiums.com", "custom_domain": true }],
+    },
+  },
 }

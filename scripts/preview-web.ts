@@ -148,6 +148,22 @@ export async function checkPreviewAccess({
   }
 }
 
+function wrangler(args: string[], env: NodeJS.ProcessEnv = process.env) {
+  const result = spawnSync(
+    "pnpm",
+    ["exec", "wrangler", ...args, "--config", "wrangler.web.jsonc"],
+    {
+      stdio: ["inherit", "pipe", "inherit"],
+      encoding: "utf8",
+      env,
+    },
+  );
+  if (result.error) throw new Error("Wrangler could not start.");
+  process.stdout.write(result.stdout);
+  if (result.status !== 0) throw new Error(`wrangler ${args[0]} failed.`);
+  return result.stdout;
+}
+
 if (import.meta.main) {
   try {
     if (process.argv.slice(2).some((arg) => arg !== "--check-only"))
@@ -173,13 +189,24 @@ if (import.meta.main) {
     });
     console.log("Cloudflare Access protects this Worker's Previews.");
     if (!process.argv.includes("--check-only")) {
-      const result = spawnSync(
-        "pnpm",
-        ["exec", "wrangler", "preview", "--config", "wrangler.web.jsonc"],
-        { stdio: "inherit" },
+      wrangler(["preview"]);
+      // Workers Builds pins Wrangler to fud-web. The public demo host is its own Worker, so those
+      // pins must not apply. Version commands leave its custom domain alone, so the build token
+      // needs no zone permissions.
+      const {
+        WRANGLER_CI_OVERRIDE_NAME: _name,
+        WRANGLER_CI_MATCH_TAG: _tag,
+        WRANGLER_CI_GENERATE_PREVIEW_ALIAS: _alias,
+        ...hostEnv
+      } = process.env;
+      const branch = process.env.WORKERS_CI_BRANCH;
+      const upload = wrangler(
+        ["versions", "upload", "--env", "preview", ...(branch ? ["--message", branch] : [])],
+        hostEnv,
       );
-      if (result.error) throw new Error("Wrangler Preview could not start.");
-      process.exitCode = result.status ?? 1;
+      const version = /Worker Version ID: ([0-9a-f-]{36})/.exec(upload)?.[1];
+      if (!version) throw new Error("Wrangler did not report the uploaded version.");
+      wrangler(["versions", "deploy", `${version}@100`, "--env", "preview", "--yes"], hostEnv);
     }
   } catch (error) {
     console.error(
@@ -187,7 +214,7 @@ if (import.meta.main) {
         ? "Cloudflare returned an unsupported Access response."
         : error instanceof Error
           ? error.message
-          : "Cloudflare Access preflight failed.",
+          : "Preview publishing failed.",
     );
     process.exitCode = 1;
   }
