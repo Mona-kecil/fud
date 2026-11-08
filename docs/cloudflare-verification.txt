@@ -34,6 +34,7 @@ Hosted check without cookies: branch /demo and /icon.png return HTTP 302 to Clou
 Hosted check without cookies: unique deployment /demo and its JavaScript asset return HTTP 302 to Cloudflare Access.
 Production fud-web workers.dev returns HTTP 404. The backend's last deployment remains 2026-10-28.
 The hosted backend dry run revealed Cloudflare's web Worker name override. check:worker now removes that override for the API bundle check.
-CLOUDFLARE_WORKERS_CI_OVERRIDE_NAME=fud-web pnpm check:worker passes with no Worker name mismatch warning.
+WRANGLER_CI_OVERRIDE_NAME=fud-web pnpm check:worker passes with no Worker name mismatch warning.
+The first attempted fix used an unrelated environment variable. The installed Wrangler source identifies WRANGLER_CI_OVERRIDE_NAME as the actual override.
 Authenticated hosted demo verification still needs the Owner's Cloudflare Access email code. The connected mail service withholds authentication codes.
 Production provider checks, physical-device checks, and canonical-domain cutover remain pending.

@@ -20,7 +20,7 @@
     "format": "prettier --write .",
     "check:web": "wrangler deploy --config wrangler.web.jsonc --dry-run",
     "check:platform": "node scripts/check-web-platform.mjs",
-    "check:worker": "env -u CLOUDFLARE_WORKERS_CI_OVERRIDE_NAME wrangler deploy --config wrangler.jsonc --env production --dry-run",
+    "check:worker": "env -u WRANGLER_CI_OVERRIDE_NAME wrangler deploy --config wrangler.jsonc --env production --dry-run",
     "build:cloudflare": "pnpm install --frozen-lockfile && pnpm verify",
     "deploy:web": "pnpm check:preview-access && wrangler deploy --config wrangler.web.jsonc",
     "preview:web": "node scripts/preview-web.ts",
