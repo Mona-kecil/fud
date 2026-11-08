@@ -39,7 +39,10 @@ try {
   await page.waitForLoadState("networkidle");
   await expect(page.getByRole("searchbox", { name: "Cari transaksi" })).toHaveValue("nasi");
   await expect(page.getByRole("combobox", { name: "Kategori transaksi" })).toHaveValue("ungrouped");
-  await page.getByRole("button", { name: /^Nasi Blossom/ }).click();
+  await page
+    .getByRole("link", { name: /^Nasi Blossom/ })
+    .or(page.getByRole("button", { name: /^Nasi Blossom/ }))
+    .click();
   await expect(page.getByRole("heading", { name: "Nasi Blossom", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/demo\/payee\?/);
   assert.equal(new URL(page.url()).searchParams.get("q"), "nasi");
@@ -49,11 +52,11 @@ try {
   const dialog = page.getByRole("dialog", { name: "Nasi Blossom", exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "Nasi Blossom" })).toBeFocused();
+  await capture("group-sheet");
   const choices = dialog.getByRole("button");
   await choices.last().focus();
   await page.keyboard.press("Tab");
   await expect(choices.first()).toBeFocused();
-  await capture("group-sheet");
   await page.goBack();
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(payeeUrl);

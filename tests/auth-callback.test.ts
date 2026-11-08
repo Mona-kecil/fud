@@ -37,19 +37,17 @@ test.each(["https://fud.example", "https://fud.monosodiums.test"])(
 
 test("a PWA callback without its cookie reenters before SDK validation of the same login", async () => {
   const { state, cookieName } = await login();
-  const complete = vi
-    .spyOn(AuthService.prototype, "handleCallback")
-    .mockResolvedValue({
-      returnPathname: "/",
-      response: undefined,
-      headers: undefined,
-      state: undefined,
-      authResponse: {
-        user: owner().user!,
-        accessToken: "fixture-access",
-        refreshToken: "fixture-refresh",
-      },
-    });
+  const complete = vi.spyOn(AuthService.prototype, "handleCallback").mockResolvedValue({
+    returnPathname: "/",
+    response: undefined,
+    headers: undefined,
+    state: undefined,
+    authResponse: {
+      user: owner().user!,
+      accessToken: "fixture-access",
+      refreshToken: "fixture-refresh",
+    },
+  });
   const request = callbackEvent(
     `https://fud.example/callback?${new URLSearchParams({ code: "fixture-code", state })}`,
   );

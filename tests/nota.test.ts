@@ -73,7 +73,7 @@ const mount = async (live: Live, url = "/?month=2026-10") => {
 };
 function button(name: string | RegExp, scope: ParentNode = document) {
   const matches = [
-    ...scope.querySelectorAll<HTMLButtonElement>('button:not([role="radio"])'),
+    ...scope.querySelectorAll<HTMLElement>('button:not([role="radio"]), a[data-transaction]'),
   ].filter((element) => {
     const label = element.getAttribute("aria-label") ?? text(element) ?? "";
     return typeof name === "string" ? label === name : name.test(label);
@@ -89,7 +89,7 @@ function radio(name: string) {
   return matches[0];
 }
 const dialog = () => {
-  const element = document.querySelector('dialog');
+  const element = document.querySelector("dialog");
   expect(element).not.toBeNull();
   return element!;
 };
@@ -158,18 +158,20 @@ test("category choices project exact figures, block conflicting edits, then roll
   expect(text(container)).not.toContain("Belum ada pembanding");
   await mount(live, "/?month=2026-10&page=1&q=Grab&group=own");
   expect(
-    [...container.querySelectorAll('[aria-label="Transaksi"] button')].map((row) => row.id),
+    [...container.querySelectorAll('[aria-label="Transaksi"] [data-transaction]')].map(
+      (row) => row.id,
+    ),
   ).toEqual(["nota-debit", "nota-refund", "nota-usd"]);
   expect(text(container)).toContain("US$12,34");
   await mount(live, "/payee?name=GRAB&month=2026-10");
-  expect(button("Menyimpan…").disabled).toBe(true);
+  expect(button("Menyimpan…").hasAttribute("disabled")).toBe(true);
   await click(button("Menyimpan…"));
   expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
   expect(live.setPayeeGroup).toHaveBeenCalledTimes(1);
   serverGroup = "own";
   live.data = confirmed(serverGroup);
   await act(async () => first.resolve({ ok: true }));
-  expect(button("Ubah").disabled).toBe(false);
+  expect(button("Ubah").hasAttribute("disabled")).toBe(false);
   await click(button("Ubah"));
   await click(button("Hapus kategori", dialog()));
   await act(async () => {
@@ -181,7 +183,7 @@ test("category choices project exact figures, block conflicting edits, then roll
   );
   await mount(live, "/?month=2026-10&section=categories");
   await click(button("Periksa semua (2)"));
-  expect(button("Makan & minum", dialog()).disabled).toBe(true);
+  expect(button("Makan & minum", dialog()).hasAttribute("disabled")).toBe(true);
   await click(button("Makan & minum", dialog()));
   expect(live.setPayeeGroup).toHaveBeenCalledTimes(2);
   await act(async () => {
@@ -590,7 +592,7 @@ test.each([
 ])("Payee handles $message", async ({ value, message }) => {
   await mount(liveData({ usePayee: () => value }), "/payee?name=GRAB");
   expect(paragraphs()).toContain(message);
-  expect(document.querySelector('dialog[open]')).toBeNull();
+  expect(document.querySelector("dialog[open]")).toBeNull();
 });
 
 test("an empty Payee omits earlier payments and the foreign notice", async () => {
@@ -824,7 +826,9 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   const live = liveData({ data: monthData({ transactions }) });
   const render = () => act(async () => root.render(createElement(Nota, { live })));
   const ids = () =>
-    [...container.querySelectorAll('[aria-label="Transaksi"] button')].map((row) => row.id);
+    [...container.querySelectorAll('[aria-label="Transaksi"] [data-transaction]')].map(
+      (row) => row.id,
+    );
   const total = () => text(container.querySelector('[aria-label="Pengeluaran sebulan"]')!);
   const replace = vi.spyOn(window.history, "replaceState");
   await mount(live);
@@ -840,7 +844,7 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   );
   expect(text(document.getElementById("nota-entry-44")!)).toContain("27 Okt 2026 · 21:00");
   expect(total()).toBe("Rp 600.000");
-  expect(button("Previous").disabled).toBe(true);
+  expect(button("Previous").hasAttribute("disabled")).toBe(true);
   await click(button("Next"));
   await render();
   expect(ids()).toEqual(
@@ -863,7 +867,7 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   expect(
     [...container.querySelectorAll('[aria-label="Transaksi"] h2 span:first-child')].map(text),
   ).toEqual(["26 Oktober 2026"]);
-  expect(button("Next").disabled).toBe(true);
+  expect(button("Next").hasAttribute("disabled")).toBe(true);
   expect(total()).toBe("Rp 600.000");
 
   const filter = container.querySelector<HTMLSelectElement>('[aria-label="Kategori transaksi"]')!;
@@ -919,8 +923,8 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   expect(replace).toHaveBeenCalled();
   await render();
   expect(ids()).toHaveLength(1);
-  expect(button("Previous").disabled).toBe(true);
-  expect(button("Next").disabled).toBe(true);
+  expect(button("Previous").hasAttribute("disabled")).toBe(true);
+  expect(button("Next").hasAttribute("disabled")).toBe(true);
   await mount(live, "/?month=2026-10&page=9007199254740992&group=unknown");
   expect(ids()).toHaveLength(1);
   expect(
@@ -1140,7 +1144,9 @@ test("Rutin retains past-month payments and end confirmation while desktop keeps
     "Email",
     "Atur Fud",
   ]);
-  expect(container.querySelectorAll('[aria-label="Transaksi"] button')).toHaveLength(25);
+  expect(container.querySelectorAll('[aria-label="Transaksi"] [data-transaction]')).toHaveLength(
+    25,
+  );
   expect(container.querySelector('[aria-label="Halaman transaksi"]')).toBeNull();
   expect(text(container.querySelector('[aria-label="Transaksi"] h2')!)).toContain("2 Okt");
   await mount(liveData(), "/emails");

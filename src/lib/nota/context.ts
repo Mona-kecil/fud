@@ -25,6 +25,7 @@ export type Nota = {
   monthHref: (month: string) => string;
   showTab: (tab: Tab) => void;
   openPayee: (name: string) => void;
+  payeeHref: (name: string) => string;
   /** Opens the Group sheet: one Payee to change, or several to step through. */
   chooseGroups: (payees: Payee[], options?: SheetOptions) => void;
   saveGroup: (payee: Pick<Payee, "name" | "counterparty">, group: GroupId | null) => void;

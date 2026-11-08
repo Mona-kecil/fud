@@ -209,13 +209,16 @@
           ),
     );
   }
-  function openPayee(name: string) {
+  function payeeHref(name: string) {
     const next = wide
       ? new URLSearchParams({ month: live.month })
       : inboxParams(live.month, selection);
     if (!wide && tab === "month" && phoneTab !== "inbox") next.set("section", phoneTab);
     next.set("name", name);
-    const href = `${base}/payee?${next}`;
+    return `${base}/payee?${next}`;
+  }
+  function openPayee(name: string) {
+    const href = payeeHref(name);
     if (payee !== null) {
       go(href, true);
       return;
@@ -311,6 +314,7 @@
     monthHref,
     showTab,
     openPayee,
+    payeeHref,
     chooseGroups(payees, options = {}) {
       sheetOptions = options;
       saves.dispatch({ type: "open", payees, remove: options.remove ?? false });

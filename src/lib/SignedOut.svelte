@@ -21,6 +21,8 @@
       />
     </h1>
     <a class={styles.button} href={resolve("/sign-in")}>Masuk dengan Google</a>
-    <a class={styles.chip} href={resolve("/demo/[[screen=screen]]", {})} style="margin-top: 12px">Coba demo</a>
+    <a class={styles.chip} href={resolve("/demo/[[screen=screen]]", {})} style="margin-top: 12px"
+      >Coba demo</a
+    >
   </div>
 </main>

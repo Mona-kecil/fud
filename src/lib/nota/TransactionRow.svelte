@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { formatUnsignedAmount } from "../../../app/money";
   import { payeeKey, transactionName, type MonthTransaction } from "../../../app/month";
   import { clock, cx, groupLabel, getNota } from "./context";
+  import { inPlace } from "./navigation";
 
   import Dot from "./Dot.svelte";
 
@@ -9,9 +11,9 @@
 
   let { transaction }: { transaction: MonthTransaction } = $props();
   const nota = getNota();
-  let { live, wide, openPayee } = $derived(nota);
+  let { live, wide, openPayee, payeeHref } = $derived(nota);
   let unseen = $derived(live.unseen.has(transaction._id));
-  let ref = $state<HTMLButtonElement | null>(null);
+  let ref = $state<HTMLAnchorElement | null>(null);
   let { markSeen } = $derived(live);
   $effect(() => {
     const element = ref;
@@ -36,14 +38,16 @@
   let credit = $derived(transaction.direction === "credit");
 </script>
 
-<button
+<a
   bind:this={ref}
+  data-transaction=""
+  href={resolve(payeeHref(payeeKey(transaction.counterparty)))}
   id={`nota-${transaction._id}`}
   class={cx(styles.row, unseen && styles.printed)}
-  onclick={() => {
+  onclick={inPlace(() => {
     markSeen(transaction._id);
     openPayee(payeeKey(transaction.counterparty));
-  }}
+  })}
 >
   {#if wide}
     <time
@@ -90,4 +94,4 @@
       {transaction.big ? " · Pembayaran besar" : ""}
     </span>
   </span>
-</button>
+</a>

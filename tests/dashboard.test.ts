@@ -882,7 +882,7 @@ test("demo preference edits recompute Month, Trends and Payee without hiding his
     "Pembayaran besar",
   );
   await click(button("Ubah"));
-  const sheet = document.querySelector('dialog')!;
+  const sheet = document.querySelector("dialog")!;
   expect(sheet.textContent).toContain("Tempat tinggal");
   expect(sheet.textContent).toContain("Rekening sendiri");
   expect(sheet.textContent).toContain("Makan & minum");
@@ -1126,12 +1126,12 @@ test("Demo keeps backfill under September payment dates and order across reload 
       [...rows.querySelectorAll("h2 span:first-child")].map((heading) => heading.textContent),
     ).toEqual(days.map((day) => `${day} ${headingMonth} 2026`));
     expect(
-      [...rows.querySelectorAll("button time")].map((time) =>
+      [...rows.querySelectorAll("[data-transaction] time")].map((time) =>
         time.textContent?.replace(/\s+/g, " ").trim(),
       ),
     ).toEqual(days.map((day) => `${day} ${rowMonth} 2026 · 12:00`));
-    expect(rows.querySelectorAll("button")).toHaveLength(10);
-    expect(rows.querySelector("button")?.textContent).toContain("Maple Market");
+    expect(rows.querySelectorAll("[data-transaction]")).toHaveLength(10);
+    expect(rows.querySelector("[data-transaction]")?.textContent).toContain("Maple Market");
     const backfill = rows.querySelector(`#nota-demo-${month}-0`)!;
     expect(backfill.parentElement?.querySelector("h2 span:first-child")?.textContent).toBe(
       `2 ${headingMonth} 2026`,
