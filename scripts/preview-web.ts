@@ -164,10 +164,24 @@ function wrangler(args: string[], env: NodeJS.ProcessEnv = process.env) {
   return result.stdout;
 }
 
+// Version commands leave custom domains alone, so the Workers Builds token needs no zone
+// permissions. Apply domain changes with `wrangler triggers deploy` from a DNS-capable login.
+function publish(args: string[], env?: NodeJS.ProcessEnv) {
+  const branch = process.env.WORKERS_CI_BRANCH;
+  const upload = wrangler(
+    ["versions", "upload", ...args, ...(branch ? ["--message", branch] : [])],
+    env,
+  );
+  const version = /Worker Version ID: ([0-9a-f-]{36})/.exec(upload)?.[1];
+  if (!version) throw new Error("Wrangler did not report the uploaded version.");
+  wrangler(["versions", "deploy", `${version}@100`, ...args, "--yes"], env);
+}
+
 if (import.meta.main) {
   try {
-    if (process.argv.slice(2).some((arg) => arg !== "--check-only"))
-      throw new Error("Use preview:web without arguments, or check:preview-access.");
+    const [mode, ...extra] = process.argv.slice(2);
+    if (extra.length || (mode && mode !== "--check-only" && mode !== "--production"))
+      throw new Error("Use preview:web, deploy:web, or check:preview-access.");
     const { rawConfig } = experimental_readRawConfig({ config: "wrangler.web.jsonc" });
     if (!rawConfig.name) throw new Error("The web Worker needs a name in wrangler.web.jsonc.");
     if (
@@ -188,25 +202,18 @@ if (import.meta.main) {
       workerName: rawConfig.name,
     });
     console.log("Cloudflare Access protects this Worker's Previews.");
-    if (!process.argv.includes("--check-only")) {
+    if (mode === "--production") publish([]);
+    else if (!mode) {
       wrangler(["preview"]);
       // Workers Builds pins Wrangler to fud-web. The public demo host is its own Worker, so those
-      // pins must not apply. Version commands leave its custom domain alone, so the build token
-      // needs no zone permissions.
+      // pins must not apply.
       const {
         WRANGLER_CI_OVERRIDE_NAME: _name,
         WRANGLER_CI_MATCH_TAG: _tag,
         WRANGLER_CI_GENERATE_PREVIEW_ALIAS: _alias,
         ...hostEnv
       } = process.env;
-      const branch = process.env.WORKERS_CI_BRANCH;
-      const upload = wrangler(
-        ["versions", "upload", "--env", "preview", ...(branch ? ["--message", branch] : [])],
-        hostEnv,
-      );
-      const version = /Worker Version ID: ([0-9a-f-]{36})/.exec(upload)?.[1];
-      if (!version) throw new Error("Wrangler did not report the uploaded version.");
-      wrangler(["versions", "deploy", `${version}@100`, "--env", "preview", "--yes"], hostEnv);
+      publish(["--env", "preview"], hostEnv);
     }
   } catch (error) {
     console.error(
@@ -214,7 +221,7 @@ if (import.meta.main) {
         ? "Cloudflare returned an unsupported Access response."
         : error instanceof Error
           ? error.message
-          : "Preview publishing failed.",
+          : "Web publishing failed.",
     );
     process.exitCode = 1;
   }

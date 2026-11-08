@@ -22,7 +22,7 @@
     "check:platform": "node scripts/check-web-platform.mjs",
     "check:worker": "env -u WRANGLER_CI_OVERRIDE_NAME wrangler deploy --config wrangler.jsonc --env production --dry-run",
     "build:cloudflare": "pnpm install --frozen-lockfile && pnpm verify",
-    "deploy:web": "pnpm check:preview-access && wrangler deploy --config wrangler.web.jsonc",
+    "deploy:web": "node scripts/preview-web.ts --production",
     "preview:web": "node scripts/preview-web.ts",
     "check:preview-access": "node scripts/preview-web.ts --check-only",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm check:web && pnpm check:platform && pnpm check:worker"

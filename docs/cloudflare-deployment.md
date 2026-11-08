@@ -9,7 +9,7 @@ Use Node 24 and pnpm 10.28.2. `pnpm build:cloudflare` installs the frozen lockfi
 | Command                     | Target                                                      |
 | --------------------------- | ----------------------------------------------------------- |
 | `pnpm build:cloudflare`     | Verify the repository and build the web Worker              |
-| `pnpm deploy:web`           | Deploy the built `fud-web` Worker                           |
+| `pnpm deploy:web`           | Check Access, then upload and promote a `fud-web` version   |
 | `pnpm check:preview-access` | Check the account's Preview Access policy without deploying |
 | `pnpm preview:web`          | Check Access, then publish a branch Preview                 |
 | `pnpm deploy:worker`        | Deploy `fud-api` to its existing production environment     |
@@ -55,7 +55,7 @@ The first `wrangler deploy --config wrangler.web.jsonc --env preview` created th
 
 ## Production runtime
 
-`fud-web` serves `https://fud.monosodiums.com` through the custom domain in `wrangler.web.jsonc`. Each push to `main` deploys it through Workers Builds. Its runtime settings are Worker secrets, not build variables.
+`fud-web` serves `https://fud.monosodiums.com` through the custom domain in `wrangler.web.jsonc`. Each push to `main` deploys it through Workers Builds. `pnpm deploy:web` uploads and promotes a version instead of running `wrangler deploy`, because the Builds token has no zone permissions and `wrangler deploy` reapplies the custom domain. To change the domain, run `pnpm exec wrangler triggers deploy --config wrangler.web.jsonc` with a login that can edit DNS. Its runtime settings are Worker secrets, not build variables.
 
 | Name                     | Value                                           |
 | ------------------------ | ----------------------------------------------- |
