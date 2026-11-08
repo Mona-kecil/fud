@@ -79,6 +79,7 @@ The SvelteKit web Worker renders private records and owns session cookies and th
 2. Set `WORKOS_REDIRECT_URI` to the canonical web origin plus `/callback`. Register `/callback` in WorkOS for every web host. Each sign-in seals the host that started it into its PKCE state and returns to that host.
 3. Run `pnpm build` and `pnpm check:web`. The Cloudflare adapter writes `.svelte-kit/cloudflare` with the web Worker and static assets.
 4. After reviewing the build and environment, deploy with `pnpm exec wrangler deploy --config wrangler.web.jsonc`. Configure the web hostname for this Worker. Keep the API hostname, D1, Queues, Cron, and Gmail redirect settings on the existing API deployment.
+5. After the Cloudflare cutover passes existing-session, fresh-login, Gmail, and device checks, retire the previous Vercel Git deployment integration and its required branch check. Its Next.js preset cannot build this SvelteKit branch. Keep the previous deployment available until the rollback window ends.
 
 `pnpm start` runs the built web Worker locally. For local WorkOS settings, use `.env.local` with `pnpm dev`. `pnpm start` loads only `.env.local` for web bindings. Do not copy backend credentials into the web environment.
 

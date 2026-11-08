@@ -96,6 +96,8 @@ This run does not deploy, merge, change production credentials, or change provid
 
 During cutover, verify both an existing session and a fresh login before moving the hostname. Keep the previous web deployment available for rollback. The backend and database can serve either web version.
 
+The existing Vercel Git integration still builds with its Next.js preset. Its [PR preview](https://vercel.com/kecildev/fud/GVk6H5WJfPNk9xPDCPEdvLyUrsoT) failed with `NEXT_NO_VERSION` after installing this branch. This check targets the retired deployment. Retire the Vercel Git deployment integration and update any required branch check during Cloudflare cutover. The production host and Vercel project settings remain unchanged by this PR.
+
 The existing project verification skill still targets the retired Convex architecture. Its protected files remain unchanged. Use the committed browser and platform checks above for this migration.
 
 The append-only decision trail is `docs/sveltekit-decisions.tsv`. Its first three timestamps were placeholders and are superseded by the correction row. Read later rows as the recorded event times.
