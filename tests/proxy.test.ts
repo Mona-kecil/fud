@@ -79,3 +79,24 @@ test("sign-out cannot be undone by AuthKit appending a refreshed session after t
   });
   expect(response.headers.getSetCookie()).toEqual(["wos-session=; Path=/; Max-Age=0; HttpOnly"]);
 });
+
+test.each(["/sign-in", "/callback?code=fixture&state=fixture"])(
+  "%s cannot refresh a previous Owner over the authentication route's cookies",
+  async (path) => {
+    mocks.authenticate.mockImplementation(async ({ event, resolve }) => {
+      const response = await resolve(event);
+      response.headers.append("Set-Cookie", "wos-session=previous-owner; Path=/; HttpOnly");
+      return response;
+    });
+    const response = await handle({
+      event: event(new Request(`https://fud.example${path}`)),
+      resolve: async () =>
+        new Response(null, {
+          status: 303,
+          headers: { Location: "/", "Set-Cookie": "wos-session=new-owner; Path=/; HttpOnly" },
+        }),
+    });
+    expect(mocks.authenticate).not.toHaveBeenCalled();
+    expect(response.headers.getSetCookie()).toEqual(["wos-session=new-owner; Path=/; HttpOnly"]);
+  },
+);

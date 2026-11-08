@@ -29,7 +29,10 @@ export const handle: Handle = async ({ event, resolve }) => {
     for (const [name, value] of Object.entries(privateHeaders)) response.headers.set(name, value);
     return response;
   }
-  const response = await authenticate({ event, resolve });
+  const response =
+    event.url.pathname === "/sign-in" || event.url.pathname === "/callback"
+      ? await resolve(event)
+      : await authenticate({ event, resolve });
   if (event.url.pathname === "/sign-out" && response.status >= 300 && response.status < 400) {
     // AuthKit appends refreshed sessions after resolving routes, including sign-out.
     const cookies = response.headers

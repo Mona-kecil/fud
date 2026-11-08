@@ -128,26 +128,32 @@ remote
   .persist();
 
 const freshSession = sessions.get("alice");
+let codeOwner = "alice";
+let authentications = 0;
 remote
   .get("https://api.workos.com")
   .intercept({ path: "/user_management/authenticate", method: "POST" })
-  .reply(
-    200,
-    {
-      user: {
-        ...freshSession.user,
-        email_verified: true,
-        first_name: null,
-        last_name: null,
-        profile_picture_url: null,
-        created_at: freshSession.user.createdAt,
-        updated_at: freshSession.user.updatedAt,
-      },
-      access_token: freshSession.accessToken,
-      refresh_token: freshSession.refreshToken,
-    },
-    { headers: { "content-type": "application/json" } },
-  )
+  .reply(() => {
+    authentications += 1;
+    const session = codeOwner === "alice" ? freshSession : sessions.get(codeOwner);
+    return {
+      statusCode: 200,
+      data: JSON.stringify({
+        user: {
+          ...session.user,
+          email_verified: true,
+          first_name: null,
+          last_name: null,
+          profile_picture_url: null,
+          created_at: session.user.createdAt,
+          updated_at: session.user.updatedAt,
+        },
+        access_token: session.accessToken,
+        refresh_token: session.refreshToken,
+      }),
+      responseOptions: { headers: { "content-type": "application/json" } },
+    };
+  })
   .persist();
 
 const runtime = new Miniflare({
@@ -268,8 +274,49 @@ try {
       .some((value) => value.startsWith("wos-session=") && !value.startsWith("wos-session=;")),
     "AuthKit refresh must not recreate the signed-out session",
   );
+  codeOwner = "bob";
+  const nextSignIn = await runtime.dispatchFetch("https://fud.example/sign-in", {
+    redirect: "manual",
+    headers: { Cookie: expiredCookie },
+  });
+  const nextCallback = new URL("https://fud.example/callback");
+  nextCallback.searchParams.set("code", "fixture-bob-code");
+  nextCallback.searchParams.set(
+    "state",
+    new URL(nextSignIn.headers.get("location")).searchParams.get("state"),
+  );
+  const beforeCallback = authentications;
+  const switched = await runtime.dispatchFetch(nextCallback, {
+    redirect: "manual",
+    headers: {
+      Cookie: [
+        expiredCookie,
+        ...nextSignIn.headers.getSetCookie().map((value) => value.split(";")[0]),
+      ].join("; "),
+    },
+  });
+  assert.equal(switched.status, 303);
+  const switchedCookies = switched.headers
+    .getSetCookie()
+    .filter((value) => value.startsWith("wos-session=") && !value.startsWith("wos-session=;"));
+  assert.equal(
+    switchedCookies.length,
+    1,
+    "A callback must issue exactly the newly signed-in session",
+  );
+  const sessionValue = switchedCookies[0].split(";")[0].slice("wos-session=".length);
+  const switchedSession = await sessionEncryption.unsealData(decodeURIComponent(sessionValue), {
+    password,
+    ttl: 0,
+  });
+  assert.equal(
+    switchedSession.user.id,
+    "bob",
+    "A previous Owner cannot overwrite the callback's new session",
+  );
+  assert.equal(authentications, beforeCallback + 1, "A callback must exchange only its new code");
   console.log(
-    "Cloudflare platform check passed. Populated SSR, concurrent Owner isolation, token isolation, demo bypass, same-host PKCE and sign-out passed.",
+    "Cloudflare platform check passed. Populated SSR, concurrent Owner isolation, token isolation, demo bypass, same-host PKCE, Owner-switch callback and sign-out passed.",
   );
 } finally {
   await runtime.dispose();
