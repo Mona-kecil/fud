@@ -436,7 +436,8 @@ test("concurrent Grab retries and long histories fit D1's query budget without s
   const payee = await new Ledger(limited, "alice").payee("GRAB", "2026-10-24");
   expect(payee.count).toBe(61);
   expect(payee.transactions.every(({ trip }) => trip?.from === fixture.receipt.from)).toBe(true);
-});
+  // 65 sequential local D1 imports run past Vitest's 5s default on shared build machines.
+}, 30_000);
 
 test("the ownership migration revokes ambiguous endpoints without deleting either Owner's other devices", async () => {
   await db.prepare("DROP INDEX pushSubscriptions_endpoint").run();
