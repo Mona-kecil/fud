@@ -7,7 +7,7 @@
   const notice = $derived(
     {
       failed: "Login gagal. Coba lagi.",
-      unavailable: "Login tidak tersedia di sini. Coba demo.",
+      unavailable: "Login tidak tersedia.",
     }[page.url.searchParams.get("auth") ?? ""],
   );
   onMount(() => {
@@ -28,9 +28,6 @@
       />
     </h1>
     {#if notice}<p class={styles.muted} role="alert" style="margin: 0 0 16px">{notice}</p>{/if}
-    <a class={styles.button} href={resolve("/sign-in")}>Masuk dengan Google</a>
-    <a class={styles.chip} href={resolve("/demo/[[screen=screen]]", {})} style="margin-top: 12px"
-      >Coba demo</a
-    >
+    <a class={styles.button} href={resolve("/sign-in")}>Masuk</a>
   </div>
 </main>
