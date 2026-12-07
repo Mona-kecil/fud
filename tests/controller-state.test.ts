@@ -184,8 +184,8 @@ test("the Svelte harness mounts real components and renders the server compile",
   const root = createRoot(container);
   try {
     await act(() => root.render(createElement(SignedOut)));
-    expect(container.querySelector('a[href="/sign-in"]')?.textContent).toBe("Masuk dengan Google");
-    expect(await renderSvelte("src/lib/SignedOut.svelte")).toContain('href="/demo"');
+    expect(container.querySelector('a[href="/sign-in"]')?.textContent).toBe("Masuk");
+    expect(await renderSvelte("src/lib/SignedOut.svelte")).toContain('href="/sign-in"');
   } finally {
     await root.unmount();
     container.remove();

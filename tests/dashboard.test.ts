@@ -106,7 +106,7 @@ test("the shell renders signed-out access and accepts a second verified Owner bo
   expect(await renderSvelte("src/lib/Root.svelte", { bootstrap: signedOut })).toBe(
     await renderSvelte("src/lib/SignedOut.svelte"),
   );
-  expect(await renderSvelte("src/lib/SignedOut.svelte")).toContain('href="/demo"');
+  expect(await renderSvelte("src/lib/SignedOut.svelte")).toContain('href="/sign-in"');
   const bootstrap: Bootstrap = {
     kind: "owner",
     owner: "a-different-user",
