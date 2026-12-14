@@ -956,10 +956,12 @@ test("injection probes arrive as bound parameters; no statement carries a payloa
     },
     spy,
   );
-  const statements = seen.filter((sql) => sql.startsWith("WITH cat"));
+  const statements = seen.filter(
+    (sql) => sql.includes("FROM transactions") && sql.includes("occurredAt"),
+  );
   expect(statements.length).toBeGreaterThan(0);
-  expect(statements[0]).toMatch(/amount_minor >= \?/);
-  expect(statements[0]).toMatch(/amount_minor <= \?/);
+  expect(statements[0]).toMatch(/t\.amountMinor >= \?/);
+  expect(statements[0]).toMatch(/t\.amountMinor <= \?/);
   expect(statements[0]).not.toMatch(/12345700|98765300|123457|987653/);
   for (const sql of statements) {
     expect(sql).not.toMatch(/DROP|UNION|OR 1=1|RAHASIA|owner_b/i);
