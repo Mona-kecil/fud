@@ -19,6 +19,7 @@ export async function renderSvelte(filename: string, props: Record<string, unkno
       },
       outfile: output,
       bundle: true,
+      loader: { ".webp": "file" },
       platform: "node",
       format: "esm",
       packages: "external",

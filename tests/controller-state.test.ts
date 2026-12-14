@@ -34,7 +34,6 @@ const record = (): RecordData => ({
   data: monthData(),
   trends: { today: "2026-10-09", months: [], groups: [] },
   preferences: { ...defaultPreferences, onboarded: true },
-  emails: [],
   latestEmailAt: null,
   publicKey: null,
 });
@@ -42,7 +41,6 @@ const bootstrap = (owner: string): Extract<Bootstrap, { kind: "owner" }> => ({
   kind: "owner",
   owner,
   now: Date.parse("2026-10-09T12:00:00+07:00"),
-  initialView: null,
   url: "/?month=2026-10",
   recordPath: "dashboard?month=2026-10&today=2026-10-09",
   record: { kind: "ready", data: record() },
@@ -149,6 +147,7 @@ test("fictional demo data is ready before mount and edits persist and reset with
   const url = () => new URL("http://localhost/demo?month=2026-10");
   const demo = createDemo(url);
   expect(demo.live.data?.transactions.length).toBeGreaterThan(0);
+  expect(demo.live).not.toHaveProperty("emails");
   demo.mount();
   await demo.live.setPayeeGroup("NASI BLOSSOM", "food");
   flushSync();
@@ -161,19 +160,18 @@ test("fictional demo data is ready before mount and edits persist and reset with
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("optimistic Group saves block conflicts, survive closing, and expose failed retries", async () => {
+test("optimistic Group saves block conflicting corrections and expose failed retries", async () => {
   const saved = Promise.withResolvers<unknown>();
   const live = liveData({ setPayeeGroup: vi.fn(() => saved.promise) });
   const saves = createSaves(() => live);
   const payee = { name: "GRAB", counterparty: "Grab" };
-  saves.save(payee, "transport", false);
-  saves.save(payee, "own", false);
-  saves.dispatch({ type: "close" });
+  saves.save(payee, "transport");
+  saves.save(payee, "own");
   expect(saves.pendingGroups.get("GRAB")).toBe("transport");
   await Promise.resolve();
   expect(live.setPayeeGroup).toHaveBeenCalledOnce();
   saved.reject(new Error("fixture failure"));
-  await vi.waitFor(() => expect(saves.sheet.errors).toHaveLength(1));
+  await vi.waitFor(() => expect(saves.corrections.errors).toHaveLength(1));
   expect(saves.pendingGroups.size).toBe(0);
   saves.dispose();
 });
@@ -230,4 +228,49 @@ test("fresh SSR ids become the unseen baseline and later refresh ids clear when 
   owner.live.markSeen("fresh");
   expect(owner.live.unseen.size).toBe(0);
   owner.dispose();
+});
+
+test.each(["food", null] as const)(
+  "corrections settle independently and retry the original merchant spelling for %s",
+  async (group) => {
+    const grab = Promise.withResolvers<void>();
+    const cafe = Promise.withResolvers<void>();
+    const write = vi
+      .fn()
+      .mockReturnValueOnce(grab.promise)
+      .mockReturnValueOnce(cafe.promise)
+      .mockResolvedValue(undefined);
+    const live = liveData({ setPayeeGroup: write });
+    const saves = createSaves(() => live);
+    const first = { name: "GRAB", counterparty: "Grab* FICTIONAL", group };
+    const pending = saves.corrections.submit(first);
+    const other = saves.corrections.submit({ name: "CAFE", counterparty: "Cafe", group: "food" });
+    cafe.resolve();
+    await other;
+    expect([...saves.pendingGroups]).toEqual([["GRAB", group]]);
+    grab.reject(new Error("fixture"));
+    await pending;
+    expect(saves.corrections.errors).toEqual([{ ...first, request: 1 }]);
+    const retry = saves.corrections.submit(saves.corrections.errors[0]);
+    expect(saves.corrections.errors).toEqual([]);
+    await retry;
+    expect(write).toHaveBeenLastCalledWith("Grab* FICTIONAL", group);
+    expect(saves.pendingGroups.size).toBe(0);
+    saves.dispose();
+  },
+);
+
+test("late correction errors cannot reach the next Owner", async () => {
+  const result = Promise.withResolvers<void>();
+  const live = liveData({ setPayeeGroup: vi.fn(() => result.promise) });
+  const saves = createSaves(() => live);
+  const input = { name: "GRAB", counterparty: "Grab", group: "transport" as const };
+  const attempt = saves.corrections.submit(input);
+  saves.dispose();
+  result.reject(new Error("fixture"));
+  await attempt;
+  await saves.corrections.submit({ ...input, name: "CAFE" });
+  expect(live.setPayeeGroup).toHaveBeenCalledOnce();
+  expect(saves.corrections.errors).toEqual([]);
+  expect(createSaves(() => liveData()).pendingGroups.size).toBe(0);
 });

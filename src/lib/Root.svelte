@@ -9,7 +9,7 @@
 {#if bootstrap.kind === "owner"}
   {#key bootstrap.owner}<OwnerApp {bootstrap} />{/key}
 {:else if bootstrap.kind === "demo"}
-  <Demo {bootstrap} />
+  <Demo />
 {:else}
   <SignedOut />
 {/if}

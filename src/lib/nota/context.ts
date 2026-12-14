@@ -1,50 +1,30 @@
 import { getContext, setContext } from "svelte";
 import type { GroupId } from "../../../domain/groups";
-import type { GroupSuggestion, Payee, RepeatingPaymentEnd } from "../../../app/month";
+import type { createSaves } from "./saves.svelte";
+import type { MonthData, RepeatingPaymentEnd } from "../../../app/month";
 import { standing as standingOf } from "../../../app/standing";
+import { formatUnsignedAmount } from "../../../app/money";
 import type { Live } from "../record-types";
 export type { Live, PayeeData } from "../record-types";
-export type { InboundEmail } from "../../../domain/model";
-export type View = "tally" | "blocks";
-export const views: readonly View[] = ["tally", "blocks"];
-export type Tab = "month" | "trends" | "emails" | "settings";
 
 export type Nota = {
-  live: Live;
+  live: Omit<Live, "data">;
+  data: MonthData | null | undefined;
   pendingGroups: ReadonlyMap<string, GroupId | null>;
   historyPending: boolean;
   wide: boolean;
-  tab: Tab;
-  view: View;
-  setView: (view: View) => void;
-  // undefined shows every Group; null shows only Transactions without one.
-  filter: GroupId | null | undefined;
-  showGroup: (group: GroupId | null | undefined) => void;
-  showMonth: (month: string, group?: GroupId | null) => void;
+
+  showMonth: (month: string) => void;
   selectMonth: (month: string) => void;
   monthHref: (month: string) => string;
-  showTab: (tab: Tab) => void;
+  href: (screen: import("./navigation").Screen) => string;
   openPayee: (name: string) => void;
   payeeHref: (name: string) => string;
-  /** Opens the Group sheet: one Payee to change, or several to step through. */
-  chooseGroups: (payees: Payee[], options?: SheetOptions) => void;
-  saveGroup: (payee: Pick<Payee, "name" | "counterparty">, group: GroupId | null) => void;
+  saveGroup: ReturnType<typeof createSaves>["save"];
+  undo: ReturnType<typeof createSaves>["undo"];
   endPayment: (payment: RepeatingPaymentEnd) => void;
   ending: (payment: RepeatingPaymentEnd) => boolean;
 };
-
-export type SheetOptions = {
-  remove?: boolean;
-  period?: string;
-  suggestions?: readonly GroupSuggestion[];
-};
-
-/** The open month. Month screens render only once it has loaded. */
-export function useMonth() {
-  const { live } = getNota();
-  if (!live.data) throw new Error("Month slips render after the month loads.");
-  return live.data;
-}
 
 const notaKey = Symbol("nota");
 export function setNota(nota: Nota) {
@@ -55,36 +35,12 @@ export function getNota(): Nota {
   if (!nota) throw new Error("Nota screens render inside the Nota shell.");
   return nota;
 }
-export const useNota = getNota;
 export const ink = (group: GroupId | null) => ({ "--ink-g": `var(--g-${group ?? "none"})` });
 
 export const cx = (...names: (string | false | null | undefined)[]) =>
   names.filter(Boolean).join(" ");
 
-const groupLabels: Record<GroupId, string> = {
-  food: "Makan & minum",
-  groceries: "Belanja dapur",
-  transport: "Transportasi",
-  shopping: "Belanja",
-  personal: "Perawatan diri",
-  entertainment: "Hiburan",
-  subscriptions: "Langganan",
-  bills: "Tagihan",
-  rent: "Tempat tinggal",
-  insurance: "Asuransi",
-  health: "Kesehatan",
-  travel: "Perjalanan",
-  education: "Pendidikan",
-  gifts: "Hadiah & donasi",
-  fees: "Biaya & pajak",
-  wallets: "Tunai & dompet digital",
-  people: "Orang lain",
-  own: "Rekening sendiri",
-  other: "Lainnya",
-};
-export const groupLabel = (group: GroupId | null) =>
-  group === null ? "Belum dikelompokkan" : groupLabels[group];
-
+export { categoryLabel, groupLabel } from "../../../app/groupLabel";
 export function ago(now: number, time: number) {
   const minutes = Math.round((now - time) / 60_000);
   if (minutes < 2) return "baru saja";
@@ -122,5 +78,22 @@ export function standing(...args: Parameters<typeof standingOf>) {
       result.text
         .replace("under usual", "di bawah kebiasaan")
         .replace("above usual", "di atas kebiasaan"),
+  };
+}
+
+/** The month against its usual, as a signed difference. Null when no usual exists. */
+export function verdict(
+  amountMinor: number,
+  usualMinor: number | null,
+  rules?: Parameters<typeof standingOf>[3],
+) {
+  const result = standing(amountMinor, usualMinor, false, rules);
+  if (result.text === "Belum ada pembanding") return null;
+  const { gap, level, text } = result;
+  if (gap === null) return { text, level };
+  if (gap === 0) return { text: "Sama dengan biasanya", level };
+  return {
+    text: `${formatUnsignedAmount(Math.abs(gap))} ${gap > 0 ? "di atas" : "di bawah"} biasanya`,
+    level,
   };
 }

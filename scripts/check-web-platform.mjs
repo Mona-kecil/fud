@@ -71,16 +71,27 @@ function record(id) {
     currency: "IDR",
     direction: "debit",
     group: "food",
-    big: false,
   };
   return {
-    preferences: { bigThresholdMinor: 80000000, groups: ["food"], onboarded: true },
+    today: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
+    revision: "1",
+    failedToday: 0,
+    agentAvailable: false,
+    preferences: { groups: ["food"], onboarded: true },
     data: {
       spentMinor: 10000,
-      everydayMinor: 10000,
-      bigMinor: 0,
-      normalMinor: null,
-      pace: { everydayMinor: [10000], normalMinor: null },
+      days: [],
+      transfer: null,
+      rules: {
+        usualPercent: 3,
+        usualIdr: 1000,
+        abovePercent: 10,
+        aboveIdr: 50000,
+        alertPercent: 50,
+        alertIdr: 250000,
+      },
+      usualSpentMinor: 9000,
+      spentPace: { amounts: [10000], usual: Array(31).fill(9000) },
       repeating: [],
       groups: [],
       transactions: [transaction],
@@ -90,7 +101,6 @@ function record(id) {
       against: [],
     },
     trends: { today: "2026-11-08", months: [], groups: [] },
-    emails: [],
     latestEmailAt: null,
     publicKey: null,
     accessToken: "fixture-upstream-secret",
@@ -102,7 +112,7 @@ for (const id of ["alice", "bob"]) {
   remote
     .get("https://worker.example")
     .intercept({
-      path: /^\/dashboard\?/,
+      path: /^\/(home|dashboard)\?/,
       headers: { authorization: `Bearer ${sessions.get(id).accessToken}` },
     })
     .reply(() => {
@@ -128,6 +138,37 @@ remote
   })
   .persist();
 
+remote
+  .get("https://worker.example")
+  .intercept({
+    path: "/operations",
+    headers: { authorization: `Bearer ${sessions.get("alice").accessToken}` },
+  })
+  .reply(200, {
+    now: Date.now(),
+    since: Date.now() - 86400000,
+    every: 10,
+    routes: [
+      {
+        endpoint: "home",
+        samples: 24,
+        errors: 0,
+        p50: 50,
+        p95: 99,
+        bytes95: 1024,
+        rowsRead: 500,
+        rowsWritten: 0,
+        queries: 20,
+      },
+    ],
+    integrity: { checks: 10, repairs: 0 },
+    usage: [],
+    gmail: { connections: 2, errors: 0, running: 0, late: 0, oldest: Date.now() },
+    limits: { daily: 60, monthly: 600, receiptDaily: 12, receiptMonthly: 240 },
+    secret: "internal-only-operations",
+  })
+  .persist();
+remote.get("https://worker.example").intercept({ path: "/operations" }).reply(404, {}).persist();
 const freshSession = sessions.get("alice");
 let codeOwner = "alice";
 let authentications = 0;
@@ -173,13 +214,19 @@ const runtime = new Miniflare({
 });
 
 try {
-  for (const path of ["/", "/settings", "/demo", "/demo/emails"]) {
+  for (const path of ["/", "/settings"]) {
     const response = await runtime.dispatchFetch(`https://fud.example${path}`);
     assert.equal(response.status, 200, `${path} must render without redirecting to WorkOS`);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     await response.text();
   }
   assert.equal(privateReads, 0, "Public pages must not read private records");
+  for (const path of ["/demo", "/demo/emails"]) {
+    assert.equal((await runtime.dispatchFetch("https://fud.example" + path)).status, 404);
+    const local = await runtime.dispatchFetch("http://localhost:3100" + path);
+    assert.equal(local.status, 200);
+    if (path === "/demo") assert((await local.text()).includes("Maple Market"));
+  }
   const signedIn = await runtime.dispatchFetch("https://preview.fud.example/sign-in", {
     redirect: "manual",
   });
@@ -229,6 +276,11 @@ try {
         content.includes(`SSR FIXTURE ${id.toUpperCase()} CAFE`),
         "Populated record must appear in the server-rendered HTML",
       );
+      assert(content.includes("Pengeluaran per hari"), "SSR shows recent spending");
+      assert(
+        !content.includes("Pengeluaran kumulatif"),
+        "The daily view leaves analysis in reports",
+      );
       for (const session of sessions.values()) {
         assert(!content.includes(session.accessToken), "Session token must never enter HTML");
         assert(!content.includes(session.refreshToken), "Refresh token must never enter HTML");
@@ -241,6 +293,19 @@ try {
     !html[0].includes("SSR FIXTURE BOB CAFE") && !html[1].includes("SSR FIXTURE ALICE CAFE"),
     "Concurrent Owners must stay isolated",
   );
+  const operations = await runtime.dispatchFetch("https://fud.example/operations", {
+    headers: { Cookie: sessions.get("alice").cookie },
+  });
+  assert.equal(operations.status, 200);
+  assert.equal(operations.headers.get("cache-control"), "private, no-store");
+  const operatorHtml = await operations.text();
+  assert(operatorHtml.includes("Fud Operations") && operatorHtml.includes("99 ms"));
+  assert(!operatorHtml.includes("internal-only-operations"));
+  for (const headers of [{}, { Cookie: sessions.get("bob").cookie }]) {
+    const denied = await runtime.dispatchFetch("https://fud.example/operations", { headers });
+    assert.equal(denied.status, 404);
+    assert(!(await denied.text()).includes("99 ms"));
+  }
   const reads = privateReads;
   await (
     await runtime.dispatchFetch("https://fud.example/demo", {
@@ -318,7 +383,24 @@ try {
   assert.equal(authentications, beforeCallback + 1, "A callback must exchange only its new code");
   const { rawConfig } = experimental_readRawConfig({ config: "wrangler.web.jsonc" });
   assert(rawConfig.previews, "Declare Preview configuration separately from production");
-  assert.equal(rawConfig.env?.preview?.vars, undefined, "The public Preview host has no variables");
+  const { rawConfig: backend } = experimental_readRawConfig({ config: "wrangler.jsonc" });
+  const stage = rawConfig.env.staging;
+  const api = backend.env.staging;
+  assert.equal(stage.services[0].service, api.name);
+  assert.equal(stage.vars.WORKOS_CLIENT_ID, api.vars.WORKOS_CLIENT_ID);
+  assert.notEqual(api.vars.WORKOS_CLIENT_ID, backend.env.production.vars.WORKOS_CLIENT_ID);
+  assert.notEqual(
+    api.d1_databases[0].database_id,
+    backend.env.production.d1_databases[0].database_id,
+  );
+  assert.equal(api.queues.producers[0].queue, api.queues.consumers[0].queue);
+  assert.notEqual(api.queues.producers[0].queue, backend.env.production.queues.producers[0].queue);
+  assert.equal(api.workers_dev, false);
+  assert.equal(api.preview_urls, false);
+  assert(!api.routes?.length);
+  assert(!stage.vars.FUD_API_URL);
+  assert.equal(stage.preview_urls, false);
+  assert.equal(stage.workers_dev, false);
   const preview = new Miniflare({
     modules: [{ type: "ESModule", path: resolve(output, "_worker.js") }],
     compatibilityDate: rawConfig.compatibility_date,
@@ -330,6 +412,13 @@ try {
   try {
     const beforePreview = privateReads;
     const headers = { Cookie: sessions.get("bob").cookie };
+    const origin = "https://preview.fud.monosodiums.com";
+    const landing = await preview.dispatchFetch(origin + "/?ignored=1", {
+      headers,
+      redirect: "manual",
+    });
+    assert.equal(landing.status, 503, "Staging must fail closed without its secrets");
+    assert.equal((await preview.dispatchFetch(origin + "/demo", { headers })).status, 404);
     const record = await preview.dispatchFetch("https://preview.example/", { headers });
     assert.equal(record.status, 200);
     const html = await record.text();
@@ -338,8 +427,7 @@ try {
       "A production cookie cannot seed Preview records",
     );
     const demo = await preview.dispatchFetch("https://preview.example/demo", { headers });
-    assert.equal(demo.status, 200);
-    assert((await demo.text()).includes("Maple Market"), "Preview renders the fictional demo");
+    assert.equal(demo.status, 404);
     const write = await preview.dispatchFetch("https://preview.example/api/fud/payee-group", {
       method: "POST",
       headers: {
@@ -354,8 +442,77 @@ try {
   } finally {
     await preview.dispose();
   }
+  const origin = api.vars.APP_ORIGIN;
+  assert.equal(stage.vars.WORKOS_REDIRECT_URI, origin + "/callback");
+  assert.equal(api.vars.GMAIL_REDIRECT_URI, origin + "/api/fud/gmail/callback");
+  sessions.set("alice", freshSession);
+  const stagingPassword = password + "-staging";
+  const stageCookie = async (id) =>
+    "wos-session=" +
+    encodeURIComponent(
+      await sessionEncryption.sealData(sessions.get(id), { password: stagingPassword, ttl: 0 }),
+    );
+  const stageRequests = [];
+  const staging = new Miniflare({
+    modules: [{ type: "ESModule", path: resolve(output, "_worker.js") }],
+    compatibilityDate: rawConfig.compatibility_date,
+    compatibilityFlags: rawConfig.compatibility_flags,
+    bindings: {
+      ...stage.vars,
+      WORKOS_CLIENT_ID: clientId,
+      WORKOS_COOKIE_PASSWORD: stagingPassword,
+      WORKOS_API_KEY: "sk_test_fixture",
+      FUD_STAGING_OWNER_ID: "alice",
+    },
+    serviceBindings: {
+      ASSETS: () => new Response(null, { status: 404 }),
+      FUD_STAGING_API: (request) => {
+        const url = new URL(request.url);
+        stageRequests.push([
+          url.pathname,
+          request.headers.get("authorization") === "Bearer " + sessions.get("alice").accessToken,
+        ]);
+        if (url.pathname === "/gmail") return Response.json({ configured: true, connection: null });
+        if (url.pathname === "/gmail/sync") return Response.json({ success: true });
+        return Response.json(record("alice"));
+      },
+    },
+    fetchMock: remote,
+  });
+  try {
+    const headers = { Cookie: await stageCookie("alice") };
+    const deniedHeaders = { Cookie: await stageCookie("bob") };
+    for (const path of ["/", "/api/fud/gmail", "/operations"]) {
+      assert.equal(
+        (await staging.dispatchFetch(origin + path, { headers: deniedHeaders })).status,
+        403,
+      );
+    }
+    const write = (h) =>
+      staging.dispatchFetch(origin + "/api/fud/gmail/sync", {
+        method: "POST",
+        headers: { ...h, Origin: origin, "Content-Type": "application/json" },
+        body: "{}",
+      });
+    assert.equal((await write(deniedHeaders)).status, 403);
+    assert.equal((await write({ Cookie: sessions.get("alice").cookie })).status, 401);
+    assert.equal((await staging.dispatchFetch(origin + "/demo", { headers })).status, 404);
+    assert.equal((await staging.dispatchFetch("https://other.example/", { headers })).status, 503);
+    assert.deepEqual(stageRequests, []);
+    const dashboard = await staging.dispatchFetch(origin + "/", { headers });
+    assert.equal(dashboard.status, 200);
+    assert((await dashboard.text()).includes("SSR FIXTURE ALICE CAFE"));
+    assert.equal((await write(headers)).status, 200);
+    assert.deepEqual(stageRequests.sort(), [
+      ["/gmail", true],
+      ["/gmail/sync", true],
+      ["/home", true],
+    ]);
+  } finally {
+    await staging.dispose();
+  }
   console.log(
-    "Cloudflare platform check passed. SSR, Owner and token isolation, PKCE, account switching, sign-out and demo-only Preview isolation passed.",
+    "Cloudflare platform check passed. SSR, PKCE, Owner, local demo, private staging and branch isolation passed.",
   );
 } finally {
   await runtime.dispose();

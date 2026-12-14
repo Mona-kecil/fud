@@ -5,6 +5,7 @@ import { chromium } from "@playwright/test";
 
 const origin = process.argv[2] ?? "http://localhost:3100";
 const output = resolve(process.argv[3] ?? ".verify/svelte-migration/current");
+const colorScheme = process.argv[4] ?? "light";
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome" });
 const results = [];
@@ -15,6 +16,7 @@ try {
   ]) {
     const context = await browser.newContext({
       viewport,
+      colorScheme,
       deviceScaleFactor: 1,
       isMobile: device === "mobile",
       hasTouch: device === "mobile",
@@ -34,12 +36,15 @@ try {
     });
     for (const [name, path, content] of [
       ["month", "/demo", "3.197.000"],
-      ["daily", "/demo?section=daily", "Harian"],
-      ["groups", "/demo?section=categories", "Kategori"],
-      ["repeating", "/demo?section=repeating", device === "mobile" ? "Rutin" : "Pembayaran rutin"],
+      ["daily", "/demo?section=daily", "Riwayat lengkap"],
+      ["inbox", "/demo?month=2026-10", "Lantern House Rent"],
+      ["ask", "/demo?section=ask", "Hari termahal?"],
+      ["reports", "/demo?section=reports", "Pengeluaran kumulatif"],
+      ["groups", "/demo?section=categories", "Ke mana uangmu?"],
+      ["repeating", "/demo?section=repeating", "Pembayaran rutin"],
       ["trends", "/demo/trends", "Pengeluaran tiap bulan"],
-      ["emails", "/demo/emails", device === "mobile" ? "Pengaturan" : "Sample receipt"],
-      ["settings", "/demo/settings", "Batas pembayaran besar"],
+      ["emails", "/demo/emails", "Pengaturan"],
+      ["settings", "/demo/settings", "Tema"],
       ["payee", "/demo/payee?name=MAPLE%20MARKET&month=2026-10", "Maple Market"],
     ]) {
       const response = await page.goto(new URL(path, origin).href);
@@ -47,8 +52,23 @@ try {
       assert.equal(response.status(), 200, `${device} ${name} HTTP status`);
       await page.getByText(content, { exact: false }).filter({ visible: true }).first().waitFor();
       await page.evaluate(() => document.fonts.ready);
+      assert.equal(
+        await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),
+        colorScheme === "dark" ? "rgb(28, 24, 23)" : "rgb(255, 249, 235)",
+        `${device} ${name} follows the device theme`,
+      );
       assert.deepEqual(errors, [], `${device} ${name} browser errors`);
       assert.deepEqual(privateRequests, [], "The demo must not fetch a private API");
+      assert.equal(
+        await page
+          .locator('[aria-label="Kategori transaksi"], [data-categories], .gmailSources')
+          .count(),
+        0,
+      );
+      assert.doesNotMatch(
+        await page.locator("body").innerText(),
+        /Pilih kategori|Tinjau kategori|Kategori pilihanmu|Kategori otomatis|Sumber struk|Email masuk/,
+      );
       const proof = await page.evaluate(() => {
         const root = document.querySelector("nextjs-portal")?.shadowRoot;
         if (

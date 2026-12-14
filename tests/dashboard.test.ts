@@ -90,11 +90,20 @@ const button = (label: string) => {
 };
 const click = async (element: HTMLElement) => act(async () => element.click());
 
+async function correct(label = "Transportasi") {
+  const current = container.querySelector<HTMLElement>('[aria-controls="category-choices"]')!;
+  if (current.getAttribute("aria-expanded") !== "true") await click(current);
+  const chip = [...container.querySelectorAll<HTMLElement>("[aria-pressed]")].find(
+    (element) => element.textContent?.trim() === label,
+  )!;
+  await click(chip);
+  await click(button("Simpan"));
+}
+
 function record() {
   return {
     data: monthData(),
     trends: { today: "2026-10-09", months: [], groups: [] },
-    emails: [],
     latestEmailAt: null,
     publicKey: null,
     preferences: { ...defaultPreferences, onboarded: true },
@@ -110,7 +119,6 @@ test("the shell renders signed-out access and accepts a second verified Owner bo
   const bootstrap: Bootstrap = {
     kind: "owner",
     owner: "a-different-user",
-    initialView: "blocks",
     now: Date.now(),
     url: "/?month=2026-08",
     recordPath: "dashboard?month=2026-08&today=2026-10-09",
@@ -124,9 +132,9 @@ test("the shell renders signed-out access and accepts a second verified Owner bo
   expect(html.replace(/\s/g, "")).toContain("Rp600.000");
   expect(html).not.toContain("Memuat bulan ini");
   await act(async () => root.render(createElement(ShellRoot, { bootstrap })));
-  expect(
-    container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent?.replace(/\s/g, ""),
-  ).toContain("Rp600.000");
+  expect(container.querySelector("[data-month-total]")?.textContent?.replace(/\s/g, "")).toContain(
+    "Rp600.000",
+  );
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -145,7 +153,7 @@ test("a restart shows only the Owner's saved record until the fresh response arr
   await act(async () => root.render(null));
   pending = true;
   await act(async () => root.render(createElement(Dashboard, { owner })));
-  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  const summary = () => container.querySelector("[data-month-total]")?.textContent;
   expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
   owner = "second";
   await act(async () => root.render(createElement(Dashboard, { owner })));
@@ -172,7 +180,7 @@ test("a failed refresh keeps the saved record for a network error but hides it a
   await act(async () => root.render(null));
   failure = true;
   await act(async () => root.render(createElement(Dashboard, { owner })));
-  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  const summary = () => container.querySelector("[data-month-total]")?.textContent;
   expect(summary()?.replace(/\s/g, "")).toContain("Rp600.000");
   expect(container.textContent).toContain("Catatan belum dapat dimuat");
   await act(async () => root.render(null));
@@ -209,9 +217,9 @@ test("a failed snapshot is fetched again after changing months and server outage
   );
   outage = true;
   await click(button("Muat ulang"));
-  expect(
-    container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent?.replace(/\s/g, ""),
-  ).toContain("Rp600.000");
+  expect(container.querySelector("[data-month-total]")?.textContent?.replace(/\s/g, "")).toContain(
+    "Rp600.000",
+  );
   expect(container.textContent).toContain("Catatan belum dapat dimuat");
 });
 
@@ -257,6 +265,7 @@ test("tab changes and revisited months reuse data while Refresh and Group change
   });
   const fetch = vi.fn(async (path: string) => {
     if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    if (path.startsWith("/api/fud/payee?")) return Response.json(payeeData());
     if (path === "/api/fud/payee-group") {
       version++;
       return Response.json({ ok: true });
@@ -267,7 +276,7 @@ test("tab changes and revisited months reuse data while Refresh and Group change
   const dashboardCalls = () =>
     fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"));
   const gmailCalls = () => fetch.mock.calls.filter(([path]) => path === "/api/fud/gmail");
-  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  const summary = () => container.querySelector("[data-month-total]")?.textContent;
 
   await mount();
   await mount(Dashboard, "/trends?month=2026-08");
@@ -295,8 +304,8 @@ test("tab changes and revisited months reuse data while Refresh and Group change
   expect(dashboardCalls()).toHaveLength(4);
   expect(summary()?.replace(/\s/g, "")).toContain("Rp700.000");
 
-  await mount(Dashboard, window.location.pathname + window.location.search + "&section=categories");
-  await click(button("Pilih Transportasi"));
+  await mount(Dashboard, "/payee" + window.location.search + "&name=GRAB");
+  await correct();
   expect(dashboardCalls()).toHaveLength(5);
   await mount();
   expect(dashboardCalls()).toHaveLength(6);
@@ -324,18 +333,19 @@ test("a Group save that settles after month navigation refreshes the active mont
   });
   const fetch = vi.fn(async (path: string) => {
     if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    if (path.startsWith("/api/fud/payee?")) return Response.json(payeeData());
     if (path === "/api/fud/payee-group") return write.promise;
     const month = new URL(path, "https://fud.example").searchParams.get("month")!;
     return saved ? reload.promise : Response.json(response(month));
   });
   vi.stubGlobal("fetch", fetch);
-  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  const summary = () => container.querySelector("[data-month-total]")?.textContent;
   const dashboardCalls = () =>
     fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"));
 
   await mount();
-  await mount(Dashboard, window.location.pathname + window.location.search + "&section=categories");
-  await click(button("Pilih Transportasi"));
+  await mount(Dashboard, "/payee" + window.location.search + "&name=GRAB");
+  await correct();
   await mount(Dashboard, "/?month=2026-09");
   const september = summary();
   expect(september?.replace(/\s/g, "")).toContain("Rp900.000");
@@ -379,7 +389,7 @@ test("manual transport failures retain the active record with an error and recov
       );
     }),
   );
-  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  const summary = () => container.querySelector("[data-month-total]")?.textContent;
   await mount();
   const snapshot = summary();
   const held = Promise.withResolvers<Response>();
@@ -424,7 +434,7 @@ test("manual fallback does not disguise auth or JSON failures as offline or borr
           }));
   });
   vi.stubGlobal("fetch", fetch);
-  const summary = () => container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  const summary = () => container.querySelector("[data-month-total]")?.textContent;
   const unavailable = () => {
     expect(summary()?.replace(/\s/g, "")).not.toContain("Rp600.000");
     expect(summary()?.replace(/\s/g, "")).not.toContain("Rp900.000");
@@ -513,6 +523,7 @@ test("a committed Group or End followed by transport failure stays a read error 
     });
     const fetch = vi.fn(async (path: string) => {
       if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+      if (path.startsWith("/api/fud/payee?")) return Response.json(payeeData());
       if (path === "/api/fud/payee-group" || path === "/api/fud/repeating-end")
         return write.promise;
       return disconnected ? reload.promise : Response.json(response());
@@ -522,9 +533,9 @@ test("a committed Group or End followed by transport failure stays a read error 
     root = createRoot(container);
     await mount(
       Dashboard,
-      "/?month=2026-08&section=" + (action === "group" ? "categories" : "repeating"),
+      action === "group" ? "/payee?name=GRAB&month=2026-08" : "/?month=2026-08&section=repeating",
     );
-    if (action === "group") await click(button("Pilih Transportasi"));
+    if (action === "group") await correct();
     else {
       await click(button("Akhiri pembayaran rutin ke Fictional rent dalam IDR"));
       await click(button("Konfirmasi: akhiri pembayaran rutin ke Fictional rent dalam IDR"));
@@ -575,7 +586,7 @@ test("an Owner change discards the previous Owner's cached record and held manua
   vi.stubGlobal("fetch", fetch);
   const first = createElement(Dashboard, { owner });
   await act(async () => root.render(first));
-  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')).not.toBeNull();
+  expect(container.querySelector("[data-month-total]")).not.toBeNull();
   refreshing = true;
   await click(button("Muat ulang"));
 
@@ -583,18 +594,18 @@ test("an Owner change discards the previous Owner's cached record and held manua
   owner = "owner-second";
   const second = createElement(Dashboard, { owner });
   await act(async () => root.render(second));
-  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent).toBe("…");
+  expect(container.querySelector("[data-month-total]")?.textContent).toBe("…");
   expect(container.textContent).toContain("Memuat bulan ini");
   await act(async () =>
     previousRefresh.reject(new TypeError("fixture prior Owner transport failure")),
   );
-  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent).toBe("…");
+  expect(container.querySelector("[data-month-total]")?.textContent).toBe("…");
   await act(async () =>
     nextOwner.resolve(Response.json({ ...record(), data: monthData({ spentMinor: 90_000_000 }) })),
   );
-  expect(
-    container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent?.replace(/\s/g, ""),
-  ).toContain("Rp900.000");
+  expect(container.querySelector("[data-month-total]")?.textContent?.replace(/\s/g, "")).toContain(
+    "Rp900.000",
+  );
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/dashboard?"))).toHaveLength(
     3,
   );
@@ -625,13 +636,12 @@ test("a saved Group never restores stale Payee figures or actions while its refr
     "/api/fud/payee?name=GRAB&today=2026-10-09",
     expect.anything(),
   );
-  await click(button("Pilih Transportasi"));
+  await correct();
   expect(group).toBe("transport");
-  expect(container.textContent).toContain("Transportasi");
-  expect(button("Menyimpan…").disabled).toBe(true);
+  expect(container.textContent).toContain("Menyimpan…");
   holdPayee = true;
   await act(async () => write.resolve(Response.json({ ok: true })));
-  const screen = [...container.querySelectorAll("main")].at(-1)!;
+  const screen = container.querySelector('[aria-label="Penerima"]')!;
   expect(screen.textContent).not.toContain("Belum dikelompokkan");
   expect(
     [...container.querySelectorAll('[role="status"]')].some((node) =>
@@ -647,7 +657,7 @@ test("a saved Group never restores stale Payee figures or actions while its refr
     2,
   );
   expect(fetch.mock.calls.filter(([path]) => path.startsWith("/api/fud/payee?"))).toHaveLength(2);
-  expect(screen.textContent).toContain("Transportasi");
+  expect(screen.textContent).toContain("Ubah");
   holdPayee = true;
   payeeRead = Promise.withResolvers<Response>();
   await click(button("Muat ulang"));
@@ -658,7 +668,7 @@ test("a saved Group never restores stale Payee figures or actions while its refr
   expect(screen.textContent).not.toContain("Ubah");
   holdPayee = false;
   await click(button("Muat ulang"));
-  expect(screen.textContent).toContain("Transportasi");
+  expect(screen.textContent).toContain("Ubah");
   const requestCount = fetch.mock.calls.length;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(600_000);
@@ -666,10 +676,10 @@ test("a saved Group never restores stale Payee figures or actions while its refr
   expect(fetch).toHaveBeenCalledTimes(requestCount);
   await mount(Dashboard, "/trends?month=2026-08");
   expect(container.querySelector("h1")?.textContent).toBe("Tren");
-  expect(container.querySelector('a[href="/?month=2026-08"]')).not.toBeNull();
+  expect(container.querySelector('a[aria-label="Beranda Fud"]')).not.toBeNull();
 });
 
-test("Gmail consent starts with no sources and sends only selected sources and history before Google navigation", async () => {
+test("Gmail starts only on explicit consent with disclosed sources and a bounded window", async () => {
   const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
   const fetch = vi.fn(async (path: string) => {
     if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
@@ -680,18 +690,12 @@ test("Gmail consent starts with no sources and sends only selected sources and h
   vi.stubGlobal("fetch", fetch);
   await mount(Dashboard, "/emails");
   const gmailForm = button("Sambungkan Gmail").closest("form")!;
-  expect(
-    [...gmailForm.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every(
-      (input) => !input.checked,
-    ),
-  ).toBe(true);
-  expect(container.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value).toBe(
-    "30",
-  );
-  expect(button("Sambungkan Gmail").disabled).toBe(true);
-  const checkbox = gmailForm.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-  await click(checkbox);
-  await click(container.querySelector<HTMLInputElement>('input[value="365"]')!);
+  expect(gmailForm.querySelector("input")).toBeNull();
+  expect(gmailForm.textContent).toContain("30 hari");
+  expect(gmailForm.textContent).toContain("KlikBCA");
+  expect(button("Sambungkan Gmail").disabled).toBe(false);
+  expect(assign).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.some(([path]) => path.endsWith("/gmail/connect"))).toBe(false);
   await act(async () =>
     gmailForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
@@ -699,7 +703,7 @@ test("Gmail consent starts with no sources and sends only selected sources and h
     "/api/fud/gmail/connect",
     expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({ sources: ["bca"], days: 365 }),
+      body: JSON.stringify({ sources: ["bca", "klikbca", "grab", "apple", "receipts"], days: 30 }),
     }),
   );
   expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?state=opaque");
@@ -745,59 +749,49 @@ test("Gmail errors stay private and failed Google revocation still leaves Fud di
   expect(container.textContent).toContain("izin baca seluruh kotak surat");
   expect(container.textContent).toContain("Isi email dibuang setelah diproses, tidak disimpan");
   expect(container.textContent).not.toContain("raw private");
-  await click(button("Impor sekarang"));
+  await click(button("Coba lagi"));
   expect(container.textContent).not.toContain("raw private");
   expect(container.textContent).toContain("Permintaan Gmail belum selesai");
   await click(button("Putuskan Gmail"));
   expect(container.textContent).toContain("Catatan keuanganmu tetap tersimpan");
   expect(container.textContent).toContain("pengaturan Akun Google");
-  expect(button("Sambungkan Gmail").disabled).toBe(true);
+  expect(button("Sambungkan Gmail").disabled).toBe(false);
 });
 
 test("demo edits survive reload, Reset restores samples, and navigation never calls private services", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   await mount(Demo, "/demo");
-  expect(container.querySelector("h1")?.textContent).toBe("Inbox");
+  expect(container.querySelector("h1")?.textContent).toContain("Hari ini");
   expect(container.textContent).toContain("Lantern Gate → Maple Court");
-  await mount(Demo, "/demo?section=categories");
-  await click(button("Pilih Makan & minum"));
-  expect(sessionStorage.getItem("fud.demo.v1")).toContain('"NASI BLOSSOM","food"');
+  await mount(Demo, "/demo/payee?name=NASI%20BLOSSOM");
+  expect(container.textContent).not.toContain("Kategori otomatis");
+  expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
+  await correct("Rekening sendiri");
+  expect(sessionStorage.getItem("fud.demo.v1")).toContain('"NASI BLOSSOM","own"');
   await act(async () => root.unmount());
   root = createRoot(container);
   await mount(Demo, "/demo/payee?name=NASI%20BLOSSOM&month=2026-08");
-  expect(container.textContent).toContain("Makan & minum");
+  expect(container.textContent?.replace(/\s+/g, " ")).toContain(
+    "Rekening sendiri · tidak dihitung",
+  );
   for (const link of container.querySelectorAll<HTMLAnchorElement>('a[href*="month="]'))
     expect(link.getAttribute("href")).toMatch(/^\/demo(?:[/?])/);
   await mount(Demo, "/demo/trends?month=2026-08");
   expect(container.querySelector("h1")?.textContent).toBe("Tren");
   await mount(Demo, "/demo/emails");
   expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
+  await mount(Demo, "/demo/settings");
+  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
   expect(container.querySelector('a[href="/sign-out"]')).toBeNull();
   await click(button("Atur ulang demo"));
   expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
-  await mount(Demo, "/demo?section=categories");
-  expect(button("Pilih Makan & minum")).toBeDefined();
+  await mount(Demo, "/demo/payee?name=NASI%20BLOSSOM");
+  expect(container.textContent).not.toContain("Kategori otomatis");
   expect(fetch).not.toHaveBeenCalled();
 });
 
-const setAmount = async (value: string) => {
-  const input = container.querySelector<HTMLInputElement>("#big-threshold")!;
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-  await act(async () => {
-    setter.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-};
-const submitPreferences = () =>
-  act(async () => {
-    container
-      .querySelector("form")!
-      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  });
-
-test("first-use setup saves selected Groups and exact rupiah cents, offers Gmail, and reopens persisted settings", async () => {
+test("first-use consent preserves existing preferences and skips setup without connecting", async () => {
   let preferences: OwnerPreferences = { ...defaultPreferences };
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
@@ -809,103 +803,52 @@ test("first-use setup saves selected Groups and exact rupiah cents, offers Gmail
   });
   vi.stubGlobal("fetch", fetch);
   await mount();
-  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
-  expect(container.querySelector<HTMLInputElement>("#big-threshold")?.value).toBe("800.000");
-  for (const input of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
-    if (!input.parentElement?.textContent?.includes("Transportasi")) await click(input);
-  }
-  for (const invalid of ["0", "2.5", "1,234", "9007199254740992", "800.000,001"]) {
-    await setAmount(invalid);
-    await submitPreferences();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "Masukkan batas rupiah",
-    );
-  }
+  expect(container.querySelector("h1")?.textContent).toBe("Mulai dengan Fud");
+  expect(container.querySelector("#big-threshold")).toBeNull();
+  expect(container.textContent).not.toContain("Kategori pilihanmu");
+  expect(container.textContent).toContain("izin baca seluruh kotak surat");
+  expect(button("Sambungkan Gmail").disabled).toBe(false);
   expect(fetch.mock.calls.filter(([path]) => path === "/api/fud/preferences")).toHaveLength(0);
-  await setAmount("1.250.000,50");
-  await submitPreferences();
+  await click(button("Lewati, buka Fud"));
   expect(fetch).toHaveBeenCalledWith(
     "/api/fud/preferences",
     expect.objectContaining({
       method: "POST",
-      body: JSON.stringify({ bigThresholdMinor: 125_000_050, groups: ["transport"] }),
+      body: JSON.stringify({ groups: defaultPreferences.groups }),
     }),
   );
   expect(preferences.onboarded).toBe(true);
-  expect(container.querySelector("h1")?.textContent).toBe("Sambungkan Gmail");
-  expect(container.textContent).toContain("izin baca seluruh kotak surat");
-  expect(button("Sambungkan Gmail").disabled).toBe(true);
-  await click(button("Lewati, buka Fud"));
-  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')).not.toBeNull();
+  expect(container.querySelector("[data-month-total]")).not.toBeNull();
   await mount(Dashboard, "/settings");
   expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
-  expect(container.querySelector<HTMLInputElement>("#big-threshold")?.value).toBe("1.250.000,5");
-  expect(
-    [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:checked')].map(
-      (input) => input.parentElement?.textContent?.trim(),
-    ),
-  ).toEqual(["Transportasi"]);
-  await click(container.querySelector<HTMLInputElement>('input[type="checkbox"]:checked')!);
-  await submitPreferences();
-  expect(container.textContent).toContain("Pilih setidaknya satu kategori.");
+  expect(container.querySelector("#big-threshold")).toBeNull();
+  expect(container.querySelector("input[type=checkbox]")).toBeNull();
   expect(fetch.mock.calls.filter(([path]) => path === "/api/fud/preferences")).toHaveLength(1);
+  expect(fetch.mock.calls.some(([path]) => path.endsWith("/gmail/connect"))).toBe(false);
 });
 
-test("demo preference edits recompute Month, Trends and Payee without hiding history, and Reset restores persisted defaults", async () => {
+test("demo corrections recalculate the day and month and can be restored without setup", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  await mount(Demo, "/demo?section=daily");
-  const total = container.querySelector('[aria-label="Ringkasan pengeluaran"]')?.textContent;
-  await mount(Demo, "/demo/settings");
-  await setAmount("1.000");
-  for (const input of container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
-    if (input.parentElement?.textContent?.trim() !== "Makan & minum") await click(input);
-  }
-  await submitPreferences();
-  expect(JSON.parse(sessionStorage.getItem("fud.demo.v1")!).preferences).toEqual({
-    bigThresholdMinor: 100_000,
-    groups: ["food"],
-    onboarded: true,
-  });
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await mount(Demo, "/demo?section=daily");
-  const summary = container.querySelector('[aria-label="Ringkasan pengeluaran"]')!;
-  expect(summary.textContent).toContain("Harian Rp 0");
-  expect(summary.textContent).toContain("Rp 3.197.000");
-  expect(total).toContain("Rp 3.197.000");
-  expect(container.textContent).toContain("Lantern House Rent");
-  await mount(Demo, "/demo/trends");
-  expect(container.textContent).toContain("Harian Rp 0");
-  await mount(Demo, "/demo/payee?name=LANTERN%20HOUSE%20RENT");
-  expect(container.querySelector('[aria-label="Transaksi penerima"]')?.textContent).toContain(
-    "Pembayaran besar",
-  );
-  await click(button("Ubah"));
-  const sheet = document.querySelector("dialog")!;
-  expect(sheet.textContent).toContain("Tempat tinggal");
-  expect(sheet.textContent).toContain("Rekening sendiri");
-  expect(sheet.textContent).toContain("Makan & minum");
-  expect(sheet.textContent).not.toContain("Belanja dapur");
-  await click(
-    [...sheet.querySelectorAll<HTMLButtonElement>("button")].find(
-      (element) => element.textContent?.trim() === "Tempat tinggal",
-    )!,
-  );
+  const amount = () =>
+    container.querySelector('[aria-label="Pengeluaran per hari"] strong')?.textContent;
+  await mount(Demo, "/demo");
+  expect(amount()).toBe("Rp 84.000");
+  await mount(Demo, "/demo/payee?name=KOPI%20LANTERN&section=daily");
+  await correct("Rekening sendiri");
+  expect(amount()).toBe("Rp 36.000");
+  expect(container.querySelector("[data-month-total]")?.textContent).toBe("Rp 3.149.000");
+  await correct("Tebakan Fud");
+  expect(amount()).toBe("Rp 84.000");
   await mount(Demo, "/demo/settings");
   await click(button("Atur ulang demo"));
   expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
-  expect(container.querySelector<HTMLInputElement>("#big-threshold")?.value).toBe("800.000");
-  expect(container.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(
-    defaultPreferences.groups.length,
-  );
   await mount(Demo, "/demo/settings?setup=1");
-  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
-  await submitPreferences();
+  expect(container.querySelector("h1")?.textContent).toBe("Mulai dengan Fud");
   expect(container.textContent).toContain("Demo memakai transaksi contoh");
   await click(button("Buka demo"));
   await mount(Demo, window.location.pathname + window.location.search);
-  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')).not.toBeNull();
+  expect(container.querySelector("[data-month-total]")).not.toBeNull();
   expect(container.querySelector('a[href="/demo/settings?month=2026-10"]')).not.toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -1143,13 +1086,158 @@ test("Demo keeps backfill under September payment dates and order across reload 
   };
   await mount(Demo, "/demo?month=2026-09");
   const before = checkMonth("2026-09", "September", "Sep");
-  const total = container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent;
+  const total = container.querySelector("[data-month-total]")?.textContent;
   await act(async () => root.unmount());
   root = createRoot(container);
   await mount(Demo, "/demo?month=2026-09");
   expect(checkMonth("2026-09", "September", "Sep")).toBe(before);
-  expect(container.querySelector('[aria-label="Pengeluaran sebulan"]')?.textContent).toBe(total);
+  expect(container.querySelector("[data-month-total]")?.textContent).toBe(total);
   await mount(Demo, "/demo?month=2026-10");
-  checkMonth("2026-10", "Oktober", "Okt");
+  const october = container.querySelector('[aria-label="Transaksi"]')!;
+  expect(
+    [...october.querySelectorAll("h2 span:first-child")].map((heading) => heading.textContent),
+  ).toEqual([24, 23, 22, 21, 20, 19, 18, 5, 2].map((day) => `${day} Oktober 2026`));
+  expect(october.querySelectorAll("[data-transaction]")).toHaveLength(11);
+  expect(october.textContent).toContain("uang masuk");
+  expect(october.querySelector("[data-transaction]")?.textContent).toContain("Kopi Lantern");
+  expect(october.querySelector("#nota-demo-2026-10-0 time")?.textContent).toContain("2 Okt 2026");
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("an existing Gmail grant only expands when the Owner requests a new Google consent", async () => {
+  const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/fud/gmail")
+      return Response.json({
+        configured: true,
+        connection: {
+          emailAddress: "sample@example.com",
+          sources: ["bca"],
+          days: 90,
+          lastImportedAt: 1,
+          status: "idle",
+          error: null,
+        },
+      });
+    if (path === "/api/fud/gmail/connect")
+      return Response.json({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=opaque" });
+    return Response.json(record());
+  });
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/settings");
+  expect(assign).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.some(([path]) => path.endsWith("/connect"))).toBe(false);
+  expect(container.textContent?.replace(/\s+/g, " ")).toContain("30 hari terakhir");
+  await click(button("Perluas pencarian Gmail"));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/gmail/connect",
+    expect.objectContaining({
+      body: JSON.stringify({ sources: ["bca", "klikbca", "grab", "apple", "receipts"], days: 30 }),
+    }),
+  );
+  expect(assign).toHaveBeenCalledOnce();
+});
+
+test("masked receipt assistance has its own disclosure and explicit reversible consent", async () => {
+  let enabled = false;
+  const fetch = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path === "/api/fud/gmail")
+      return Response.json({
+        configured: true,
+        connection: {
+          emailAddress: "sample@example.com",
+          sources: ["receipts"],
+          days: 30,
+          lastImportedAt: 1,
+          status: "idle",
+          error: null,
+          receiptAi: { enabled, available: true, revision: enabled ? "on" : "off" },
+        },
+      });
+    if (path === "/api/fud/gmail/receipt-ai") {
+      enabled = JSON.parse(String(options?.body)).shareMaskedLayout;
+      return Response.json({ saved: true });
+    }
+    return Response.json(record());
+  });
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/settings");
+  const panel = button("Izinkan dan periksa ulang").closest("details")!;
+  expect(panel.open).toBe(false);
+  await click(panel.querySelector("summary")!);
+  expect(panel.textContent?.replace(/\s+/g, " ")).toContain("DeepSeek melalui Sumopod");
+  expect(enabled).toBe(false);
+  await click(button("Izinkan dan periksa ulang"));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/gmail/receipt-ai",
+    expect.objectContaining({ body: JSON.stringify({ revision: "off", shareMaskedLayout: true }) }),
+  );
+  await click(button("Matikan AI untuk struk"));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/gmail/receipt-ai",
+    expect.objectContaining({ body: JSON.stringify({ revision: "on", shareMaskedLayout: false }) }),
+  );
+  expect(enabled).toBe(false);
+});
+
+test("projected Home keeps the exact headline, searches beyond visible rows and retains local answers at the AI cap", async () => {
+  window.history.replaceState(null, "", "/");
+  const row = {
+    ...record().data.transactions[0],
+    counterparty: "Pasar Sore",
+    trip: undefined,
+    occurredAt: Date.now(),
+    amountMinor: 500000,
+  };
+  const bootstrap: Bootstrap = {
+    kind: "owner",
+    owner,
+    now: Date.now(),
+    url: window.location.href,
+    recordPath: "home?today=2026-10-09",
+    gmail: { configured: true, connection: null },
+    payee: null,
+    record: {
+      kind: "ready",
+      data: {
+        today: "2026-10-09",
+        revision: "abc",
+        agentAvailable: true,
+        askMode: "supervised",
+        publicKey: null,
+        preferences: { onboarded: true },
+        data: {
+          spentMinor: 8123000,
+          days: [{ date: "2026-10-09", count: 40, spentMinor: 8123000 }],
+          transactions: [row],
+          transfer: null,
+        },
+      },
+    },
+  };
+  const fetch = vi.fn(async (path: string) => {
+    if (path.includes("history?"))
+      return Response.json([row, { ...row, _id: "hidden", counterparty: "Melati" }]);
+    return new Response(null, { status: 429 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  await act(async () => root.render(createElement(ShellRoot, { bootstrap })));
+  expect(container.querySelector("strong")?.textContent?.replace(/\s/g, "")).toBe("Rp81.230");
+  expect(container.textContent).not.toContain("Melati");
+  expect(fetch).not.toHaveBeenCalled();
+  const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(() => {
+    input.value = "Melati";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await vi.waitFor(() => expect(container.textContent).toContain("Melati"));
+  expect(fetch).toHaveBeenCalledOnce();
+  await act(() => {
+    input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await vi.waitFor(() => expect(container.textContent).toContain("Batas AI tercapai"));
+  expect(container.textContent).toContain("Melati");
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const [, init] = fetch.mock.calls[1] as unknown as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({ question: "Melati" });
 });

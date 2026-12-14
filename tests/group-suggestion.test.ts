@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { suggestGroup } from "../domain/groupSuggestion";
+import { resolveCategories, suggestGroup } from "../domain/groupSuggestion";
 import type { GroupId } from "../domain/groups";
 
 test("similar Payees cast one vote each and a sole winner takes precedence over keywords", () => {
@@ -76,4 +76,51 @@ test("a Payee with no matching words or keywords has no suggestion", () => {
 test("a grouped Payee has no suggestion, including My accounts", () => {
   for (const group of ["food", "own"] as const)
     expect(suggestGroup("LANTERN KOPI", new Map([["LANTERN KOPI", group]]))).toBeNull();
+});
+
+test("only clear local matches appear automatically and corrections always win", () => {
+  const saved = new Map<string, GroupId>([
+    ["NORTH MARKET", "shopping"],
+    ["NORTH SHOP", "shopping"],
+    ["KOPI HOME", "own"],
+    ["MAPLE CAFE", "health"],
+    ["GRAB", "travel"],
+  ]);
+  const names = [
+    "North boutique",
+    "Kopi Corner",
+    "Kopi home",
+    "GRAB* X987",
+    "North Cafe",
+    "Kopi Hotel",
+    "Market Booth",
+    "Old Town",
+    "Maple Clinic",
+  ];
+  const { effective, suggestions } = resolveCategories(
+    names.map((counterparty) => ({ counterparty })),
+    saved,
+  );
+  expect(effective.get("NORTH BOUTIQUE")).toBe("shopping");
+  expect(effective.get("KOPI CORNER")).toBe("food");
+  expect(effective.get("KOPI HOME")).toBe("own");
+  expect(effective.get("GRAB")).toBe("travel");
+  expect([...suggestions.keys()]).not.toContain("GRAB");
+  for (const key of ["NORTH CAFE", "KOPI HOTEL", "MARKET BOOTH", "OLD TOWN", "MAPLE CLINIC"])
+    expect(effective.has(key)).toBe(false);
+  expect(suggestions.get("MARKET BOOTH")).toBe("shopping");
+  expect(saved.size).toBe(5);
+});
+
+test("inferred categories never vote, leak between Owners or depend on transaction order", () => {
+  const rows = ["Kopi Sunrise", "Nasi Sunrise", "Sunrise", "Nasi Sunrise"].map((counterparty) => ({
+    counterparty,
+  }));
+  const first = resolveCategories(rows, new Map());
+  expect(first.effective.has("SUNRISE")).toBe(false);
+  expect(first).toEqual(resolveCategories(rows.toReversed(), new Map()));
+  expect(resolveCategories(rows, new Map([["SUNRISE", "own"]])).effective.get("SUNRISE")).toBe(
+    "own",
+  );
+  expect(first.effective.has("SUNRISE")).toBe(false);
 });

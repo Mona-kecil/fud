@@ -1,12 +1,71 @@
 @import "tailwindcss/index.css";
 
 html {
-  background: #fff9eb;
-  color: #3b2b25;
-  color-scheme: light;
+  --paper: light-dark(#fff9eb, #1c1817);
+  --counter: var(--paper);
+  --ink: light-dark(#3b2b25, #fff2df);
+  --ink-2: light-dark(#786558, #cdbbab);
+  --ink-3: light-dark(#897669, #b19b8b);
+  --rule: light-dark(#ded2bc, #493e39);
+  --press: light-dark(rgba(60, 45, 20, 0.07), rgb(255 230 199 / 9%));
+  --red: light-dark(#a33627, #ff998a);
+  --red-wash: light-dark(rgba(185, 42, 32, 0.1), rgb(255 130 119 / 18%));
+  --amber: light-dark(#a86a00, #ffcb69);
+  --amber-sign: light-dark(#e3a21a, #ffbf52);
+  --shadow: light-dark(rgba(70, 50, 20, 0.12), rgb(0 0 0 / 38%));
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --yellow: light-dark(#ffda6d, #ffcf65);
+  --pink: light-dark(#f8bec4, #59333d);
+  --on-yellow: #3b2b25;
+  --raised: light-dark(#fffdf7, #2b2421);
+  --sheet: light-dark(#fff9eb, #292220);
+  --pink-border: light-dark(#d38d94, #965866);
+  --selected-source: light-dark(#ffda6d, #54401d);
+  --refund: light-dark(#ce6257, #ff968e);
+  --pace-under: light-dark(#ffe6a0, #655024);
+  --daily: light-dark(#ffe69a, #453422);
+  --daily-label: light-dark(#705225, #ebce9e);
+  --daily-bar: light-dark(#e3a43b, #dba24b);
+  --daily-zero: light-dark(#c99c44, #a78556);
+  --daily-current: light-dark(#3b2b25, #ffda79);
+  --mascot-mark: light-dark(#42162a, #ffdf97);
+  /* Group colours distinguish the chart series. */
+  --g-food: light-dark(#9c5800, #ffbf69);
+  --g-groceries: light-dark(#2f6e45, #8cd5a3);
+  --g-transport: light-dark(#26569a, #8cbcff);
+  --g-shopping: light-dark(#6a428f, #cba2f7);
+  --g-personal: var(--g-health);
+  --g-entertainment: var(--g-shopping);
+  --g-subscriptions: var(--g-transport);
+  --g-insurance: var(--g-groceries);
+  --g-gifts: var(--g-wallets);
+  --g-fees: var(--g-bills);
+  --g-bills: light-dark(#85522a, #e8ab7c);
+  --g-rent: light-dark(#3d4658, #b0c4dd);
+  --g-health: light-dark(#23706c, #7fd7ce);
+  --g-travel: light-dark(#1f6a8a, #79cdee);
+  --g-education: light-dark(#6f621b, #d6c870);
+  --g-wallets: light-dark(#9a3567, #ff9ecb);
+  --g-people: light-dark(#4a4c95, #afa9ff);
+  --g-own: light-dark(#8a8275, #bbb0a4);
+  --g-other: light-dark(#5f636d, #b7bdca);
+  --g-none: light-dark(#756b5b, #c5b29f);
+  --on-ink: var(--paper);
+  --strand: 0.85;
+  color-scheme: light dark;
+  background: var(--paper);
+  color: var(--ink);
   font-family: var(--nota-sans), sans-serif;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior: none;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
 }
 input,
 textarea,

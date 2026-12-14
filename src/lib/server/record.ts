@@ -1,7 +1,9 @@
+import { spendingPolicy } from "../../../domain/spendingPolicy";
 import { z } from "zod";
+import { askModes } from "../../../domain/ask";
 import { groups } from "../../../domain/groups";
-import type { GmailStatus } from "../../../domain/gmail";
-import type { PayeeData, RecordData } from "../record-types";
+import { allSourceIds, type GmailStatus } from "../../../domain/gmail";
+import type { HomeRecord, PayeeData, RecordData } from "../record-types";
 
 const group = z.enum(groups.map(({ id }) => id));
 const number = z.number().finite();
@@ -14,23 +16,22 @@ const transaction = z.object({
   currency: z.string(),
   direction: z.enum(["debit", "credit"]),
   group: group.nullable(),
-  big: z.boolean(),
+  bankTransfer: z.literal(true).optional(),
+  incoming: z.literal(true).optional(),
   trip: z.object({ kind: z.enum(["ride", "tip"]), from: z.string(), to: z.string() }).optional(),
 });
 
 // Object schemas strip unrecognized fields before serializing Worker data into HTML.
 export const recordSchema: z.ZodType<RecordData> = z.object({
   preferences: z.object({
-    bigThresholdMinor: number,
     groups: z.array(group),
     onboarded: z.boolean(),
   }),
   data: z.object({
     spentMinor: number,
-    everydayMinor: number,
-    bigMinor: number,
-    normalMinor: number.nullable(),
-    pace: z.object({ everydayMinor: z.array(number), normalMinor: z.array(number).nullable() }),
+    usualSpentMinor: number.nullable().optional(),
+    rules: spendingPolicy.optional(),
+    spentPace: z.object({ amounts: z.array(number), usual: z.array(number).nullable() }).optional(),
     repeating: z.array(
       z.object({
         name: z.string(),
@@ -57,8 +58,6 @@ export const recordSchema: z.ZodType<RecordData> = z.object({
       z.object({
         month: z.string(),
         spentMinor: number,
-        everydayMinor: number,
-        bigMinor: number,
         partial: z.boolean(),
       }),
     ),
@@ -71,32 +70,44 @@ export const recordSchema: z.ZodType<RecordData> = z.object({
       }),
     ),
   }),
-  emails: z.array(
-    z.object({
-      _id: z.string(),
-      _creationTime: number,
-      gmailMessageId: z.string(),
-      from: z.string(),
-      subject: z.string(),
-      receivedAt: number,
-      parse: z.discriminatedUnion("status", [
-        z.object({ status: z.literal("parsed"), transactionId: z.string() }),
-        z.object({ status: z.literal("grabReceipt"), grabReceiptId: z.string() }),
-        z.object({ status: z.literal("unrecognized") }),
-        z.object({ status: z.literal("failed"), reason: z.string() }),
-      ]),
-    }),
-  ),
+  failedToday: z.int().nonnegative().optional(),
+  unreadReceipts: z.number().int().nonnegative().optional(),
   latestEmailAt: number.nullable(),
   publicKey: z.string().nullable(),
+  merchantAvailable: z.boolean().optional(),
+  agentAvailable: z.boolean().optional(),
+  askMode: z.enum(askModes).optional(),
 });
 
+export const homeSchema: z.ZodType<HomeRecord> = z.object({
+  revision: z.string().min(1),
+  today: z.iso.date(),
+  preferences: z.object({ onboarded: z.boolean() }),
+  publicKey: z.string().nullable(),
+  merchantAvailable: z.boolean().optional(),
+  agentAvailable: z.boolean(),
+  askMode: z.enum(askModes).optional(),
+  failedToday: z.int().nonnegative(),
+  data: z.object({
+    spentMinor: number,
+    usualSpentMinor: number.nullable(),
+    rules: spendingPolicy,
+    transactions: z.array(transaction).max(12),
+    days: z
+      .array(z.object({ date: z.iso.date(), spentMinor: number, count: z.int().positive() }))
+      .max(3),
+    transfer: z.object({ counterparty: z.string(), amountMinor: number }).nullable(),
+  }),
+});
 export const gmailSchema: z.ZodType<GmailStatus> = z.object({
   configured: z.boolean(),
   connection: z
     .object({
+      receiptAi: z
+        .object({ revision: z.string().uuid(), enabled: z.boolean(), available: z.boolean() })
+        .optional(),
       emailAddress: z.string(),
-      sources: z.array(z.enum(["bca", "klikbca", "grab", "apple"])),
+      sources: z.array(z.enum(allSourceIds)),
       days: z.union([z.literal(30), z.literal(90), z.literal(365)]),
       lastImportedAt: number.nullable(),
       status: z.enum(["idle", "importing", "error"]),
@@ -117,6 +128,7 @@ export const payeeSchema: z.ZodType<PayeeData> = z.object({
   name: z.string(),
   counterparty: z.string(),
   suggestedGroup: group.nullable(),
+  automaticGroup: group.optional(),
   transactions: z.array(
     transaction.extend({
       emailId: z.string(),

@@ -10,12 +10,14 @@
   "scripts": {
     "dev": "concurrently --kill-others-on-fail --names web,worker \"vite dev\" \"CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --config wrangler.jsonc --port 8787\"",
     "build": "vite build",
+    "bench:home": "node scripts/bench-home.mjs",
     "start": "wrangler dev --config wrangler.web.jsonc --env-file .env.local --port 3100",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "lint": "eslint .",
     "test": "vitest run",
     "db:local": "wrangler d1 migrations apply fud --local",
     "migrate:convex": "node scripts/import-convex.mjs",
+    "deploy:staging": "wrangler deploy --config wrangler.jsonc --env staging && wrangler deploy --config wrangler.web.jsonc --env staging",
     "deploy:worker": "wrangler deploy --config wrangler.jsonc --env production",
     "format": "prettier --write .",
     "check:web": "wrangler deploy --config wrangler.web.jsonc --dry-run",
@@ -25,7 +27,8 @@
     "deploy:web": "node scripts/preview-web.ts --production",
     "preview:web": "node scripts/preview-web.ts",
     "check:preview-access": "node scripts/preview-web.ts --check-only",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm check:web && pnpm check:platform && pnpm check:worker"
+    "verify": "pnpm lint && pnpm typecheck && pnpm knip && pnpm test && pnpm build && pnpm check:web && pnpm check:platform && pnpm check:worker",
+    "knip": "knip"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
@@ -55,6 +58,7 @@
     "eslint-plugin-svelte": "^3.24.1",
     "fake-indexeddb": "^6.2.6",
     "happy-dom": "^20.14.6",
+    "knip": "6.55.0",
     "miniflare": "4.20260730.0",
     "prettier": "^3.9.9",
     "prettier-plugin-svelte": "^4.1.1",

@@ -2,7 +2,7 @@ import { flushSync, mount as mountComponent, tick, unmount, type Component } fro
 import SvelteHost from "./SvelteHost.svelte";
 
 type View = { component: Component<Record<string, unknown>>; props: Record<string, unknown> };
-export const navigation = $state({ url: new URL("http://localhost/"), state: {} });
+const navigation = $state({ url: new URL("http://localhost/"), state: {} });
 export const page = {
   get url() {
     return navigation.url;
@@ -14,7 +14,7 @@ export const page = {
     return navigation.state;
   },
 };
-export function syncLocation() {
+function syncLocation() {
   navigation.url = new URL(window.location.href);
   navigation.state = window.history.state ?? {};
 }

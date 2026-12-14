@@ -8,19 +8,22 @@
 
   const nota = getNota();
   let { live, historyPending } = $derived(nota);
-  let data = $derived(nota.live.data!);
+  let data = $derived(nota.data!);
 </script>
 
-<Slip>
-  <SlipHead title="Pengeluaran harian" />
+{#if data.spentPace}
+  <Slip>
+    <SlipHead title="Pengeluaran kumulatif" />
 
-  {#key live.month}
-    <Pace
-      month={live.month}
-      current={live.month === live.currentMonth}
-      everyday={data.pace.everydayMinor}
-      usual={data.pace.normalMinor}
-      pending={historyPending}
-    />
-  {/key}
-</Slip>
+    {#key live.month}
+      <Pace
+        month={live.month}
+        current={live.month === live.currentMonth}
+        amounts={data.spentPace.amounts}
+        usual={data.spentPace.usual}
+        rules={data.rules}
+        pending={historyPending}
+      />
+    {/key}
+  </Slip>
+{/if}

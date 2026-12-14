@@ -1,15 +1,13 @@
 import { groups, type GroupId } from "./groups";
 
 export type OwnerPreferences = {
-  bigThresholdMinor: number;
   groups: GroupId[];
   onboarded: boolean;
 };
 
-export type PreferencesInput = Pick<OwnerPreferences, "bigThresholdMinor" | "groups">;
+export type PreferencesInput = Pick<OwnerPreferences, "groups">;
 
 export const defaultPreferences: OwnerPreferences = {
-  bigThresholdMinor: 80_000_000,
   groups: groups.map(({ id }) => id),
   onboarded: false,
 };
@@ -23,16 +21,12 @@ export function readPreferencesInput(value: unknown): PreferencesInput | null {
     typeof value !== "object" ||
     value === null ||
     Array.isArray(value) ||
-    !("bigThresholdMinor" in value) ||
     !("groups" in value) ||
-    Object.keys(value).some((key) => key !== "bigThresholdMinor" && key !== "groups")
+    Object.keys(value).some((key) => key !== "groups")
   )
     return null;
-  const { bigThresholdMinor, groups: selectedGroups } = value;
+  const { groups: selectedGroups } = value;
   if (
-    typeof bigThresholdMinor !== "number" ||
-    !Number.isSafeInteger(bigThresholdMinor) ||
-    bigThresholdMinor <= 0 ||
     !Array.isArray(selectedGroups) ||
     selectedGroups.length === 0 ||
     selectedGroups.length > groups.length ||
@@ -40,5 +34,5 @@ export function readPreferencesInput(value: unknown): PreferencesInput | null {
     new Set(selectedGroups).size !== selectedGroups.length
   )
     return null;
-  return { bigThresholdMinor, groups: [...selectedGroups] };
+  return { groups: [...selectedGroups] };
 }

@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "entry": [
+    "src/env.ts",
+    "scripts/check-web*.mjs",
+    ".claude/skills/verify/scripts/sign-in.mjs",
+    "scripts/eval-ask.mjs",
+    "scripts/eval-ask-run.ts"
+  ],
+  "ignore": [".claude/**"]
+}

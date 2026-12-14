@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { applyMigrations } from "../scripts/local-schema.mjs";
 import { Miniflare } from "miniflare";
 import { event, CookieStore } from "./fixtures/server-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -120,6 +120,7 @@ test("browser identity headers and arbitrary paths cannot escape the cookie-auth
     "push/unsubscribe",
     "gmail/connect",
     "gmail/import",
+    "gmail/receipt-ai",
     "gmail/disconnect",
   ]) {
     expect(
@@ -139,7 +140,7 @@ test("browser identity headers and arbitrary paths cannot escape the cookie-auth
     ).toBe(200);
     expect(String(fetch.mock.lastCall?.[0])).toBe(`https://worker.example/${path}`);
   }
-  const body = JSON.stringify({ bigThresholdMinor: 125_000_050, groups: ["food", "transport"] });
+  const body = JSON.stringify({ groups: ["food", "transport"] });
   await POST(
     new Request("https://fud.example/api/fud/preferences", {
       method: "POST",
@@ -172,20 +173,7 @@ test("push cookies bind consent to the signed-in Owner and logout removes only t
   });
   try {
     const db = await runtime.getD1Database("DB");
-    for (const file of [
-      "0001.sql",
-      "0002_preferences.sql",
-      "0003_push_ownership.sql",
-      "0004_ai_access.sql",
-    ]) {
-      const migration = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
-      await db.batch(
-        migration
-          .split(";")
-          .filter((sql) => sql.trim())
-          .map((sql) => db.prepare(sql)),
-      );
-    }
+    await applyMigrations(db);
     let owner = "alice";
     let failRemoval = false;
     mocks.withAuth.mockImplementation(async () => ({
@@ -307,7 +295,7 @@ test("OAuth codes never reach the Worker URL or browser redirect and upstream er
     headers: { Authorization: "Bearer session-token", "Content-Type": "application/json" },
   });
   expect(response.status).toBe(303);
-  expect(response.headers.get("Location")).toBe("/emails?gmail=connected");
+  expect(response.headers.get("Location")).toBe("/");
   expect(await response.text()).toBe("");
   fetch.mockImplementation(async () =>
     Response.json({ error: "Google private token detail" }, { status: 400 }),
@@ -316,7 +304,7 @@ test("OAuth codes never reach the Worker URL or browser redirect and upstream er
     new Request("https://fud.example/api/fud/gmail/callback?state=s&error=access_denied"),
     context("gmail/callback"),
   );
-  expect(failed.headers.get("Location")).toBe("/emails?gmail=error");
+  expect(failed.headers.get("Location")).toBe("/settings?gmail=error");
   expect(fetch.mock.lastCall?.[1]?.body).toBe(
     JSON.stringify({ state: "s", error: "access_denied" }),
   );
@@ -324,7 +312,7 @@ test("OAuth codes never reach the Worker URL or browser redirect and upstream er
   expect(await apiError.text()).not.toContain("Google private");
   mocks.withAuth.mockResolvedValue({ user: null });
   expect((await GET(request, context("gmail/callback"))).headers.get("Location")).toBe(
-    "/emails?gmail=error",
+    "/settings?gmail=error",
   );
 });
 

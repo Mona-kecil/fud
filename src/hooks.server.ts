@@ -1,3 +1,5 @@
+import * as env from "$app/env/private";
+import { stagingOrigin } from "../domain/staging";
 import type { Handle, HandleServerError } from "@sveltejs/kit/hooks";
 import { authHandle } from "$lib/server/auth";
 import { privateHeaders } from "$lib/server/headers";
@@ -21,10 +23,30 @@ export const handle: Handle = async ({ event, resolve }) => {
     if (event.url.pathname === "/sw.js") response.headers.set("Cache-Control", "no-cache");
     return response;
   }
+  const staging = event.url.origin === stagingOrigin;
+  if (
+    staging ||
+    env.FUD_STAGING_API ||
+    env.FUD_STAGING_OWNER_ID ||
+    env.WORKOS_REDIRECT_URI === stagingOrigin + "/callback"
+  ) {
+    if (
+      !staging ||
+      !env.FUD_STAGING_API ||
+      !env.FUD_STAGING_OWNER_ID ||
+      env.WORKOS_REDIRECT_URI !== stagingOrigin + "/callback" ||
+      !env.WORKOS_API_KEY ||
+      !env.WORKOS_COOKIE_PASSWORD ||
+      !env.WORKOS_CLIENT_ID
+    ) {
+      return new Response("Staging belum siap.", { status: 503, headers: privateHeaders });
+    }
+  }
   let authenticate: Handle;
   try {
     authenticate = authHandle();
   } catch {
+    if (staging) return new Response(null, { status: 503, headers: privateHeaders });
     const response = await resolve(event);
     for (const [name, value] of Object.entries(privateHeaders)) response.headers.set(name, value);
     return response;
@@ -32,7 +54,29 @@ export const handle: Handle = async ({ event, resolve }) => {
   const response =
     event.url.pathname === "/sign-in" || event.url.pathname === "/callback"
       ? await resolve(event)
-      : await authenticate({ event, resolve });
+      : await authenticate({
+          event,
+          resolve: (request, options) => {
+            const { user } = request.locals.auth;
+            if (
+              staging &&
+              user &&
+              request.url.pathname !== "/sign-out" &&
+              (!user.emailVerified || user.id !== env.FUD_STAGING_OWNER_ID)
+            ) {
+              return Promise.resolve(
+                new Response(
+                  '<p>Akun ini tidak memiliki akses staging. <a href="/sign-out">Keluar</a></p>',
+                  {
+                    status: 403,
+                    headers: { ...privateHeaders, "Content-Type": "text/html; charset=utf-8" },
+                  },
+                ),
+              );
+            }
+            return resolve(request, options);
+          },
+        });
   if (event.url.pathname === "/sign-out" && response.status >= 300 && response.status < 400) {
     // AuthKit appends refreshed sessions after resolving routes, including sign-out.
     const cookies = response.headers

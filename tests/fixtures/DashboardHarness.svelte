@@ -4,10 +4,7 @@
   import Root from "../../src/lib/Root.svelte";
   import type { Bootstrap } from "../../src/lib/bootstrap";
   import { jakartaDate, shownMonth } from "../../app/month";
-  let {
-    owner = "fixture-owner",
-    initialView = null,
-  }: { owner?: string; initialView?: string | null } = $props();
+  let { owner = "fixture-owner" }: { owner?: string } = $props();
   const initial = untrack(() => {
     const now = Date.now();
     const today = jakartaDate(now);
@@ -17,7 +14,7 @@
   const bootstrap: Bootstrap = $derived({
     kind: "owner",
     owner,
-    initialView,
+
     now: initial.now,
     url: initial.url,
     recordPath: `dashboard?${new URLSearchParams({ month: initial.month, today: initial.today })}`,

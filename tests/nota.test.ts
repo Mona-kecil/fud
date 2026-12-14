@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
 
+import { defaultPolicy } from "../domain/spendingPolicy";
 import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { renderSvelte } from "./fixtures/render-svelte";
+
 import Demo from "../src/lib/Demo.svelte";
 import AiControl from "../src/lib/nota/AiControl.svelte";
 import Nota from "../src/lib/nota/Nota.svelte";
-import { groupLabel, type InboundEmail, type Live, type PayeeData } from "../src/lib/nota/context";
+import { type Live, type PayeeData } from "../src/lib/nota/context";
 import { netAmount } from "../app/money";
-import { groups } from "../domain/groups";
+
 import { defaultPreferences } from "../domain/preferences";
 import { summarizeMonth, summarizePayee } from "../domain/spendingRules";
 import { payeeData } from "./fixtures/payee";
@@ -50,7 +51,6 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   localStorage.clear();
   sessionStorage.clear();
-  document.cookie = "nota.view=; path=/; max-age=0";
   window.history.replaceState(null, "", "/?month=2026-10");
   container = document.createElement("div");
   document.body.append(container);
@@ -61,7 +61,6 @@ afterEach(async () => {
   container.remove();
   localStorage.clear();
   sessionStorage.clear();
-  document.cookie = "nota.view=; path=/; max-age=0";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -81,172 +80,73 @@ function button(name: string | RegExp, scope: ParentNode = document) {
   expect(matches, `button named ${name}`).toHaveLength(1);
   return matches[0];
 }
-function radio(name: string) {
-  const matches = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].filter(
-    (element) => text(element) === name,
-  );
-  expect(matches, `radio named ${name}`).toHaveLength(1);
-  return matches[0];
-}
-const dialog = () => {
-  const element = document.querySelector("dialog");
-  expect(element).not.toBeNull();
-  return element!;
-};
 const paragraphs = () => [...container.querySelectorAll("p")].map(text);
 const click = async (element: HTMLElement) => act(async () => element.click());
 
-test("category choices project exact figures, block conflicting edits, then roll back and retry outside the closed sheet", async () => {
-  const source = { ...payeeData().transactions[0], direction: "debit" as const };
-  const transactions = [
-    { ...source, _id: "debit", amountMinor: 100_000_000, direction: "debit" as const },
-    { ...source, _id: "refund", amountMinor: 20_000_000, direction: "credit" as const },
-    { ...source, _id: "usd", amountMinor: 1234, currency: "USD" },
-    { ...source, _id: "other", counterparty: "Fictional other", amountMinor: 5_000_000 },
-  ];
-  const original = structuredClone(transactions);
-  const confirmed = (group: PayeeData["group"]) =>
-    monthData({
-      ...summarizeMonth(
-        transactions,
-        group === null ? new Map() : new Map([["GRAB", group]]),
-        "2026-10",
-        9,
-      ),
-      suggestions: group === null ? [{ name: "GRAB", group: "transport" }] : [],
-    });
-  let serverGroup: PayeeData["group"] = null;
-  const first = Promise.withResolvers<unknown>();
-  const second = Promise.withResolvers<unknown>();
-  const retry = Promise.withResolvers<unknown>();
-  const live = liveData({
-    data: confirmed(serverGroup),
-    usePayee: () => ({
-      ...payeeData(),
-      ...summarizePayee(transactions.slice(0, 3), serverGroup, "2026-10-09"),
-    }),
-    setPayeeGroup: vi
-      .fn()
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(second.promise)
-      .mockReturnValueOnce(retry.promise),
+async function enter(selector: string, value: string) {
+  const input = container.querySelector<HTMLInputElement>(selector)!;
+  await act(() => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  const summary = () => text(container.querySelector('[aria-label="Ringkasan pengeluaran"]')!);
+}
+async function choose(label?: string) {
+  const current = container.querySelector<HTMLElement>('[aria-controls="category-choices"]')!;
+  if (current.getAttribute("aria-expanded") !== "true") await click(current);
+  if (label === undefined) return;
+  const chips = [...container.querySelectorAll<HTMLElement>("[aria-pressed]")];
+  await click(chips.find((chip) => text(chip) === label)!);
+}
+test("a correction previews its full scope, projects the new total, rolls back and retries", async () => {
+  const pending = Promise.withResolvers<unknown>();
+  const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
+  const live = liveData({ setPayeeGroup: save });
   await mount(live, "/payee?name=GRAB&month=2026-10");
-  await click(button("Ubah"));
-  await click(button(/^Rekening sendiri/, dialog()));
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(text(container)).toContain("Dipindahkan · tidak dihitung");
-  expect(container.querySelector('[aria-label="Transaksi penerima"]')?.textContent).not.toContain(
-    "Pembayaran besar",
-  );
-  expect(
-    [...container.querySelectorAll("button")].some((item) => text(item) === "Pilih Transportasi"),
-  ).toBe(false);
-  await mount(live, "/?month=2026-10&section=daily");
-  expect(summary()).toContain("Rp 50.000");
-  expect(summary()).toMatch(/Pembayaran besar.*Rp 0/);
-  const slider = container.querySelector('[role="slider"]')!;
-  expect(slider.getAttribute("aria-valuetext")?.replace(/\s/g, " ")).toContain("Harian Rp 50.000");
-  expect(slider.getAttribute("aria-valuetext")).toContain("Memperbarui pembanding");
-  expect(text(container)).not.toContain("Pembanding tersedia setelah");
-  await mount(live, "/?month=2026-10&section=categories");
-  expect(text(container)).toContain("Rekening sendiri memindahkan Rp 800.000");
-  expect(text(container)).not.toContain("Belum ada pembanding");
-  await mount(live, "/?month=2026-10&page=1&q=Grab&group=own");
-  expect(
-    [...container.querySelectorAll('[aria-label="Transaksi"] [data-transaction]')].map(
-      (row) => row.id,
-    ),
-  ).toEqual(["nota-debit", "nota-refund", "nota-usd"]);
-  expect(text(container)).toContain("US$12,34");
-  await mount(live, "/payee?name=GRAB&month=2026-10");
-  expect(button("Menyimpan…").hasAttribute("disabled")).toBe(true);
-  await click(button("Menyimpan…"));
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
-  expect(live.setPayeeGroup).toHaveBeenCalledTimes(1);
-  serverGroup = "own";
-  live.data = confirmed(serverGroup);
-  await act(async () => first.resolve({ ok: true }));
-  expect(button("Ubah").hasAttribute("disabled")).toBe(false);
-  await click(button("Ubah"));
-  await click(button("Hapus kategori", dialog()));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(text(container)).not.toContain("Dipindahkan · tidak dihitung");
-  expect(container.querySelector('[aria-label="Transaksi penerima"]')?.textContent).toContain(
-    "Pembayaran besar",
-  );
-  await mount(live, "/?month=2026-10&section=categories");
-  await click(button("Periksa semua (2)"));
-  expect(button("Makan & minum", dialog()).hasAttribute("disabled")).toBe(true);
-  await click(button("Makan & minum", dialog()));
-  expect(live.setPayeeGroup).toHaveBeenCalledTimes(2);
-  await act(async () => {
-    window.history.back();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
-  await act(async () => second.reject(new Error("latest write rejection")));
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal menyimpan");
-  await click(button("Coba lagi", container));
+  await choose("Rekening sendiri");
+  expect(text(container)).toContain("Semua transaksi lama dan baru");
+  expect(save).not.toHaveBeenCalled();
+  await click(button("Simpan"));
+  expect(save).toHaveBeenCalledExactlyOnceWith(payeeData().counterparty, "own");
+  expect(text(container)).toContain("Rekening sendiri · tidak dihitung");
+  expect(text(container.querySelector("[data-month-total]")!)).toBe("Rp 0");
+  await mount(live, "/?month=2026-10&section=reports");
+  expect(text(container)).toContain("Memperbarui pembanding");
+  await act(() => pending.reject(new Error("private")));
+  expect(text(container)).toContain("Gagal menyimpan");
+  expect(text(container)).not.toContain("private");
+  expect(text(container.querySelector("[data-month-total]")!)).toBe("Rp 600.000");
+  await click(button("Coba lagi"));
+  expect(save).toHaveBeenCalledTimes(2);
   expect(container.querySelector('[role="alert"]')).toBeNull();
-  await mount(live, "/?month=2026-10&section=daily");
-  expect(summary()).toContain("Rp 850.000");
-  expect(summary()).toContain("Harian −Rp 150.000");
-  expect(summary()).toMatch(/Pembayaran besar.*Rp 1.000.000/);
-  serverGroup = null;
-  live.data = confirmed(serverGroup);
-  await act(async () => retry.resolve({ ok: true }));
-  expect(summary()).toContain("Rp 850.000");
-  expect(text(container)).not.toContain("Memperbarui pembanding");
-  expect(transactions).toEqual(original);
-  expect(live.setPayeeGroup).toHaveBeenCalledTimes(3);
 });
-
-test("batch choices advance and close at the last selection while history views wait and rejection restores the month", async () => {
-  const source = { ...payeeData().transactions[0], direction: "debit" as const };
-  const rows = [
-    { ...source, _id: "first", counterparty: "Fictional first", amountMinor: 3_000_000 },
-    { ...source, _id: "last", counterparty: "Fictional last", amountMinor: 2_000_000 },
-  ];
-  const first = Promise.withResolvers<unknown>();
-  const last = Promise.withResolvers<unknown>();
-  const live = liveData({
-    data: monthData({ ...summarizeMonth(rows, new Map(), "2026-10", 9), suggestions: [] }),
-    setPayeeGroup: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(last.promise),
-  });
-  await mount(live, "/?month=2026-10&section=categories");
-  await click(button("Periksa semua (2)"));
-  await click(button("Makan & minum", dialog()));
-  expect(dialog().querySelector("h2")?.textContent).toBe("Fictional last");
-  await click(button("Belanja dapur", dialog()));
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
-  expect(text(button(/^Makan & minum/))).toContain("Rp 30.000");
-  expect(text(button(/^Belanja dapur/))).toContain("Rp 20.000");
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  await mount(live, "/trends?month=2026-10");
-  expect(container.querySelector('[role="status"]')?.textContent).toBe("Memperbarui tren…");
-  expect(container.querySelector("[inert]")?.getAttribute("style")).toContain("hidden");
-  await mount(live, "/?month=2026-10&section=repeating");
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Memperbarui pembayaran rutin…",
+test("choosing the saved category again clears the preview", async () => {
+  await mount(liveData({ usePayee: () => payeeData("transport") }), "/payee?name=GRAB");
+  await choose("Hiburan");
+  expect(container.querySelector('[role="status"]')).not.toBeNull();
+  await choose("Transportasi");
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  expect(text(container)).not.toContain("Simpan");
+});
+test("a category chip previews its scope and the pressed chip is the current category", async () => {
+  const live = liveData();
+  await mount(live, "/payee?name=GRAB&month=2026-10");
+  await choose();
+  const pressed = () =>
+    [...container.querySelectorAll("[aria-pressed='true']")].map((chip) => text(chip));
+  expect(pressed()).toEqual([]);
+  expect(text(container)).not.toContain("Simpan");
+  await choose("Transportasi");
+  expect(pressed()).toEqual(["Transportasi"]);
+  expect(text(container)).toContain("sebagai Transportasi");
+  expect(live.setPayeeGroup).not.toHaveBeenCalled();
+  await choose("Hiburan");
+  expect(pressed()).toEqual(["Hiburan"]);
+  await click(button("Simpan"));
+  expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith(
+    payeeData().counterparty,
+    "entertainment",
   );
-  await act(async () => {
-    first.reject(new Error("fixture rejection"));
-    last.reject(new Error("fixture rejection"));
-  });
-  await mount(live, "/?month=2026-10&section=categories");
-  expect(text(container)).toContain("Periksa semua (2)");
-  expect(text(container)).not.toContain("Memperbarui pembanding");
 });
-
 test("demo onboarding does not stay open after Back removes setup, and Forward reopens it", async () => {
   window.history.replaceState(null, "", "/demo/settings?month=2026-10");
   const render = () => act(async () => root.render(createElement(Demo)));
@@ -254,7 +154,7 @@ test("demo onboarding does not stay open after Back removes setup, and Forward r
   await click(button("Coba pengenalan"));
   await render();
   expect(window.location.search).toContain("setup=1");
-  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
+  expect(container.querySelector("h1")?.textContent).toBe("Mulai dengan Fud");
   const travel = async (direction: "back" | "forward") => {
     await act(async () => {
       const changed = new Promise<void>((resolve) =>
@@ -262,7 +162,7 @@ test("demo onboarding does not stay open after Back removes setup, and Forward r
       );
       window.history[direction]();
       await changed;
-      // Supply the router notification that Next sends to these hooks.
+
       root.render(createElement(Demo));
     });
   };
@@ -270,10 +170,10 @@ test("demo onboarding does not stay open after Back removes setup, and Forward r
   expect(window.location.search).not.toContain("setup=1");
   expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
   await travel("forward");
-  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
+  expect(container.querySelector("h1")?.textContent).toBe("Mulai dengan Fud");
 });
 
-test("required Owner onboarding survives a URL without setup and stays through Gmail after preferences save", async () => {
+test("required Owner onboarding survives a URL without setup and keeps category setup optional", async () => {
   const live = liveData({
     preferences: { ...defaultPreferences, onboarded: false },
     setPreferences: vi.fn(async (input) => {
@@ -284,277 +184,40 @@ test("required Owner onboarding survives a URL without setup and stays through G
   });
   await mount(live, "/?month=2026-10&setup=1");
   await mount(live);
-  expect(container.querySelector("h1")?.textContent).toBe("Atur Fud untukmu");
-  await act(async () => container.querySelector("form")?.requestSubmit());
+  expect(container.querySelector("h1")?.textContent).toBe("Mulai dengan Fud");
+  expect(container.textContent).not.toContain("Kategori pilihanmu");
+  await click(button("Lewati, buka Fud"));
   expect(live.setPreferences).toHaveBeenCalledExactlyOnceWith({
-    bigThresholdMinor: defaultPreferences.bigThresholdMinor,
     groups: defaultPreferences.groups,
   });
-  await mount(live);
-  expect(container.querySelector("h1")?.textContent).toBe("Sambungkan Gmail");
-  await click(button("Lewati, buka Fud"));
-  expect(container.querySelector('nav[aria-label="Navigasi Fud"]')).not.toBeNull();
-});
-
-test("Group sheet cannot leave keyboard focus behind it and restores its opener on Escape", async () => {
-  const live = liveData();
-  await mount(live);
-  await click(button(/Lantern Gate → Maple Court/));
-  await act(async () => root.render(createElement(Nota, { live })));
-  const opener = button("Ubah");
-  opener.focus();
-  await click(opener);
-  const sheet = dialog();
-  expect(document.activeElement).toBe(sheet.querySelector("h2"));
-  const choices = [...sheet.querySelectorAll<HTMLElement>('button, [tabindex="0"]')];
-  const first = choices[0];
-  const last = choices.at(-1)!;
-  last.focus();
-  await act(async () =>
-    last.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })),
-  );
-  expect(document.activeElement).toBe(first);
-  await act(async () =>
-    first.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }),
-    ),
-  );
-  expect(document.activeElement).toBe(last);
-  const background = container.querySelector<HTMLAnchorElement>('a[href="/?month=2026-10"]')!;
-  background.focus();
-  expect(document.activeElement).toBe(last);
-  expect(window.location.pathname).toBe("/payee");
-  await act(async () => {
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
-  expect(document.activeElement).toBe(opener);
-  expect(live.setPayeeGroup).not.toHaveBeenCalled();
-  await click(button("Kembali"));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(window.location.pathname).toBe("/");
-});
-
-test("Group sheet Back preserves Payee and pending saves without forcing another traversal", async () => {
-  const save = Promise.withResolvers<unknown>();
-  const live = liveData({
-    setPayeeGroup: vi.fn(() => save.promise),
-  });
-  const render = () => act(async () => root.render(createElement(Nota, { live })));
-  const traverse = (direction: "back" | "forward") =>
-    act(async () => {
-      window.history[direction]();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  await mount(live);
-  await click(button(/Lantern Gate → Maple Court/));
-  await render();
-  const payeeUrl = window.location.href;
-  await click(button("Ubah"));
-  expect(dialog()).not.toBeNull();
-  await traverse("back");
-  await render();
-  expect(window.location.href).toBe(payeeUrl);
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
-  await click(button("Ubah"));
-  await click(button("Makan & minum", dialog()));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  await render();
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
-  expect(window.location.href).toBe(payeeUrl);
-  await act(async () => save.reject(new Error("fixture write failure")));
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Gagal menyimpan");
-  expect(window.location.href).toBe(payeeUrl);
-  expect(live.setPayeeGroup).toHaveBeenCalledTimes(1);
-  await traverse("back");
-  await render();
-  expect(window.location.pathname).toBe("/");
-  await click(button(/Lantern Gate → Maple Court/));
-  await render();
-  await click(button("Ubah"));
-  window.history.pushState(null, "", "/trends?month=2026-10");
-  await render();
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  });
-  const back = vi.spyOn(window.history, "back");
-  await traverse("back");
-  await render();
-  expect(back).toHaveBeenCalledOnce();
-  expect(window.location.pathname).toBe("/payee");
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
+  expect(container.querySelector('[aria-label="Pengeluaran per hari"]')).not.toBeNull();
 });
 
 test.each([
-  [60_000_000, 40_000_000, "Pengeluaran harian Rp 200.000 di atas kebiasaan sampai 9 Okt."],
-  [20_000_000, 40_000_000, "Pengeluaran harian Rp 200.000 di bawah kebiasaan sampai 9 Okt."],
+  [60_000_000, 40_000_000, "Pengeluaran Rp 200.000 di atas kebiasaan sampai 9 Okt."],
+  [20_000_000, 40_000_000, "Pengeluaran Rp 200.000 di bawah kebiasaan sampai 9 Okt."],
   [40_000_000, null, "Pembanding tersedia setelah ada tiga bulan sebelumnya."],
 ])(
   "Month answers with spending %i against usual %s",
-  async (everydayMinor, normalMinor, answer) => {
+  async (spentMinor, usualSpentMinor, answer) => {
     await mount(
-      liveData({ data: monthData({ everydayMinor, normalMinor }) }),
-      "/?month=2026-10&section=daily",
+      liveData({ data: monthData({ spentMinor, usualSpentMinor }) }),
+      "/?month=2026-10&section=reports",
     );
     expect(paragraphs()).toContain(answer);
   },
 );
 
-test("Groups Usual/Blocks switch persists to storage and the cookie, survives remount, and switches back", async () => {
-  const live = liveData();
-  await mount(live, "/?month=2026-10&section=categories");
-  expect(
-    container.querySelector('[role="radiogroup"][aria-label="Tampilan kategori"]'),
-  ).not.toBeNull();
-  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
-  await click(radio("Blok"));
-  expect(radio("Blok").getAttribute("aria-checked")).toBe("true");
-  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("false");
-  expect(localStorage.getItem("nota.view")).toBe("blocks");
-  expect(document.cookie).toContain("nota.view=blocks");
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await mount(live, "/?month=2026-10&section=categories");
-  expect(radio("Blok").getAttribute("aria-checked")).toBe("true");
-  await click(radio("Kebiasaan"));
-  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
-  expect(localStorage.getItem("nota.view")).toBe("tally");
-  expect(document.cookie).toContain("nota.view=tally");
-});
-
-test("the server paints the cookie's Groups view, and an unknown stored view falls back to Usual", async () => {
-  window.history.replaceState(null, "", "/?month=2026-10&section=categories");
-  const html = await renderSvelte("src/lib/nota/Nota.svelte", {
-    live: liveData(),
-    initialView: "blocks",
-  });
-  expect(html).toMatch(/aria-checked="true"[^>]*>(?:(?!<\/button>).)*Blok/);
-  localStorage.setItem("nota.view", "bogus");
-  await mount(liveData(), "/?month=2026-10&section=categories");
-  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
-  expect(radio("Blok").getAttribute("aria-checked")).toBe("false");
-});
-
-test("arrow keys move the Groups switch and its focus", async () => {
-  await mount(liveData(), "/?month=2026-10&section=categories");
-  expect(radio("Kebiasaan").tabIndex).toBe(0);
-  expect(radio("Blok").tabIndex).toBe(-1);
-  radio("Kebiasaan").focus();
-  await act(async () =>
-    radio("Kebiasaan").dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
-    ),
-  );
-  expect(radio("Blok").getAttribute("aria-checked")).toBe("true");
-  expect(document.activeElement).toBe(radio("Blok"));
-  expect(radio("Blok").tabIndex).toBe(0);
-  await act(async () =>
-    radio("Blok").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })),
-  );
-  expect(radio("Kebiasaan").getAttribute("aria-checked")).toBe("true");
-  expect(document.activeElement).toBe(radio("Kebiasaan"));
-});
-
-test("a refund-only Group keeps its row and its sign in both Groups views", async () => {
-  const data = monthData({
-    spentMinor: 5_000_000,
-    groups: [
-      { group: "food", amountMinor: 10_000_000, count: 2 },
-      { group: "travel", amountMinor: -5_000_000, count: 1 },
-    ],
-    against: [
-      { group: "food", amountMinor: 10_000_000, usualMinor: null },
-      { group: "travel", amountMinor: -5_000_000, usualMinor: null },
-    ],
-  });
-  await mount(liveData({ data }), "/?month=2026-10&section=categories");
-  expect(text(button(/^Perjalanan/))).toContain("−Rp 50.000");
-  await click(radio("Blok"));
-  expect(paragraphs().join(" ")).not.toContain("Bagian dari Rp 50.000 pengeluaran");
-  expect(text(container)).toContain("Bagian dari Rp 100.000 sebelum Rp 50.000 dikembalikan");
-  expect(text(button(/^Perjalanan/))).toContain("+Rp 50 rb");
-});
-
-test("a Big Payment refund reads as money back", async () => {
+test("a refund reads as money back", async () => {
   const [first, second] = monthData().transactions;
   const data = monthData({
-    bigMinor: -200_000_000,
-    transactions: [{ ...first, big: true, direction: "credit", amountMinor: 200_000_000 }, second],
+    transactions: [{ ...first, direction: "credit", amountMinor: 200_000_000 }, second],
   });
   await mount(liveData({ data }), "/?month=2026-10&section=daily");
-  const slip = [...container.querySelectorAll("section")].find(
-    (section) => section.querySelector("h2")?.textContent === "Pembayaran besar",
-  )!;
-  expect(text(slip)).toContain("+ Rp 2.000.000");
-  expect(text(slip)).toContain("pengembalian dana");
-  const heads = [...container.querySelectorAll("span")].filter(
-    (span) => span.textContent === "Pembayaran besar",
-  );
-  for (const head of heads) {
-    const amount = head.closest("div")!.nextElementSibling!;
-    expect(text(amount)).toBe("−Rp 2.000.000");
-    expect(amount.className).not.toMatch(/red/);
-  }
-  expect(heads.length).toBeGreaterThan(0);
-});
-
-test("opening a Payee from a Month row shows its name; Change opens the Group sheet and saves the counterparty", async () => {
-  const data = payeeData();
-  const live = liveData({ usePayee: vi.fn(() => data) });
-  await mount(live);
-  await click(button(/Lantern Gate → Maple Court/));
-  expect(window.location.pathname).toBe("/payee");
-  expect(new URLSearchParams(window.location.search).get("name")).toBe("GRAB");
-  // Next updates these hooks after pushState; rerender supplies that router notification.
-  await act(async () => root.render(createElement(Nota, { live })));
-  expect([...container.querySelectorAll("h1")].map(text)).toContain("Grab");
-  expect(live.usePayee).toHaveBeenCalledWith("GRAB", "2026-10-09");
-  await click(button("Ubah"));
-  const sheet = dialog();
-  expect(text(sheet)).toContain("Grab");
-  expect(text(sheet)).toContain("sepanjang waktu");
-  const titleId = sheet.getAttribute("aria-labelledby");
-  expect(titleId).toBeTruthy();
-  expect(document.getElementById(titleId!)?.textContent).toBe("Grab");
-  for (const { id } of groups) {
-    expect(button(id === "own" ? /^Rekening sendiri/ : groupLabel(id), sheet)).toBeDefined();
-  }
-  await click(button("Makan & minum", sheet));
-  expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith(
-    data.transactions[0].counterparty,
-    "food",
-  );
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  await click(button("Kembali"));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(window.location.pathname).toBe("/");
-});
-
-test("a suggested Group saves the Payee counterparty and closes the sheet", async () => {
-  const data = payeeData();
-  const live = liveData({ usePayee: () => data });
-  await mount(live, "/payee?name=GRAB&month=2026-08");
-  await click(button("Ubah"));
-  await click(button("Transportasi · Saran", dialog()));
-  expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith(
-    data.transactions[0].counterparty,
-    "transport",
-  );
-  expect(document.querySelector('dialog[data-state="open"]')).toBeNull();
+  const refund = container.querySelector("[data-transaction]")!;
+  expect(text(refund)).toContain("+ Rp 2.000.000");
+  expect(text(refund)).toContain("pengembalian dana");
+  expect(text(container)).not.toContain("Pembayaran besar");
 });
 
 test("Payee renders its stats, Jakarta dates, monthly links, trip label, and foreign currency notice", async () => {
@@ -581,7 +244,8 @@ test("Payee renders its stats, Jakarta dates, monthly links, trip label, and for
 
 test("My accounts calls spending Moved and does not count it", async () => {
   await mount(liveData({ usePayee: () => payeeData("own") }), "/payee?name=GRAB");
-  expect(text(container)).toContain("Dipindahkan · tidak dihitung");
+  expect(text(container)).toContain("Rekening sendiri · tidak dihitung");
+  expect(text(container)).toContain("Dipindahkan di Oktober");
   expect(container.querySelector('ul[aria-label="Perpindahan tiap bulan"]')).not.toBeNull();
   expect(container.querySelector('ul[aria-label="Pengeluaran tiap bulan"]')).toBeNull();
 });
@@ -667,91 +331,53 @@ test("Payee reveal resets when the URL selects another Payee", async () => {
   expect([...container.querySelectorAll("h1")].map(text)).toContain("Fictional cafe");
 });
 
-test("Emails lists each Parse Status and leads with the last email and failed count", async () => {
-  const now = Date.parse("2026-10-09T12:00:00+07:00");
-  const fields: Pick<InboundEmail, "subject" | "parse">[] = [
-    {
-      subject: "Fictional payment",
-      parse: { status: "parsed", transactionId: payeeData().transactions[0]._id },
-    },
-    { subject: "Fictional unknown email", parse: { status: "unrecognized" } },
-    {
-      subject: "Fictional unreadable email",
-      parse: { status: "failed", reason: "Fictional missing amount" },
-    },
-  ];
-  const emails: InboundEmail[] = fields.map((email, index) => ({
-    ...email,
-    _id: `fictional-email-${index}` as InboundEmail["_id"],
-    _creationTime: 0,
-    gmailMessageId: `fictional-message-${index}`,
-    from: "Fictional Bank <bank@example.com>",
-    receivedAt: now - 5 * 60_000,
-  }));
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    matches: media === "(min-width: 900px)",
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
-  await mount(liveData({ now, emails, latestEmailAt: now - 5 * 60_000 }), "/emails");
-  expect(paragraphs()).toContain("Email terakhir 5 menit lalu . 1 gagal dibaca.");
-  const rows = [...container.querySelectorAll("li")].map(text);
-  expect(rows).toContain("Fictional payment 5 menit lalu Terbaca · Fictional Bank");
-  expect(rows).toContain(
-    "Fictional unknown email 5 menit lalu Format belum dikenal · Fictional Bank",
-  );
-  expect(rows).toContain(
-    "Fictional unreadable email 5 menit lalu Gagal dibaca · Fictional Bank Fictional missing amount",
-  );
-});
-
 test.each([
-  {
-    amountMinor: 60_000_000,
-    usualMinor: 40_000_000,
-    answer: "Makan & minum mencapai Rp 200.000 di atas kebiasaan.",
-    lead: "Rp 600.000 sampai 9 Okt, biasanya Rp 400.000.",
-  },
-  {
-    amountMinor: 60_000_000,
-    usualMinor: 0,
-    answer: "Makan & minum mencapai Rp 600.000 sampai 9 Okt.",
-    lead: "Biasanya belum ada pengeluaran pada tanggal ini.",
-  },
-  {
-    amountMinor: 20_000_000,
-    usualMinor: 40_000_000,
-    answer: "Semua kategori tidak melebihi kebiasaan sampai 9 Okt.",
-    lead: null,
-  },
-  {
-    amountMinor: 60_000_000,
-    usualMinor: null,
-    answer: "Kategori dengan pembanding tidak melebihi kebiasaan sampai 9 Okt.",
-    lead: null,
-  },
-])("Trends leads with $answer", async ({ amountMinor, usualMinor, answer, lead }) => {
-  const trends: NonNullable<Live["trends"]> = {
-    today: "2026-10-09",
-    months: [
-      {
-        month: "2026-10",
-        spentMinor: amountMinor,
-        everydayMinor: amountMinor,
-        bigMinor: 0,
-        partial: true,
-      },
-    ],
-    groups: [
-      { group: "food", amountMinor, usualMinor, months: [amountMinor] },
-      { group: "transport", amountMinor: 10_000_000, usualMinor: 10_000_000, months: [10_000_000] },
-    ],
-  };
-  await mount(liveData({ trends }), "/trends");
-  expect(paragraphs()).toContain(answer);
-  if (lead) expect(paragraphs()).toContain(lead);
+  "/",
+  "/settings",
+  "/emails",
+  "/?section=categories",
+  "/?month=2026-10",
+  "/trends",
+  "/payee?name=GRAB",
+])("no setup queues or category selectors at %s", async (path) => {
+  await mount(liveData(), path);
+  expect(text(container)).not.toMatch(
+    /Tinjau kategori|Kategori pilihanmu|Sumber struk|Belum dikelompokkan|Kategori otomatis|Email masuk/,
+  );
+  expect(
+    container.querySelector(
+      '[aria-label="Kategori transaksi"],input[type="checkbox"],[data-categories]',
+    ),
+  ).toBeNull();
 });
-
+test("the monthly overview links to each merchant by net spend, keeping refunds and excluding own transfers", async () => {
+  const tx = monthData().transactions[0];
+  const transactions = ["KOPI", "KOPI", "SAVINGS", "USD"].map((counterparty, i) => ({
+    ...tx,
+    trip: undefined,
+    _id: String(i),
+    counterparty,
+    currency: i === 3 ? "USD" : "IDR",
+    direction: i === 0 ? ("debit" as const) : ("credit" as const),
+    amountMinor: i === 0 ? 100000 : 120000,
+    group: i === 2 ? ("own" as const) : null,
+  }));
+  const groups = [
+    { group: "own" as const, amountMinor: -120000, count: 1 },
+    { group: null, amountMinor: -20000, count: 2 },
+  ];
+  await mount(liveData({ data: monthData({ transactions, groups }) }), "/?section=reports");
+  expect(container.querySelectorAll('a[href*="payee?"]')).toHaveLength(0);
+  const categories = [...container.querySelectorAll<HTMLElement>("button[aria-controls]")];
+  expect(categories.map(text)).toEqual(["Belum dikategorikan −Rp 200"]);
+  await click(categories[0]);
+  expect(categories[0].getAttribute("aria-expanded")).toBe("true");
+  const links = container.querySelectorAll('a[href*="payee?"]');
+  expect(links).toHaveLength(1);
+  expect(text(links[0])).toContain("−Rp 200");
+  await click(links[0] as HTMLAnchorElement);
+  expect(window.location.search).toContain("name=KOPI");
+});
 test("AI access starts with reads, saves explicit permission changes, and reports a stale Undo without claiming success", async () => {
   const state = {
     mcpUrl: "https://api.example.com/mcp",
@@ -759,6 +385,7 @@ test("AI access starts with reads, saves explicit permission changes, and report
       {
         consentId: "consent-example",
         clientId: "client-example",
+        allowRules: false,
         access: "read",
         generation: 0,
         createdAt: 0,
@@ -777,20 +404,31 @@ test("AI access starts with reads, saves explicit permission changes, and report
       },
     ],
   };
+  const onUndo = vi.fn();
+  let conflict = true;
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const path = String(input);
     if (path.endsWith("/access")) {
       const body: unknown = JSON.parse(String(init?.body));
-      expect(body).toEqual({ consentId: "consent-example", access: "write" });
+      expect(body).toEqual({
+        consentId: "consent-example",
+        access: "write",
+        generation: 0,
+        allowRules: state.grants[0].access === "write",
+      });
+      state.grants[0].allowRules = state.grants[0].access === "write";
       state.grants[0].access = "write";
       return Response.json({ saved: true });
     }
-    if (path.endsWith("/undo")) return Response.json({ error: "conflict" }, { status: 409 });
+    if (path.endsWith("/undo"))
+      return conflict
+        ? Response.json({ error: "conflict" }, { status: 409 })
+        : Response.json({ saved: true });
     return Response.json(state);
   });
   vi.stubGlobal("fetch", fetch);
   await act(async () => {
-    root.render(createElement(AiControl));
+    root.render(createElement(AiControl, { onUndo }));
   });
   const select = container.querySelector("select");
   expect(select?.value).toBe("read");
@@ -802,11 +440,19 @@ test("AI access starts with reads, saves explicit permission changes, and report
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(select?.value).toBe("write");
+  const rules = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(rules.checked).toBe(false);
+  await act(async () => rules.click());
+  expect(rules.checked).toBe(true);
   await act(async () => button("Batalkan perubahan").click());
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
     "Kategori sudah berubah",
   );
-  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2);
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(3);
+  expect(onUndo).not.toHaveBeenCalled();
+  conflict = false;
+  await click(button("Batalkan perubahan"));
+  expect(onUndo).toHaveBeenCalledOnce();
 });
 
 test("Inbox uses Jakarta payment dates for pages, day headings and reveal links despite import times", async () => {
@@ -829,7 +475,7 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
     [...container.querySelectorAll('[aria-label="Transaksi"] [data-transaction]')].map(
       (row) => row.id,
     );
-  const total = () => text(container.querySelector('[aria-label="Pengeluaran sebulan"]')!);
+  const total = () => text(container.querySelector("[data-month-total]")!);
   const replace = vi.spyOn(window.history, "replaceState");
   await mount(live);
   expect(ids()).toEqual(
@@ -838,14 +484,13 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   expect(
     [...container.querySelectorAll('[aria-label="Transaksi"] h2 span:first-child')].map(text),
   ).toEqual(["27 Oktober 2026"]);
-  expect(container.querySelector('[aria-label="Transaksi"] h2')?.textContent).toContain("20×");
-  expect(text(container.querySelector('[aria-label="Transaksi"] section')!)).toContain(
-    "Subtotal Rp 20.000",
+  expect(text(container.querySelector('[aria-label="Transaksi"] [data-day-total]')!)).toBe(
+    "Rp 22.000",
   );
   expect(text(document.getElementById("nota-entry-44")!)).toContain("27 Okt 2026 · 21:00");
   expect(total()).toBe("Rp 600.000");
-  expect(button("Previous").hasAttribute("disabled")).toBe(true);
-  await click(button("Next"));
+  expect(button("Sebelumnya").hasAttribute("disabled")).toBe(true);
+  await click(button("Berikutnya"));
   await render();
   expect(ids()).toEqual(
     Array.from({ length: 20 }, (_, index) => `nota-entry-${String(24 - index).padStart(2, "0")}`),
@@ -855,7 +500,7 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   ).toEqual(["27 Oktober 2026", "26 Oktober 2026"]);
   expect(text(document.getElementById("nota-entry-23")!)).toContain("27 Okt 2026 · 00:00");
   expect(text(document.getElementById("nota-entry-22")!)).toContain("26 Okt 2026 · 23:00");
-  await click(button("Next"));
+  await click(button("Berikutnya"));
   await render();
   expect(ids()).toEqual([
     "nota-entry-04",
@@ -867,18 +512,14 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   expect(
     [...container.querySelectorAll('[aria-label="Transaksi"] h2 span:first-child')].map(text),
   ).toEqual(["26 Oktober 2026"]);
-  expect(button("Next").hasAttribute("disabled")).toBe(true);
+  expect(button("Berikutnya").hasAttribute("disabled")).toBe(true);
   expect(total()).toBe("Rp 600.000");
 
-  const filter = container.querySelector<HTMLSelectElement>('[aria-label="Kategori transaksi"]')!;
-  await act(async () => {
-    filter.value = "food";
-    filter.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await mount(live, "/?month=2026-10&group=food");
   await render();
   expect(window.location.search).toBe("?month=2026-10&group=food");
   expect(ids()).toHaveLength(20);
-  await click(button("Next"));
+  await click(button("Berikutnya"));
   await render();
   expect(ids()).toEqual(["nota-entry-04", "nota-entry-02", "nota-entry-00"]);
   expect(total()).toBe("Rp 600.000");
@@ -923,67 +564,16 @@ test("Inbox uses Jakarta payment dates for pages, day headings and reveal links 
   expect(replace).toHaveBeenCalled();
   await render();
   expect(ids()).toHaveLength(1);
-  expect(button("Previous").hasAttribute("disabled")).toBe(true);
-  expect(button("Next").hasAttribute("disabled")).toBe(true);
+  expect(container.querySelector('[aria-label="Halaman transaksi"]')).toBeNull();
   await mount(live, "/?month=2026-10&page=9007199254740992&group=unknown");
   expect(ids()).toHaveLength(1);
-  expect(
-    container.querySelector<HTMLSelectElement>('[aria-label="Kategori transaksi"]')?.value,
-  ).toBe("all");
+  expect(container.querySelector('[aria-label="Kategori transaksi"]')).toBeNull();
 });
-
-test("phone destinations retain Inbox selection and scroll while category entry starts at top", async () => {
-  const live = liveData({
-    data: monthData({
-      transactions: Array.from({ length: 45 }, (_, index) => ({
-        ...monthData().transactions[0],
-        counterparty: "GRAB* A-FIXTURE",
-        _id: `nav-${index}`,
-      })),
-      groups: [{ group: "food", amountMinor: 60_000_000, count: 2 }],
-      against: [{ group: "food", amountMinor: 60_000_000, usualMinor: 40_000_000 }],
-    }),
-  });
+test("returning from a merchant or settings preserves the search and scroll position", async () => {
+  const live = liveData();
   const render = () => act(async () => root.render(createElement(Nota, { live })));
-  const link = (name: string) =>
-    [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Navigasi Fud"] a')].find(
-      (item) => text(item) === name,
-    )!;
-  await mount(live, "/?month=2026-10&page=2&q=Grab&group=ungrouped");
   const list = () => container.querySelector('[aria-label="Transaksi"]')!.parentElement!;
-  list().scrollTop = 360;
-  await act(async () => list().dispatchEvent(new Event("scroll")));
-  expect([...container.querySelectorAll('nav[aria-label="Navigasi Fud"] a')].map(text)).toEqual([
-    "Inbox",
-    "Harian",
-    "Kategori",
-    "Rutin",
-    "Tren",
-  ]);
-  for (const name of ["Harian", "Kategori", "Rutin", "Tren", "Inbox"]) {
-    const destination = link(name);
-    expect(destination.href).toContain("page=2&group=ungrouped&q=Grab");
-    const url = window.location.href;
-    const modified = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
-    await act(async () => destination.dispatchEvent(modified));
-    expect(modified.defaultPrevented).toBe(false);
-    window.history.replaceState(null, "", url);
-    await click(destination);
-    await render();
-    expect(link(name).getAttribute("aria-current")).toBe("page");
-    expect(container.querySelector('img[src*="mascot-hug-v1.png"]')).not.toBeNull();
-    expect(container.querySelectorAll("h1")).toHaveLength(1);
-  }
-  expect(list().scrollTop).toBe(360);
-  await click(link("Kategori"));
-  await render();
-  await click(button(/^Makan & minum/));
-  await render();
-  expect(window.location.search).toBe("?month=2026-10&group=food");
-  expect(link("Inbox").getAttribute("aria-current")).toBe("page");
-  expect(list().scrollTop).toBe(0);
 
-  live.data = monthData();
   await mount(live, "/?month=2026-10&q=Grab");
   list().scrollTop = 180;
   await act(async () => list().dispatchEvent(new Event("scroll")));
@@ -995,7 +585,7 @@ test("phone destinations retain Inbox selection and scroll while category entry 
   expect(
     container.querySelector('[aria-label="Transaksi penerima"] h2 a')?.getAttribute("href"),
   ).toContain("q=Grab");
-  await click(button("Kembali"));
+  await click(button("Kembali", container.querySelector('[role="dialog"]')!));
   expect(historyBack).toHaveBeenCalledOnce();
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1029,13 +619,7 @@ test("phone destinations retain Inbox selection and scroll while category entry 
   await click(currentMonth);
   await render();
   expect(list().scrollTop).toBe(0);
-  await click(link("Tren"));
-  await render();
-  await click(link("Inbox"));
-  await render();
-  expect(list().scrollTop).toBe(0);
 });
-
 test("ending a recurring payment updates its total before the response, restores failure and leaves another occurrence visible", async () => {
   const payment = {
     name: "FICTIONAL RENT",
@@ -1096,7 +680,7 @@ test("ending a recurring payment updates its total before the response, restores
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
-test("Rutin retains past-month payments and end confirmation while desktop keeps its rail and full payment-date list", async () => {
+test("Rutin retains past-month payments and desktop shares the same navigation and paged inbox", async () => {
   const payment = {
     name: "FICTIONAL RENT",
     counterparty: "Fictional rent",
@@ -1138,17 +722,643 @@ test("Rutin retains past-month payments and end confirmation while desktop keeps
   await act(() => root.unmount());
   root = createRoot(container);
   await mount(liveData({ data: monthData({ transactions: rows }) }));
-  expect([...container.querySelectorAll('nav[aria-label="Navigasi Fud"] > a')].map(text)).toEqual([
-    "Bulan",
-    "Tren",
-    "Email",
-    "Atur Fud",
-  ]);
+  expect(container.querySelector('nav[aria-label="Navigasi Fud"]')).toBeNull();
   expect(container.querySelectorAll('[aria-label="Transaksi"] [data-transaction]')).toHaveLength(
-    25,
+    20,
   );
-  expect(container.querySelector('[aria-label="Halaman transaksi"]')).toBeNull();
-  expect(text(container.querySelector('[aria-label="Transaksi"] h2')!)).toContain("2 Okt");
+  expect(container.querySelector('[aria-label="Halaman transaksi"]')).not.toBeNull();
+  expect(text(container.querySelector('[aria-label="Transaksi"] h2')!)).toContain("2 Oktober");
+  await click(button("Berikutnya"));
+  expect(container.querySelectorAll('[aria-label="Transaksi"] [data-transaction]')).toHaveLength(5);
   await mount(liveData(), "/emails");
-  expect(container.querySelector("h1")?.textContent).toBe("Email");
+  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
+});
+
+test("home opens on today, searches by name and keeps the month total independent", async () => {
+  const tx = monthData().transactions[0];
+  const transactions = [9, 8, 7, 6].map((day) => ({
+    ...tx,
+    _id: String(day),
+    amountMinor: 100_000 * day,
+    direction: day === 8 ? ("credit" as const) : ("debit" as const),
+    occurredAt: Date.parse(`2026-10-0${day}T10:00:00+07:00`),
+  }));
+  const live = liveData({
+    data: monthData({ ...summarizeMonth(transactions, new Map(), "2026-10", 9) }),
+  });
+  await mount(live, "/");
+  const hero = () => text(container.querySelector('[aria-label="Pengeluaran per hari"] strong')!);
+  const rows = () => [...container.querySelectorAll("[data-transaction]")].map((row) => row.id);
+  expect(hero()).toBe("Rp 9.000");
+  expect(rows()).toEqual(["nota-9", "nota-8", "nota-7"]);
+  expect(container.querySelector('[role="slider"]')).toBeNull();
+  await enter('input[type="search"]', "GRAB");
+  expect(text(container)).toContain("Rp 14.000 dari 4 transaksi");
+  expect(text(container)).toContain("pengembalian dana");
+  expect(hero()).toBe("Rp 9.000");
+  expect(rows()).toEqual(["nota-9", "nota-8", "nota-7", "nota-6"]);
+  expect(text(container.querySelector("[data-month-total]")!)).toBe("Rp 14.000");
+  await enter('input[type="search"]', "kemarin habis berapa?");
+  expect(text(container)).toContain("Tidak ada transaksi yang cocok.");
+  await click(button("Kembali ke riwayat"));
+  await click(container.querySelector<HTMLAnchorElement>('a[href="/?month=2026-10"]')!);
+  expect(rows()).toEqual(["nota-9", "nota-8", "nota-7", "nota-6"]);
+});
+test("past dashboard shows the month without offering current questions", async () => {
+  await mount(liveData({ month: "2026-09" }), "/?month=2026-09&section=daily");
+  expect(container.querySelector('[aria-label="Pengeluaran per hari"]')).toBeNull();
+  expect(text(container)).toContain("September 2026");
+  expect(text(container)).toContain("Rp 600.000");
+  expect(container.querySelector("input[type=search]")).toBeNull();
+});
+test("several incoming transactions share one notification with a working reveal", async () => {
+  const live = liveData();
+  live.unseen = new Set(live.data!.transactions.map((row) => row._id));
+  await mount(live, "/");
+  const notices = container.querySelector('[aria-label="Notifikasi"]')!;
+  expect(text(notices)).toContain("2 transaksi baru");
+  await click(button("Lihat", notices));
+  expect(text(notices)).toBe("");
+  expect(container.querySelector('input[type="search"]')).not.toBeNull();
+});
+
+const askResult = {
+  answer: "Sejauh ini Rp 100.",
+  evidence: [
+    {
+      kind: "query" as const,
+      period: { from: "2026-10-01", to: "2026-10-09", partial: true },
+      rows: [{ merchant: "GRAB", spent: 100, count: 2, spent_delta_pct: -12.5 }],
+      total: { spent: 100, count: 2 },
+      more: 0,
+    },
+    { kind: "calc" as const, expr: "round(100/3,1)", result: 33.3 },
+  ],
+  proposals: [],
+  changes: [],
+};
+const submit = () =>
+  act(() =>
+    container
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+
+test("typing filters by name without parsing, and nothing is sent until Enter", async () => {
+  const send = vi.fn().mockResolvedValue(askResult);
+  await mount(liveData({ ask: { mode: "supervised", send } }), "/");
+  await enter('input[type="search"]', "berapa habis di Grab?");
+  expect(text(container)).toContain("Tidak ada transaksi yang cocok.");
+  await enter('input[type="search"]', "grab");
+  expect(text(container)).toContain("dari 2 transaksi");
+  expect(window.location.search).toBe("");
+  expect(send).not.toHaveBeenCalled();
+  expect(text(container)).not.toContain("Kirim ke DeepSeek");
+});
+
+test("Enter sends one question, shows the loading state, then the answer and its working", async () => {
+  const pending = Promise.withResolvers<typeof askResult>();
+  const send = vi.fn().mockReturnValue(pending.promise);
+  await mount(liveData({ ask: { mode: "supervised", send } }), "/");
+  await enter('input[type="search"]', "grab");
+  await submit();
+  expect(send).toHaveBeenCalledExactlyOnceWith("grab");
+  expect(text(container)).toContain("Mencari jawaban…");
+  expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
+  expect(container.querySelector<HTMLInputElement>('input[type="search"]')!.disabled).toBe(true);
+  await act(async () => pending.resolve(askResult));
+  expect(text(container)).toContain("Sejauh ini Rp 100.");
+  const working = container.querySelector("details")!;
+  expect(text(working)).toContain("1 Okt – 9 Okt · sampai hari ini");
+  const table = [...working.querySelectorAll("tr")].map((tr) =>
+    [...tr.children].map((cell) => text(cell)),
+  );
+  expect(table).toEqual([
+    ["Penerima", "Pengeluaran", "Jumlah", "Pengeluaran selisih %"],
+    ["GRAB", "Rp 100", "2", "−12,5%"],
+    ["Total", "Rp 100", "2", "–"],
+  ]);
+  expect(text(working)).toContain("round(100/3,1) = 33,3");
+  expect(window.location.search).toBe("");
+  await click(button("Kembali ke hasil pencarian"));
+  expect(text(container)).toContain("dari 2 transaksi");
+});
+
+test("with access off, Enter points to the setting and sends nothing", async () => {
+  const send = vi.fn();
+  await mount(liveData({ ask: { mode: "off", send } }), "/");
+  await enter('input[type="search"]', "grab");
+  await submit();
+  expect(send).not.toHaveBeenCalled();
+  const link = container.querySelector<HTMLAnchorElement>('.note a[href*="/settings"]')!;
+  expect(text(link)).toBe("Pengaturan");
+  expect(text(container)).toContain("Izinkan DeepSeek di Pengaturan");
+  expect(text(container)).toContain("dari 2 transaksi");
+  await mount(liveData(), "/");
+  await enter('input[type="search"]', "grab");
+  await submit();
+  expect(container.querySelector(".note a")).toBeNull();
+  expect(container.querySelector('button[aria-label="Tanya Fud"]')).toBeNull();
+});
+
+test("a call limit and a failure each say so and keep the search", async () => {
+  const { CallLimitError } = await import("../app/data");
+  const send = vi
+    .fn()
+    .mockRejectedValueOnce(new CallLimitError())
+    .mockRejectedValueOnce(new Error("x"));
+  await mount(liveData({ ask: { mode: "full", send } }), "/");
+  await enter('input[type="search"]', "grab");
+  await submit();
+  expect(text(container)).toContain("Batas AI tercapai.");
+  expect(text(container)).toContain("dari 2 transaksi");
+  await submit();
+  expect(text(container)).toContain("Fud belum bisa menjawab. Coba lagi.");
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+});
+
+test("a proposal waits for Setujui and then saves through the Correction path", async () => {
+  const proposal = {
+    payee: "STUDIO Ω",
+    from: null,
+    to: "entertainment" as const,
+    affectedCount: 2,
+  };
+  const send = vi.fn().mockResolvedValue({ ...askResult, proposals: [proposal] });
+  const live = liveData({
+    ask: { mode: "supervised", send },
+    setPayeeGroup: vi.fn(async () => "batch-1"),
+    undoCorrection: vi.fn(async () => {}),
+  });
+  await mount(live, "/");
+  await enter('input[type="search"]', "ubah studio jadi hiburan");
+  await submit();
+  expect(text(container)).toContain(
+    "Studio Ω Belum dikategorikan → Hiburan 2 transaksi, lama dan baru",
+  );
+  expect(live.setPayeeGroup).not.toHaveBeenCalled();
+  await click(button("Setujui"));
+  expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith("STUDIO Ω", "entertainment");
+  expect(container.querySelector("button:not([disabled])")).not.toBeNull();
+  expect(text(container)).not.toContain("Setujui");
+  await click(button("Batalkan koreksi"));
+  expect(live.undoCorrection).toHaveBeenCalledExactlyOnceWith("batch-1");
+});
+
+test("a change saved in full mode offers Undo", async () => {
+  const change = {
+    payee: "STUDIO Ω",
+    from: "food" as const,
+    to: "entertainment" as const,
+    id: "batch-9",
+  };
+  const send = vi.fn().mockResolvedValue({ ...askResult, changes: [change] });
+  const undo = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValueOnce(undefined);
+  await mount(liveData({ ask: { mode: "full", send }, undoCorrection: undo }), "/");
+  await enter('input[type="search"]', "studio");
+  await submit();
+  expect(text(container)).toContain("Studio Ω Makan & minum → Hiburan Tersimpan");
+  await click(button("Batalkan"));
+  expect(text(container)).toContain("Belum dibatalkan.");
+  await click(button("Batalkan"));
+  expect(undo).toHaveBeenCalledTimes(2);
+  expect(undo).toHaveBeenLastCalledWith("batch-9");
+  expect(text(container)).toContain("Dibatalkan");
+  expect(text(container)).not.toContain("Batalkan");
+});
+
+test("a busy day links to all transactions and explains exclusions", async () => {
+  const tx = monthData().transactions[0];
+  const transactions = Array.from({ length: 9 }, (_, i) => ({
+    ...tx,
+    _id: String(i),
+    counterparty: "Cafe " + i,
+    occurredAt: Date.parse("2026-10-09T10:00:00+07:00") - i * 60000,
+    group: i === 0 ? ("own" as const) : ("food" as const),
+    currency: i === 1 ? "USD" : "IDR",
+  }));
+  await mount(liveData({ data: monthData({ transactions }) }), "/");
+  const rows = () => [...container.querySelectorAll("[data-transaction]")].map((row) => row.id);
+  expect(rows()).toHaveLength(6);
+  await click(container.querySelector<HTMLAnchorElement>('a[href="/?month=2026-10"]')!);
+  expect(rows()).toHaveLength(9);
+  expect(text(container)).toContain("USD, tidak dihitung");
+  expect(text(container)).toMatch(/Rekening sendiri · .* · tidak dihitung/);
+});
+
+test("local questions stay within loaded history and filtered totals clear in one tap", async () => {
+  const live = liveData();
+  await mount(live, "/?section=ask");
+  expect(text(container)).not.toContain("7 hari terakhir");
+  expect(text(container)).toContain("Kemarin habis berapa?");
+  await mount(live, "/?month=2026-10&q=impossible&group=own");
+  expect(text(container)).toContain("0 transaksi");
+  await click(button("Hapus filter"));
+  expect(window.location.search).toBe("?month=2026-10");
+  expect(container.querySelectorAll("[data-transaction]")).toHaveLength(2);
+});
+
+test("a past month link cannot answer questions about today with old data", async () => {
+  await mount(liveData({ month: "2026-09" }), "/?month=2026-09&section=ask");
+  expect(container.querySelector('[data-screen="reports"]')).not.toBeNull();
+  expect(text(container)).not.toContain("Kemarin habis berapa?");
+});
+
+test("the rows behind a local answer exclude own transfers and foreign refunds", async () => {
+  const tx = monthData().transactions[0];
+  const transactions = [
+    { ...tx, _id: "own", group: "own" as const },
+    { ...tx, _id: "usd", currency: "USD" },
+    { ...tx, _id: "refund", group: "food" as const },
+  ].map((row) => ({ ...row, direction: "credit" as const }));
+  const ask = vi.fn();
+  await mount(
+    liveData({ data: monthData({ transactions }), ask: { mode: "supervised", send: ask } }),
+    "/?section=ask",
+  );
+  await click(button("Ada pengembalian dana?"));
+
+  expect(container.querySelector("[data-transaction]")?.id).toBe("nota-refund");
+  await click(button("Ada pengembalian dana?"));
+  expect(container.querySelector("[data-transaction]")).toBeNull();
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("quick questions keep their place, preserve a draft, and expand one local answer at a time", async () => {
+  const ask = vi.fn();
+  await mount(liveData({ ask: { mode: "supervised", send: ask } }), "/?section=ask");
+  const field = container.querySelector<HTMLInputElement>("input[type=search]")!;
+  await enter("input[type=search]", "Kopi Lantern");
+  const first = button("Bulan ini lebih boros?");
+  const next = button("Kemarin habis berapa?");
+  await click(first);
+  expect(first.getAttribute("aria-expanded")).toBe("true");
+  expect(document.getElementById(first.getAttribute("aria-controls")!)?.textContent).toContain(
+    "Rp",
+  );
+  expect(button("Kemarin habis berapa?")).toBe(next);
+  await click(next);
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  expect(next.getAttribute("aria-expanded")).toBe("true");
+  const panel = (id: string) => document.getElementById(id)!;
+  expect(
+    panel(next.getAttribute("aria-controls")!).querySelectorAll('[role="status"]'),
+  ).toHaveLength(1);
+  expect(panel(first.getAttribute("aria-controls")!).querySelector('[role="status"]')).toBeNull();
+  expect(field.value).toBe("Kopi Lantern");
+  await click(next);
+  expect(panel(next.getAttribute("aria-controls")!).querySelector('[role="status"]')).toBeNull();
+  expect(field.value).toBe("Kopi Lantern");
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("home opens questions in place without losing the timeline or duplicating transaction anchors", async () => {
+  const live = liveData();
+  await mount(live, "/");
+  const timeline = container.querySelector('[aria-label="Transaksi"]')!;
+  const trigger = button("Contoh pertanyaan");
+  await click(trigger);
+  const prompt = button("Hari termahal?");
+  await click(prompt);
+  expect(window.location.search).toBe("");
+  expect(timeline.isConnected).toBe(true);
+  const ids = [...container.querySelectorAll("[id]")].map((el) => el.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  await act(() =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
+  );
+  expect(document.activeElement).toBe(prompt);
+  await act(() =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
+  );
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(timeline.isConnected).toBe(true);
+});
+
+test("a merchant suggestion requires explicit sharing and a separate save", async () => {
+  const suggestCategory = vi.fn().mockResolvedValue("transport");
+  const live = liveData({ suggestCategory });
+  await mount(live, "/payee?name=GRAB&month=2026-10");
+  await choose();
+  expect(suggestCategory).not.toHaveBeenCalled();
+  expect(text(container)).toContain("nama “GRAB”");
+  await click(button("Minta saran JeV"));
+  expect(suggestCategory).toHaveBeenCalledExactlyOnceWith("GRAB");
+  expect(text(container)).toContain("sebagai Transportasi");
+  expect(container.querySelector("[aria-pressed='true']")?.textContent).toBe("Transportasi");
+  expect(live.setPayeeGroup).not.toHaveBeenCalled();
+  await click(button("Simpan"));
+  expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith(payeeData().counterparty, "transport");
+});
+
+test("merchant recognition discloses the automatic scope and requires a versioned opt-in", async () => {
+  const merchants = { available: true, enabled: false, generation: 0 };
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (String(input).endsWith("/ai/merchants")) {
+        writes.push(JSON.parse(String(init?.body)));
+        merchants.enabled = !merchants.enabled;
+        merchants.generation++;
+        return Response.json({ saved: true });
+      }
+      return Response.json({ merchants, mcpUrl: null, grants: [], batches: [] });
+    }),
+  );
+  await act(async () => root.render(createElement(AiControl, {})));
+  expect(text(container)).toContain("JeV melalui Sumopod");
+  expect(text(container)).toContain("100 pembayaran");
+  const toggle = container.querySelector<HTMLInputElement>(
+    '[aria-describedby="merchant-sharing"]',
+  )!;
+  expect(toggle.checked).toBe(false);
+  expect(writes).toHaveLength(0);
+  await click(toggle);
+  expect(toggle.checked).toBe(true);
+  await click(toggle);
+  expect(writes).toEqual([
+    { generation: 0, sharePublicBrands: true },
+    { generation: 1, sharePublicBrands: false },
+  ]);
+});
+test("Tanya Fud asks once for DeepSeek and a mode, each with its consequence", async () => {
+  const ask = { available: true, mode: "off", generation: 0 };
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (String(input).endsWith("/ai/ask-access")) {
+        const body = JSON.parse(String(init?.body));
+        writes.push(body);
+        ask.mode = body.mode;
+        ask.generation++;
+        return Response.json({ saved: true });
+      }
+      return Response.json({ ask, mcpUrl: null, grants: [], batches: [] });
+    }),
+  );
+  const onUndo = vi.fn();
+  await act(async () => root.render(createElement(AiControl, { onUndo })));
+  expect(text(container)).toContain(
+    "DeepSeek melalui Sumopod menerima pertanyaanmu dan hasil query: nama penerima, kategori, tanggal, dan nominal transaksi.",
+  );
+  expect(container.querySelector('input[type="radio"]')).toBeNull();
+  const toggle = container.querySelector<HTMLInputElement>('[aria-describedby="ask-sharing"]')!;
+  expect(toggle.checked).toBe(false);
+  expect(writes).toHaveLength(0);
+  await click(toggle);
+  expect(writes).toEqual([{ generation: 0, mode: "supervised" }]);
+  expect(onUndo).toHaveBeenCalledOnce();
+  const modes = [...container.querySelectorAll<HTMLInputElement>('input[name="ask-mode"]')];
+  expect(modes.map((mode) => [mode.value, mode.checked])).toEqual([
+    ["supervised", true],
+    ["full", false],
+  ]);
+  expect(text(container)).toContain(
+    "Fud mengusulkan kategori baru. Kamu menyetujui tiap perubahan.",
+  );
+  expect(text(container)).toContain(
+    "Fud langsung menyimpan perubahan kategori. Kamu bisa membatalkannya.",
+  );
+  await click(modes[1]);
+  expect(writes.at(-1)).toEqual({ generation: 1, mode: "full" });
+  await click(container.querySelector<HTMLInputElement>('[aria-describedby="ask-sharing"]')!);
+  expect(writes.at(-1)).toEqual({ generation: 2, mode: "off" });
+  ask.available = false;
+  await click(button("Muat ulang akses AI"));
+  expect(container.querySelector('[aria-describedby="ask-sharing"]')).toBeNull();
+});
+test("personal rules can be restored without any active AI connection", async () => {
+  const defaults = {
+    usualIdr: 1000,
+    usualPercent: 3,
+    aboveIdr: 50000,
+    abovePercent: 10,
+    alertIdr: 250000,
+    alertPercent: 50,
+  };
+  const state = {
+    mcpUrl: null,
+    grants: [],
+    batches: [],
+    policy: { revision: 7, rules: { ...defaults, alertPercent: 80 } },
+  };
+  const onUndo = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (String(input).endsWith("reset-rules")) {
+        expect(JSON.parse(String(init?.body))).toEqual({ expectedRevision: 7 });
+        state.policy.rules = defaults;
+        return Response.json({ saved: true });
+      }
+      return Response.json(state);
+    }),
+  );
+  await act(async () => root.render(createElement(AiControl, { onUndo })));
+  expect(text(container)).toContain("80%");
+  await click(button("Kembalikan batas awal"));
+  expect(onUndo).toHaveBeenCalledOnce();
+  expect(text(container)).not.toContain("Batas pengeluaran pribadi");
+});
+
+test("home exposes the month amount as the link name and spells out meaningful overspending", async () => {
+  await mount(liveData(), "/");
+  const link = container.querySelector("[data-month-total]")?.closest("a");
+  expect(link?.hasAttribute("aria-label")).toBe(false);
+  expect(text(link!)).toBe(
+    "Oktober sampai hari ini Rp 200.000 di atas biasanya Rp 600.000 biasanya Rp 400.000",
+  );
+  expect(link?.querySelector("[data-level]")).not.toBeNull();
+  await mount(liveData({ data: monthData({ usualSpentMinor: 59_000_000 }) }), "/");
+  expect(text(container)).toContain("Rp 10.000 di atas biasanya");
+  await mount(liveData({ data: monthData({ usualSpentMinor: 60_000_000 }) }), "/");
+  expect(text(container)).toContain("Sama dengan biasanya");
+  await mount(liveData({ data: monthData({ usualSpentMinor: null }) }), "/");
+  const bare = container.querySelector("[data-month-total]")!.closest("a")!;
+  expect(text(bare)).toBe("Oktober sampai hari ini Rp 600.000");
+  expect(bare.querySelector(".pace")).toBeNull();
+});
+
+test("home shows sync freshness only with a Gmail connection", async () => {
+  const status = (lastImportedAt: number | null) => ({
+    configured: true,
+    connection: {
+      emailAddress: "owner@example.com",
+      sources: ["receipts" as const],
+      days: 30 as const,
+      lastImportedAt,
+      status: "idle" as const,
+      error: null,
+    },
+  });
+  const gmail = (value: ReturnType<typeof status> | null) => ({
+    status: value,
+    connect: vi.fn(),
+    setReceiptAi: vi.fn(),
+    import: vi.fn(),
+    disconnect: vi.fn(),
+  });
+  const live = liveData();
+  await mount({ ...live, gmail: gmail(status(live.now - 3 * 60_000)) }, "/");
+  expect(text(container)).toContain("Diperbarui 3 menit lalu");
+  await mount({ ...live, gmail: gmail(status(null)) }, "/");
+  expect(text(container)).not.toContain("Diperbarui");
+  await mount(live, "/");
+  expect(text(container)).not.toContain("Diperbarui");
+});
+
+test("correction undo stays inside the Payee dialog, handles failures, and retries the saved batch", async () => {
+  const undoCorrection = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("private"))
+    .mockResolvedValue(undefined);
+  const live = liveData({ setPayeeGroup: vi.fn().mockResolvedValue("saved-id"), undoCorrection });
+  await mount(live, "/payee?name=GRAB&month=2026-10");
+  await choose("Transportasi");
+  await click(button("Simpan"));
+  const panel = container.querySelector('[role="dialog"]')!;
+  await click(button("Batalkan koreksi", panel));
+  expect(undoCorrection).toHaveBeenCalledExactlyOnceWith("saved-id");
+  expect(text(panel)).toContain("belum dibatalkan");
+  expect(text(panel)).not.toContain("private");
+  await click(button("Batalkan koreksi", panel));
+  expect(undoCorrection).toHaveBeenCalledTimes(2);
+  expect(text(panel)).not.toContain("Batalkan koreksi");
+});
+
+test.each([
+  ["Rekening sendiri", "own"],
+  ["Orang lain", "people"],
+])(
+  "the latest large transfer asks once and supports immediate undo for %s",
+  async (label, group) => {
+    const transfer = {
+      ...monthData().transactions[0],
+      direction: "debit" as const,
+      amountMinor: 25_000_000,
+      trip: undefined,
+      bankTransfer: true as const,
+      counterparty: "JAMIE SAMPLE",
+      group: null,
+    };
+    const data = monthData({
+      transactions: [transfer, { ...transfer, _id: "other", counterparty: "OTHER PERSON" }],
+    });
+    const live = liveData({
+      data,
+      setPayeeGroup: vi.fn().mockResolvedValue("transfer-id"),
+      undoCorrection: vi.fn(),
+    });
+    await mount(live, "/");
+    expect(text(container)).toContain("Transfer Rp 250.000 ke Jamie Sample");
+    expect(text(container)).toContain("transaksi lama dan baru");
+    expect(live.setPayeeGroup).not.toHaveBeenCalled();
+    await click(button(label));
+    expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith("JAMIE SAMPLE", group, true);
+    expect(text(container)).not.toContain("itu ke rekeningmu?");
+    await click(button("Batalkan koreksi"));
+    expect(live.undoCorrection).toHaveBeenCalledExactlyOnceWith("transfer-id");
+    expect(text(container)).toContain("Transfer Rp 250.000 ke Jamie Sample");
+  },
+);
+
+test("home skips old months, credits, purchases, foreign, small, and resolved transfers", async () => {
+  const t = {
+    ...monthData().transactions[0],
+    direction: "debit" as const,
+    amountMinor: 25_000_000,
+    bankTransfer: true as const,
+    counterparty: "JAMIE SAMPLE",
+    group: null,
+  };
+  await mount(
+    liveData({
+      data: monthData({
+        transactions: [
+          { ...t, bankTransfer: undefined },
+          { ...t, direction: "credit" as const },
+          { ...t, currency: "USD" },
+          { ...t, amountMinor: 24_999_999 },
+          { ...t, group: "people" as const },
+          { ...t, group: "own" as const },
+        ].map((row, i) => ({ ...row, _id: String(i) })),
+      }),
+    }),
+    "/",
+  );
+  expect(text(container)).not.toContain("itu ke rekeningmu?");
+  await mount(
+    liveData({ month: "2026-09", data: monthData({ transactions: [t] }) }),
+    "/?section=daily&month=2026-09",
+  );
+  expect(text(container)).not.toContain("itu ke rekeningmu?");
+});
+
+test("an Owner can see the AI rule change in Jakarta time and undo after revocation", async () => {
+  const rules = { ...defaultPolicy, alertPercent: 80 };
+  const state = {
+    mcpUrl: null,
+    grants: [],
+    batches: [],
+    policy: { revision: 1, rules },
+    policyHistory: [
+      {
+        revision: 1,
+        action: "set",
+        consentId: "prior",
+        createdAt: Date.parse("2026-10-01T18:00:00Z"),
+        rules,
+        previous: defaultPolicy,
+      },
+    ],
+  };
+  const onUndo = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (String(input).endsWith("undo-rules")) {
+        expect(JSON.parse(String(init?.body))).toEqual({ expectedRevision: 1 });
+        return Response.json({ saved: true });
+      }
+      return Response.json(state);
+    }),
+  );
+  await act(async () => root.render(createElement(AiControl, { onUndo })));
+  expect(text(container)).toContain("Diubah oleh AI");
+  expect(text(container)).toMatch(/2 Okt 2026.*01[.:]00 WIB/);
+  expect(text(container)).toMatch(/50% · Rp 250.000 → 80%/);
+  await click(button("Batalkan perubahan batas"));
+  expect(onUndo).toHaveBeenCalledOnce();
+});
+
+test("an incoming transfer has a positive amount and never offers to classify a sender as a merchant", async () => {
+  const row = {
+    ...payeeData().transactions[0],
+    incoming: true as const,
+    direction: "credit" as const,
+    amountMinor: 5000000,
+    trip: undefined,
+    counterparty: "Sample Sender",
+  };
+  const live = liveData({
+    data: monthData({ transactions: [row], spentMinor: 0 }),
+    usePayee: () => ({
+      ...payeeData(),
+      transactions: [row],
+      counterparty: row.counterparty,
+      count: 1,
+    }),
+    suggestCategory: vi.fn(),
+  });
+  await mount(live, "/");
+  const item = container.querySelector("[data-transaction]")!;
+  expect(text(item)).toContain("uang masuk");
+  expect(text(item)).not.toContain("pengembalian dana");
+  await mount(live, "/payee?name=SAMPLE%20SENDER");
+  const panel = container.querySelector('[role="dialog"]')!;
+  expect(text(panel)).toContain("Masuk di Oktober Rp 50.000");
+  expect(text(panel)).not.toMatch(/Ubah|Rata-rata pembayaran|Pengeluaran tiap bulan/);
 });

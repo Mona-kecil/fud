@@ -1,3 +1,4 @@
+import { receiptSubject } from "./receipt";
 import { appleSubjects } from "./apple";
 import { bcaSubjects } from "./bca";
 import { grabSubject } from "./grab";
@@ -25,12 +26,24 @@ export const emailSources = [
   },
 ] as const;
 
-export type EmailSourceId = (typeof emailSources)[number]["id"];
+export const allSourceIds = [...emailSources.map((source) => source.id), "receipts" as const];
+export type EmailSourceId = (typeof allSourceIds)[number];
+
+// An exact specialist subject must never bypass its sender or forwarded-mail checks.
+export function generalSubject(subject: string) {
+  return (
+    receiptSubject(subject) &&
+    !emailSources.some((source) =>
+      source.subjects.some((allowed) => allowed.toLowerCase() === subject.trim().toLowerCase()),
+    )
+  );
+}
 export type GmailSettings = { sources: EmailSourceId[]; days: 30 | 90 | 365 };
 export type GmailDisconnectResult = { disconnected: true; revoked: boolean };
 export type GmailStatus = {
   configured: boolean;
   connection: null | {
+    receiptAi?: { revision: string; enabled: boolean; available: boolean };
     emailAddress: string;
     sources: EmailSourceId[];
     days: GmailSettings["days"];
@@ -41,7 +54,7 @@ export type GmailStatus = {
 };
 
 function isEmailSourceId(value: unknown): value is EmailSourceId {
-  return typeof value === "string" && emailSources.some(({ id }) => id === value);
+  return typeof value === "string" && allSourceIds.some((id) => id === value);
 }
 
 export function readGmailSettings(value: unknown): GmailSettings | null {
@@ -52,7 +65,7 @@ export function readGmailSettings(value: unknown): GmailSettings | null {
   if (
     !Array.isArray(sources) ||
     sources.length === 0 ||
-    sources.length > emailSources.length ||
+    sources.length > allSourceIds.length ||
     !sources.every(isEmailSourceId) ||
     new Set(sources).size !== sources.length ||
     (days !== 30 && days !== 90 && days !== 365)

@@ -1,3 +1,5 @@
+import type { SpendingPolicy } from "../domain/spendingPolicy";
+import type { GroupSuggestion } from "../domain/groupSuggestion";
 import type { GroupId } from "../domain/groups";
 import type { GrabTrip } from "../domain/grab";
 import { merchantName, payeeKey } from "../domain/payee";
@@ -59,8 +61,9 @@ export type MonthTransaction = {
   currency: string;
   direction: "debit" | "credit";
   group: GroupId | null;
-  big: boolean;
   trip?: GrabTrip;
+  bankTransfer?: true;
+  incoming?: true;
 };
 
 export function transactionName(transaction: MonthTransaction): string {
@@ -70,10 +73,10 @@ export function transactionName(transaction: MonthTransaction): string {
 }
 export type MonthData = {
   spentMinor: number;
-  everydayMinor: number;
-  bigMinor: number;
-  normalMinor: number | null;
-  pace: { everydayMinor: number[]; normalMinor: number[] | null };
+  // Snapshots saved before total-spending comparisons have no total history.
+  rules?: SpendingPolicy;
+  spentPace?: { amounts: number[]; usual: number[] | null };
+  usualSpentMinor?: number | null;
   repeating: RepeatingPayment[];
   groups: { group: GroupId | null; amountMinor: number; count: number }[];
   transactions: MonthTransaction[];
@@ -82,8 +85,7 @@ export type MonthData = {
   suggestions: GroupSuggestion[];
   against: Against[];
 };
-export type Against = { group: GroupId | null; amountMinor: number; usualMinor: number | null };
-export type GroupSuggestion = { name: string; group: GroupId };
+type Against = { group: GroupId | null; amountMinor: number; usualMinor: number | null };
 export type TrendsData = ReturnType<typeof summarizeTrends>;
 
 export function projectMonth(
@@ -91,7 +93,6 @@ export function projectMonth(
   changes: ReadonlyMap<string, GroupId | null>,
   month: string,
   today: string,
-  bigThresholdMinor: number,
 ): MonthData {
   const payees = new Map<string, GroupId>();
   for (const transaction of data.transactions) {
@@ -107,7 +108,6 @@ export function projectMonth(
     payees,
     month,
     month === today.slice(0, 7) ? Number(today.slice(8, 10)) : undefined,
-    bigThresholdMinor,
   );
   const byId = new Map(summary.transactions.map((transaction) => [transaction._id, transaction]));
   return {
@@ -181,6 +181,7 @@ export type Payee = {
 export function payeesFor(transactions: MonthTransaction[]) {
   const payees = new Map<string, Payee>();
   for (const transaction of transactions) {
+    if (transaction.incoming) continue;
     const name = payeeKey(transaction.counterparty);
     const payee = payees.get(name) ?? {
       name,
@@ -207,73 +208,8 @@ export function payeesFor(transactions: MonthTransaction[]) {
 }
 
 export type GroupSave = {
+  transfer?: true;
   name: string;
   counterparty: string;
   group: GroupId | null;
-  request: number;
 };
-export type SheetState = {
-  open: boolean;
-  hadFailure: boolean;
-  payees: Payee[];
-  index: number;
-  remove: boolean;
-  pending: GroupSave[];
-  errors: GroupSave[];
-  latest: Record<string, number>;
-  requests: number[];
-};
-export type SheetAction =
-  | { type: "open"; payees: Payee[]; remove: boolean }
-  | { type: "close" }
-  | { type: "save"; save: GroupSave; advance: boolean }
-  | { type: "settled"; request: number; failed: boolean };
-
-export const emptySheet: SheetState = {
-  open: false,
-  hadFailure: false,
-  payees: [],
-  index: 0,
-  remove: false,
-  pending: [],
-  errors: [],
-  latest: {},
-  requests: [],
-};
-
-export function sheetReducer(state: SheetState, action: SheetAction): SheetState {
-  if (action.type === "open")
-    return {
-      ...state,
-      open: true,
-      hadFailure: false,
-      payees: action.payees,
-      index: 0,
-      remove: action.remove,
-      requests: [],
-    };
-  if (action.type === "close") return { ...state, open: false };
-  if (action.type === "save")
-    return {
-      ...state,
-      open:
-        state.open && !(action.advance && (state.remove || state.index + 1 >= state.payees.length)),
-      index: state.index + (action.advance && !state.remove ? 1 : 0),
-      pending: [...state.pending, action.save],
-      errors: state.errors.filter(({ name }) => name !== action.save.name),
-      latest: { ...state.latest, [action.save.name]: action.save.request },
-      requests: state.open ? [...state.requests, action.save.request] : state.requests,
-    };
-  const save = state.pending.find(({ request }) => request === action.request);
-  const superseded = save && state.latest[save.name] > save.request;
-  const pending = state.pending.filter(({ request }) => request !== action.request);
-  const errors = action.failed && save && !superseded ? [...state.errors, save] : state.errors;
-  return {
-    ...state,
-    hadFailure:
-      state.hadFailure ||
-      Boolean(action.failed && save && !superseded && state.requests.includes(action.request)),
-    pending,
-    errors,
-  };
-}

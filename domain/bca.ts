@@ -215,7 +215,14 @@ export const bcaParser: Parser = {
       fields.get("Pocket Name") ||
       (field(fields, "Top Up Amount", "Nominal Top Up") ? "Flazz" : undefined);
     if (!counterparty) throw new Error("Missing counterparty");
+    const bankTransfer =
+      (counterparty === fields.get("Beneficiary Name") ||
+        counterparty === fields.get("Nama Penerima")) &&
+      (fields.get("Transfer Type") === "Transfer to other bank" ||
+        fields.get("Jenis Transfer") === "Transfer ke bank lain" ||
+        fields.get("Type of Transaction") === "QRIS Transfer");
     return {
+      ...(bankTransfer ? { bankTransfer: true as const } : {}),
       amountMinor,
       currency,
       direction: "debit",
@@ -246,6 +253,13 @@ export const bcaCashParser: Parser = {
       direction === "credit"
         ? required(fields, "Beneficiary Name", "Nama Penerima")
         : "Cash withdrawal";
-    return { amountMinor, currency, direction, counterparty, occurredAt: occurredAt(fields) };
+    return {
+      amountMinor,
+      currency,
+      direction,
+      ...(direction === "credit" ? { incoming: true as const } : {}),
+      counterparty,
+      occurredAt: occurredAt(fields),
+    };
   },
 };

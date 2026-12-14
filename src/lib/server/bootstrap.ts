@@ -1,18 +1,22 @@
-import * as env from "$app/env/private";
-import type { RequestEvent } from "@sveltejs/kit";
+import { requestApi } from "./api";
+import { error, type RequestEvent } from "@sveltejs/kit";
 import { z } from "zod";
 import { jakartaDate, shownMonth } from "../../../app/month";
 import type { Bootstrap, Loaded } from "../bootstrap";
 import { privateHeaders } from "./headers";
-import { gmailSchema, payeeSchema, recordSchema } from "./record";
+import { recordPathFor } from "../../../app/recordPath";
+import { homeSchema, gmailSchema, payeeSchema, recordSchema } from "./record";
 
 type BootstrapEvent = Pick<RequestEvent, "url" | "locals" | "cookies" | "setHeaders">;
 
-async function read<T>(path: string, token: string, schema: z.ZodType<T>): Promise<Loaded<T>> {
-  if (!env.FUD_API_URL) return { kind: "unavailable", reason: "server" };
+export async function read<T>(
+  path: string,
+  token: string,
+  schema: z.ZodType<T>,
+): Promise<Loaded<T>> {
   let response: Response;
   try {
-    response = await fetch(new URL(`/${path}`, env.FUD_API_URL), {
+    response = await requestApi(path, {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
       redirect: "manual",
@@ -36,20 +40,23 @@ async function read<T>(path: string, token: string, schema: z.ZodType<T>): Promi
 
 export async function loadBootstrap(event: BootstrapEvent): Promise<{ bootstrap: Bootstrap }> {
   event.setHeaders(privateHeaders);
-  const { url, cookies } = event;
+  const { url } = event;
   const now = Date.now();
   const demo = url.pathname === "/demo" || url.pathname.startsWith("/demo/");
-  const initialView = cookies.get(demo ? "demo.nota.view" : "nota.view") ?? null;
+
   const inputUrl = url.href;
-  if (demo) return { bootstrap: { kind: "demo", now, initialView, url: inputUrl } };
+  if (demo && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) error(404);
+  if (demo) return { bootstrap: { kind: "demo", now, url: inputUrl } };
   const { user, accessToken } = event.locals.auth;
   if (!user || !accessToken) return { bootstrap: { kind: "signed-out" } };
   const today = jakartaDate(now);
   const month = shownMonth(url.searchParams.get("month"), today.slice(0, 7));
-  const recordPath = `dashboard?${new URLSearchParams({ month, today })}`;
+  const recordPath = recordPathFor(url, month, today);
   const name = url.pathname === "/payee" ? url.searchParams.get("name") : null;
   const [record, gmail, payee] = await Promise.all([
-    read(recordPath, accessToken, recordSchema),
+    recordPath.startsWith("home?")
+      ? read(recordPath, accessToken, homeSchema)
+      : read(recordPath, accessToken, recordSchema),
     read("gmail", accessToken, gmailSchema),
     name ? read(`payee?${new URLSearchParams({ name, today })}`, accessToken, payeeSchema) : null,
   ]);
@@ -64,7 +71,7 @@ export async function loadBootstrap(event: BootstrapEvent): Promise<{ bootstrap:
       kind: "owner",
       owner: user.id,
       now,
-      initialView,
+
       url: inputUrl,
       recordPath,
       record,

@@ -41,10 +41,10 @@ function worker() {
 test("push shows the payload and stores the URL for the click", async () => {
   const { showNotification, dispatch } = worker();
   await dispatch("push", {
-    data: { json: () => ({ title: "Far above usual", body: "Everyday Rp 650 rb.", url: "/" }) },
+    data: { json: () => ({ title: "Far above usual", body: "Total Rp 650 rb.", url: "/" }) },
   });
   expect(showNotification).toHaveBeenCalledWith("Far above usual", {
-    body: "Everyday Rp 650 rb.",
+    body: "Total Rp 650 rb.",
     icon: "/icons/icon-192.png",
     data: { url: "/" },
   });

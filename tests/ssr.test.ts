@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { loadBootstrap } from "../src/lib/server/bootstrap";
+import { defaultPolicy } from "../domain/spendingPolicy";
 import { defaultPreferences } from "../domain/preferences";
 import { monthData } from "./fixtures/nota";
 import { payeeData } from "./fixtures/payee";
@@ -10,7 +11,6 @@ const record = () => ({
   preferences: defaultPreferences,
   data: monthData(),
   trends: { today: "2026-10-09", months: [], groups: [] },
-  emails: [],
   latestEmailAt: null,
   publicKey: null,
 });
@@ -44,7 +44,6 @@ test("an Owner receives populated server records, Gmail and direct Payee data be
     kind: "owner",
     owner: "alice",
     now,
-    initialView: "mosaic",
     url: "https://fud.example/payee?name=GRAB&month=2026-08",
     recordPath: "dashboard?month=2026-08&today=2026-10-09",
     record: { kind: "ready", data: { data: { transactions: expect.any(Array) } } },
@@ -111,11 +110,12 @@ test("tokens, session objects and email bodies in upstream extras never enter pa
     record: { kind: "ready" },
   });
   expect(JSON.stringify(result)).not.toContain("secret-");
+  expect(JSON.stringify(result)).not.toContain("gmailMessageId");
   expect(JSON.stringify(result)).not.toContain("accessToken");
   expect(JSON.stringify(result)).not.toContain("refreshToken");
 });
 
-test.each(["dashboard", "gmail", "payee"])(
+test.each(["home", "gmail", "payee"])(
   "an auth failure from %s returns signed-out data and no private fallback",
   async (failed) => {
     vi.stubGlobal(
@@ -162,16 +162,18 @@ test.each(["server", "transport", "invalid"])(
 test("demo and signed-out pages read no private data", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const demo = await loadBootstrap(request("/demo/settings?month=2026-08"));
+  await expect(loadBootstrap(request("/demo/settings"))).rejects.toMatchObject({ status: 404 });
+  const demo = await loadBootstrap(
+    event(new Request("http://localhost:3100/demo/settings?month=2026-08")),
+  );
   expect(demo.bootstrap).toMatchObject({
     kind: "demo",
     now,
-    initialView: null,
-    url: "https://fud.example/demo/settings?month=2026-08",
+    url: "http://localhost:3100/demo/settings?month=2026-08",
   });
-  const chosen = request("/demo");
+  const chosen = event(new Request("http://localhost:3100/demo"));
   chosen.cookies.set("demo.nota.view", "blocks", { path: "/" });
-  expect((await loadBootstrap(chosen)).bootstrap).toMatchObject({ initialView: "blocks" });
+  expect((await loadBootstrap(chosen)).bootstrap).not.toHaveProperty("initialView");
   expect(await loadBootstrap(event(new Request("https://fud.example/settings")))).toEqual({
     bootstrap: { kind: "signed-out" },
   });
@@ -185,8 +187,23 @@ test("concurrent Owner loads carry only their own credentials and records", asyn
       const token = new Headers(init?.headers).get("Authorization");
       await Promise.resolve();
       return Response.json(
-        String(url).includes("/dashboard")
-          ? { ...record(), publicKey: token?.endsWith("alice") ? "alice-key" : "bob-key" }
+        String(url).includes("/home")
+          ? {
+              ...record(),
+              data: {
+                ...monthData(),
+                days: [],
+                transfer: null,
+                rules: defaultPolicy,
+                usualSpentMinor: null,
+                transactions: [],
+              },
+              revision: "1",
+              today: "2026-10-09",
+              failedToday: 0,
+              agentAvailable: false,
+              publicKey: token?.endsWith("alice") ? "alice-key" : "bob-key",
+            }
           : { configured: false, connection: null },
       );
     }),

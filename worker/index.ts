@@ -1,4 +1,10 @@
-import type { MessageBatch } from "@cloudflare/workers-types";
+import { stagingOrigin } from "../domain/staging";
+import { checkHome } from "./home-check";
+import { homeResponse } from "./home-response";
+import { policySettings, restorePolicy } from "./spending-policy";
+import { measurement } from "./metrics";
+import { operations, pruneOperations } from "./operations";
+import type { ExecutionContext, MessageBatch } from "@cloudflare/workers-types";
 import { groups } from "../domain/groups";
 import { readGmailSettings } from "../domain/gmail";
 import { readPreferencesInput } from "../domain/preferences";
@@ -13,12 +19,25 @@ import {
   gmailStatus,
   importGmailPage,
   requestGmailImport,
+  requestGmailSync,
+  setReceiptAi,
   resumeGmail,
 } from "./gmail";
 import { GoogleError } from "./google";
 import { Ledger } from "./ledger";
 import { deliverAlert, resumeAlerts } from "./push";
 import { GroupChanges } from "./group-changes";
+import { agentConfig } from "./sumopod";
+import { askAgent } from "./agent";
+import { askAccess, readAskMode, setAskAccess } from "./ask-access";
+import {
+  merchantAvailable,
+  merchantAccess,
+  setMerchantAccess,
+  enqueueMerchants,
+  processMerchants,
+  suggestCategory,
+} from "./merchants";
 import { mcp } from "./mcp";
 import { z } from "zod";
 
@@ -84,27 +103,25 @@ async function route(request: Request, env: Env) {
   const url = new URL(request.url);
   const ledger = new Ledger(env.DB, owner.userId);
   if (request.method === "GET") {
+    if (url.pathname === "/history") return ledger.history(date(url.searchParams.get("today")));
+    if (url.pathname === "/operations") return operations(env, owner.userId);
+    if (url.pathname === "/home")
+      return homeResponse(
+        env,
+        owner.userId,
+        date(url.searchParams.get("today")),
+        url.searchParams.get("revision"),
+      );
     if (url.pathname === "/dashboard") {
       const month = url.searchParams.get("month");
       const today = date(url.searchParams.get("today"));
       if (month === null || !isMonth(month)) throw new HttpError(400, "Choose a valid month.");
-      const [data, trends, emails, latestEmailAt, preferences] = await Promise.all([
-        ledger.month({
-          month,
-          ...(month === today.slice(0, 7) ? { throughDay: Number(today.slice(8, 10)) } : {}),
-        }),
-        ledger.trends(today),
-        ledger.recentEmails(),
-        ledger.latestReceivedAt(),
-        ledger.preferences(),
-      ]);
       return {
-        data,
-        trends,
-        emails,
-        latestEmailAt,
-        preferences,
+        ...(await ledger.dashboard(month, today)),
         publicKey: env.VAPID_PUBLIC_KEY || null,
+        agentAvailable: !!agentConfig(env, owner.userId),
+        askMode: await readAskMode(env.DB, owner.userId),
+        merchantAvailable: merchantAvailable(env, owner.userId),
       };
     }
     if (url.pathname === "/payee")
@@ -113,23 +130,49 @@ async function route(request: Request, env: Env) {
     if (url.pathname === "/ai")
       return {
         ...(await new GroupChanges(env.DB, owner.userId).settings()),
+        ...(await policySettings(env.DB, owner.userId)),
+        merchants: await merchantAccess(env, owner.userId),
+        ask: await askAccess(env, owner.userId),
         mcpUrl: env.MCP_RESOURCE_URL ?? null,
       };
     throw new HttpError(404, "Record not found.");
   }
   if (request.method !== "POST") throw new HttpError(405, "Use GET or POST.");
   const input = await body(request);
+  if (url.pathname === "/ai/merchants") return setMerchantAccess(env, owner.userId, input);
+  if (url.pathname === "/ai/suggest") return suggestCategory(env, owner.userId, input);
+  if (url.pathname === "/ai/ask-access") return setAskAccess(env, owner.userId, input);
+  if (url.pathname === "/ai/ask")
+    return askAgent(agentConfig(env, owner.userId), env.DB, owner.userId, input);
+  if (url.pathname === "/ai/reset-rules" || url.pathname === "/ai/undo-rules") {
+    const parsed = z.strictObject({ expectedRevision: z.int().positive() }).safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Choose the current revision.");
+    return restorePolicy(
+      env.DB,
+      owner.userId,
+      parsed.data.expectedRevision,
+      url.pathname === "/ai/reset-rules" ? "reset" : "undo",
+    );
+  }
   if (url.pathname === "/ai/access") {
     const parsed = z
       .strictObject({
         consentId: z.string().min(1).max(200),
         access: z.enum(["read", "write", "revoked"]),
+        allowRules: z.boolean().optional(),
+        generation: z.int().nonnegative().optional(),
       })
       .safeParse(input);
-    if (!parsed.success) throw new HttpError(400, "Choose an AI connection and access level.");
+    if (
+      !parsed.success ||
+      (parsed.data.allowRules !== undefined && parsed.data.generation === undefined)
+    )
+      throw new HttpError(400, "Choose an AI connection and access level.");
     await new GroupChanges(env.DB, owner.userId).setAccess(
       parsed.data.consentId,
       parsed.data.access,
+      parsed.data.allowRules,
+      parsed.data.generation,
     );
     return { saved: true };
   }
@@ -140,16 +183,22 @@ async function route(request: Request, env: Env) {
   }
   if (url.pathname === "/preferences") {
     const preferences = readPreferencesInput(input);
-    if (preferences === null) throw new HttpError(400, "Choose a positive amount and Groups.");
+    if (preferences === null) throw new HttpError(400, "Choose valid Groups.");
     return ledger.savePreferences(preferences);
   }
   if (url.pathname === "/payee-group") {
-    fields(input, ["counterparty", "group"]);
+    fields(input, ["counterparty", "group", "onlyUnassigned"]);
+    if (input.onlyUnassigned !== undefined && input.onlyUnassigned !== true)
+      throw new HttpError(400, "Invalid request.");
     const counterparty = text(input.counterparty);
     const group = input.group === null ? null : groups.find(({ id }) => id === input.group)?.id;
     if (group === undefined) throw new HttpError(400, "Choose a Group.");
-    await ledger.setPayeeGroup({ counterparty, group });
-    return { saved: true };
+    const id = await ledger.setPayeeGroup({
+      counterparty,
+      group,
+      onlyUnassigned: input.onlyUnassigned === true,
+    });
+    return { saved: true, id };
   }
   if (url.pathname === "/repeating-end") {
     fields(input, ["counterparty", "currency", "lastPaidAt"]);
@@ -205,6 +254,17 @@ async function route(request: Request, env: Env) {
       ...(input.error === undefined ? {} : { error: text(input.error, 200) }),
     });
   }
+  if (url.pathname === "/gmail/receipt-ai") {
+    const parsed = z
+      .strictObject({ revision: z.string().uuid(), shareMaskedLayout: z.boolean() })
+      .safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Choose a receipt permission.");
+    return setReceiptAi(env, owner, parsed.data.revision, parsed.data.shareMaskedLayout);
+  }
+  if (url.pathname === "/gmail/sync") {
+    fields(input, []);
+    return requestGmailSync(env, owner);
+  }
   if (url.pathname === "/gmail/import") {
     fields(input, []);
     return requestGmailImport(env, owner);
@@ -217,7 +277,7 @@ async function route(request: Request, env: Env) {
 }
 
 const worker = {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (
       path === "/mcp" ||
@@ -230,34 +290,57 @@ const worker = {
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     };
+    const metric = measurement(request, env);
+    async function respond(data: unknown, status = 200) {
+      const json = JSON.stringify(data);
+      if (metric && (status === 200 || status >= 500)) {
+        const pending = metric
+          .record(status, json)
+          .catch(() => console.error("fud_metrics_failed"));
+        if (ctx) ctx.waitUntil(pending);
+        else await pending;
+      }
+      return new Response(json, {
+        status,
+        headers: { ...headers, "Content-Type": "application/json" },
+      });
+    }
     try {
-      return Response.json(await route(request, env), { headers });
+      const data = await route(request, metric?.env ?? env);
+      if (
+        ctx &&
+        env.APP_ORIGIN === stagingOrigin &&
+        path === "/home" &&
+        !new URL(request.url).searchParams.has("revision")
+      ) {
+        ctx.waitUntil(maintainStaging(env).catch(() => console.error("fud_schedule_failed")));
+      }
+      return respond(data);
     } catch (error) {
-      if (error instanceof HttpError)
-        return Response.json({ error: error.message }, { status: error.status, headers });
+      if (error instanceof HttpError) return respond({ error: error.message }, error.status);
       if (error instanceof GoogleError)
-        return Response.json(
+        return respond(
           {
             error:
               error.code === "reconnect"
                 ? "Reconnect Gmail to continue importing."
                 : "Gmail could not be reached. Try again.",
           },
-          { status: 502, headers },
+          502,
         );
       // Do not put provider errors, OAuth URLs, email content or credentials in logs/responses.
       console.error("fud_request_failed");
-      return Response.json(
-        { error: "Your request could not be completed. Try again." },
-        { status: 503, headers },
-      );
+      return respond({ error: "Your request could not be completed. Try again." }, 503);
     }
   },
   async queue(batch: MessageBatch<Job>, env: Env) {
     for (const message of batch.messages) {
       try {
         const job = message.body;
-        if (job.kind === "gmail") await importGmailPage(env, job.userId, job.connectionId);
+        if (job.kind === "gmail") {
+          await importGmailPage(env, job.userId, job.connectionId);
+          await enqueueMerchants(env, job.userId);
+        } else if (job.kind === "merchant") await processMerchants(env, job.userId);
         else await deliverAlert(env, job.userId, job.month);
         message.ack();
       } catch {
@@ -265,11 +348,28 @@ const worker = {
       }
     }
   },
-  async scheduled(_controller: unknown, env: Env) {
-    const results = await Promise.allSettled([resumeGmail(env), resumeAlerts(env)]);
+  async scheduled(controller: { scheduledTime: number } | null, env: Env) {
+    const results = await Promise.allSettled([
+      resumeGmail(env),
+      env.FUD_AGENT_OWNER_ID ? enqueueMerchants(env, env.FUD_AGENT_OWNER_ID) : undefined,
+      resumeAlerts(env),
+      controller &&
+      (env.APP_ORIGIN === stagingOrigin || new Date(controller.scheduledTime).getUTCMinutes() === 0)
+        ? Promise.all([pruneOperations(env), checkHome(env.DB, controller.scheduledTime)])
+        : undefined,
+    ]);
     if (results.some((result) => result.status === "rejected"))
       console.error("fud_schedule_failed");
   },
 };
+
+// Staging has no Cron slot. Recover stuck imports and prune metrics on an authenticated open.
+async function maintainStaging(env: Env) {
+  const now = Date.now();
+  const due = await env.DB.prepare("SELECT 1 FROM ownerHomeState WHERE userId=? AND checkedAt<?")
+    .bind(env.FUD_STAGING_OWNER_ID, now - 55 * 60_000)
+    .first();
+  if (due) await worker.scheduled({ scheduledTime: now }, env);
+}
 
 export default worker;

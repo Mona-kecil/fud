@@ -2,16 +2,16 @@
   import { css } from "./style";
 
   import { netAmount, formatUnsignedAmount } from "../../../app/money";
+  import { netMinor } from "../../../domain/spendingRules";
   import {
     dayLabel,
     displayName,
     jakartaDate,
     monthLabel,
-    payeesFor,
     transactionName,
   } from "../../../app/month";
-  import { clock, cx, groupLabel, ink, getNota, type PayeeData } from "./context";
-  import Dot from "./Dot.svelte";
+  import { clock, cx, ink, getNota, type PayeeData } from "./context";
+  import Correction from "./Correction.svelte";
   import Slip from "./Slip.svelte";
   import SlipHead from "./SlipHead.svelte";
   import styles from "../../../app/nota/nota.module.css";
@@ -24,10 +24,16 @@
       timeZone: "Asia/Jakarta",
     }).format(new Date(`${date}T00:00:00+07:00`));
   }
+  const since = (date: string) =>
+    new Intl.DateTimeFormat("id-ID", {
+      month: "short",
+      year: "numeric",
+      timeZone: "Asia/Jakarta",
+    }).format(new Date(`${date}T00:00:00+07:00`));
   let { payee }: { payee: PayeeData } = $props();
   const nota = getNota();
-  let { live, chooseGroups, saveGroup, showMonth, monthHref, pendingGroups } = $derived(nota);
-  let saving = $derived(pendingGroups.has(payee.name));
+  let { live, showMonth, monthHref } = $derived(nota);
+
   let visible = $state(3);
   let revealed = $state<string | null>(null);
   function revealHeading(element: HTMLHeadingElement, selected: boolean) {
@@ -37,26 +43,27 @@
     update(selected);
     return { update };
   }
+  const displayed = $derived(payee.group ?? payee.automaticGroup ?? null);
+  const hasIncoming = $derived(payee.transactions.some((row) => row.incoming));
+  const onlyIncoming = $derived(hasIncoming && payee.transactions.every((row) => row.incoming));
+  const incomingIdr = $derived(
+    payee.transactions.reduce(
+      (sum, row) => (row.incoming && row.currency === "IDR" ? sum + row.amountMinor : sum),
+      0,
+    ),
+  );
   let own = $derived(payee.group === "own");
+  const verb = $derived(onlyIncoming ? "Masuk" : own ? "Dipindahkan" : "Habis");
+  const monthAmount = $derived(
+    payee.transactions.reduce((sum, row) => {
+      if (jakartaDate(row.occurredAt).slice(0, 7) !== live.month) return sum;
+      if (!onlyIncoming) return sum + netMinor(row);
+      return row.incoming && row.currency === "IDR" ? sum + row.amountMinor : sum;
+    }, 0),
+  );
   let chartLabel = $derived(own ? "Perpindahan tiap bulan" : "Pengeluaran tiap bulan");
   let foreign = $derived(payee.transactions.some(({ currency }) => currency !== "IDR"));
   let peak = $derived(Math.max(1, ...payee.months.map(({ amountMinor }) => Math.abs(amountMinor))));
-  let suggestion = $derived(
-    payee.group === null &&
-      payee.suggestedGroup &&
-      (!live.preferences || live.preferences.groups.includes(payee.suggestedGroup))
-      ? payee.suggestedGroup
-      : null,
-  );
-  let sheetPayee = $derived(
-    payeesFor(payee.transactions)[0] ?? {
-      name: payee.name,
-      counterparty: payee.counterparty,
-      amountMinor: payee.spentMinor,
-      otherAmounts: [],
-      group: payee.group,
-    },
-  );
   let monthRows = $derived.by(() => {
     const months = new Map<string, PayeeData["transactions"]>();
     for (const transaction of payee.transactions) {
@@ -77,55 +84,26 @@
 </script>
 
 <h1 class={styles.screenTitle}>{displayName(payee.counterparty) || "Tanpa nama"}</h1>
-<p class={styles.lead}>
-  <span class={styles.rowSub}>
-    {own ? "Dipindahkan · tidak dihitung" : "Pengeluaran"}
-  </span>
-  <br />
-  <strong class={cx(styles.num, styles.payeeTotal)}>{netAmount(payee.spentMinor)}</strong>
+{#if !onlyIncoming}<Correction {payee} />{/if}
 
-  {#if foreign}
-    <span class={styles.rowSub}> Hanya IDR</span>
+<dl class="stats">
+  <div>
+    <dt>{verb} di {monthLabel(live.month, false)}</dt>
+    <dd class={styles.num}>{netAmount(monthAmount)}</dd>
+  </div>
+  {#if payee.firstDate}
+    <div>
+      <dt>{verb} sejak {since(payee.firstDate)}</dt>
+      <dd class={styles.num}>{netAmount(onlyIncoming ? incomingIdr : payee.spentMinor)}</dd>
+    </div>
   {/if}
-</p>
+</dl>
+{#if foreign}<p class="foreign">Hanya IDR</p>{/if}
 
-<Slip>
-  <div class={styles.line} style={css({ alignItems: "center" })}>
-    <span class={styles.rowText}>
-      <span class={styles.rowSub}>Kategori</span>
-      <span class={styles.name} style={css({ fontWeight: 650 })}>
-        <Dot group={payee.group} />
-        {groupLabel(payee.group)}
-      </span>
-    </span>
-  </div>
-  <div class={styles.decisionActions}>
-    {#if suggestion !== null}
-      <button class={styles.button} onclick={() => saveGroup(payee, suggestion)}>
-        Pilih {groupLabel(suggestion)}
-      </button>
-    {/if}
-
-    <button
-      class={styles.button}
-      data-quiet=""
-      disabled={saving}
-      onclick={() =>
-        chooseGroups([sheetPayee], {
-          remove: true,
-          period: "sepanjang waktu",
-          suggestions: suggestion ? [{ name: payee.name, group: suggestion }] : [],
-        })}
-    >
-      {saving ? "Menyimpan…" : "Ubah"}
-    </button>
-  </div>
-</Slip>
-
-{#if payee.months.length > 0}
+{#if !onlyIncoming && payee.months.length > 0}
   <Slip>
     <SlipHead title={chartLabel} meta={`sampai ${dayLabel(payee.today, false)}`} />
-    <ul class={styles.bars} style={css(ink(payee.group))} aria-label={chartLabel}>
+    <ul class={styles.bars} style={css(ink(displayed))} aria-label={chartLabel}>
       {#each payee.months as { month, amountMinor } (month)}
         <li class={styles.bar}>
           <a
@@ -140,7 +118,7 @@
               style={css({ height: `${(Math.abs(amountMinor) / peak) * 100}%` })}
             ></span>
             <span class={cx(styles.barLabel, styles.num)}>
-              {monthLabel(month, false).slice(0, 1)}
+              {monthLabel(month, false).slice(0, payee.months.length > 9 ? 1 : 3)}
             </span>
           </a>
         </li>
@@ -152,17 +130,19 @@
 <Slip>
   <dl class={styles.facts}>
     <div>
-      <dt>Pembayaran</dt>
+      <dt>{hasIncoming ? "Transaksi" : "Pembayaran"}</dt>
       <dd class={styles.num}>{payee.count}</dd>
     </div>
+    {#if !onlyIncoming}
+      <div>
+        <dt>Rata-rata pembayaran</dt>
+        <dd class={styles.num}>
+          {payee.averageDebitMinor === null ? "—" : formatUnsignedAmount(payee.averageDebitMinor)}
+        </dd>
+      </div>
+    {/if}
     <div>
-      <dt>Rata-rata pembayaran</dt>
-      <dd class={styles.num}>
-        {payee.averageDebitMinor === null ? "—" : formatUnsignedAmount(payee.averageDebitMinor)}
-      </dd>
-    </div>
-    <div>
-      <dt>Pembayaran pertama</dt>
+      <dt>{hasIncoming ? "Transaksi" : "Pembayaran"} pertama</dt>
       <dd class={styles.num}>
         {#if payee.firstDate}
           <time datetime={payee.firstDate}>{fullDate(payee.firstDate)}</time>
@@ -172,7 +152,7 @@
       </dd>
     </div>
     <div>
-      <dt>Pembayaran terakhir</dt>
+      <dt>{hasIncoming ? "Transaksi" : "Pembayaran"} terakhir</dt>
       <dd class={styles.num}>
         {#if payee.latestDate}
           <time datetime={payee.latestDate}>{fullDate(payee.latestDate)}</time>
@@ -197,7 +177,9 @@
         <a class={styles.headLink} {...monthLink(month)}>
           {monthLabel(month)}
         </a>
-        <span class={styles.num}>{transactions.length} pembayaran</span>
+        <span class={styles.num}
+          >{transactions.length} {hasIncoming ? "transaksi" : "pembayaran"}</span
+        >
       </h2>
 
       {#each transactions as transaction (transaction._id)}
@@ -206,7 +188,7 @@
             <span class={styles.line}>
               <span class={styles.name}>{transactionName(transaction)}</span>
               <span class={styles.leader}></span>
-              <span class={cx(styles.num, styles.amount, transaction.big && styles.red)}>
+              <span class={cx(styles.num, styles.amount)}>
                 {transaction.direction === "credit" ? "+" : ""}
                 {formatUnsignedAmount(transaction.amountMinor, transaction.currency)}
               </span>
@@ -216,8 +198,7 @@
               datetime={new Date(transaction.occurredAt).toISOString()}
             >
               {dayLabel(jakartaDate(transaction.occurredAt), false)} ·
-              {clock(transaction.occurredAt)}
-              {transaction.big ? " · Pembayaran besar" : ""}
+              {clock(transaction.occurredAt)}{transaction.incoming ? " · uang masuk" : ""}
             </time>
           </span>
         </div>
@@ -233,7 +214,42 @@
         visible += 6;
       }}
     >
-      Tampilkan pembayaran sebelumnya
+      Tampilkan {hasIncoming ? "transaksi" : "pembayaran"} sebelumnya
     </button>
   {/if}
 </section>
+
+<style>
+  h1 {
+    overflow-wrap: anywhere;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 8px;
+    margin: 0 0 18px;
+  }
+  .stats div {
+    min-width: 0;
+    padding: 10px 14px 12px;
+    border-radius: 16px;
+    background: var(--raised);
+    box-shadow: inset 0 0 0 1px var(--rule);
+  }
+  dt {
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  dd {
+    margin: 2px 0 0;
+    font-size: clamp(20px, 6vw, 24px);
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    overflow-wrap: anywhere;
+  }
+  .foreign {
+    margin: -10px 4px 18px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+</style>

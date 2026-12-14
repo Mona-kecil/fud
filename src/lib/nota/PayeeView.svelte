@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { defaultPreferences } from "../../../domain/preferences";
   import { summarizePayee } from "../../../domain/spendingRules";
 
   import { getNota } from "./context";
@@ -26,13 +25,9 @@
       ? payee
       : {
           ...payee,
-          ...summarizePayee(
-            payee.transactions,
-            group,
-            payee.today,
-            live.preferences?.bigThresholdMinor ?? defaultPreferences.bigThresholdMinor,
-          ),
+          ...summarizePayee(payee.transactions, group, payee.today),
           suggestedGroup: null,
+          automaticGroup: undefined,
         }}
 
   {#key name}

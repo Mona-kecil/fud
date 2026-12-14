@@ -8,29 +8,30 @@ web
 
 ## Users
 
-One Owner in Jakarta reads their own BCA spending. They open fud on an iPhone running iOS 26 or later, often as an installed web app. Three situations bring them in: a check right after paying, a daily glance at the month's pace, and a weekly or monthly sit-down with Trends and Payees to group new merchants and end Repeating Payments. Desktop gets its own layout for the sit-down.
+One Owner in Jakarta reads their own BCA spending. They open fud on an iPhone running iOS 26 or later, often as an installed web app. They open Fud to check spending after paying or to see how the month is going. Desktop gives them space to compare Trends and review individual Payees.
 
 ## Product Purpose
 
-fud reads bank notification emails and turns them into a month of spending without manual entry. Success: the Owner knows within seconds whether this month runs above or below normal, and in a few taps knows where the money went.
+fud reads bank notification emails and turns them into a month of spending without manual entry. The Owner sees today’s spending and the latest payments at a glance. One tap opens the monthly comparison.
 
 ## Positioning
 
-fud needs no bank login, no app from the bank, and no typing. Gmail Sync reads BCA, KlikBCA, Grab, and Apple emails the Owner already gets. Each figure follows a rule written in CONTEXT.md: Spent, Everyday, Big Payment, Pace, usual amounts, Repeating Payments.
+fud needs no bank login, no app from the bank, and no typing. Gmail Sync reads transaction emails across senders and keeps dedicated readers for BCA, KlikBCA, Grab and Apple. Incoming money appears in history without lowering spending. Each figure follows a rule written in CONTEXT.md: Spent, Pace, usual amounts, Repeating Payments.
 
 ## Operating Context
 
 - Phone first, one hand, short sessions. Desktop for review.
-- Data arrives live through Convex. A new payment appears without a reload.
+- Gmail Sync imports receipts into D1. The pilot Owner can allow DeepSeek to interpret masked layouts for unfamiliar general receipts and revoke access under Gmail settings. Fud checks every five minutes while visible, at Jakarta midnight and on return when stale.
 - Money is IDR. Some Transactions use other currencies and count toward no total.
 - Calendar days and months follow Asia/Jakarta.
 
 ## Capabilities and Constraints
 
-- Screens: Month (Spent, Everyday and Big split, Pace, Groups, Repeating Payments, Big Payments, Transactions by day), Trends (twelve months, per-Group usual), Payee page, Group sheet with Group Suggestion, bank email log, sign-in.
-- Domain terms and rules come from CONTEXT.md and stay fixed. Query shapes may change to serve the interface.
+- Home shows today’s Spent, a link to the month total, a question field and a timeline. Riwayat lengkap opens searchable history. The month summary groups Pace, the top Payees, Repeating Payments and Trends.
+- Typing in Tanya Fud filters transactions by name, and the examples answer locally. With the Owner's permission, Enter asks DeepSeek, which queries the record through tools and shows the results it used. It can propose a category change for the Owner to approve, or save one when the Owner chose Full access. The Owner can authorize an MCP client to adjust comparison and Alert thresholds independently of category access. The Owner manages email, notifications, theme and AI access in Pengaturan.
+- Domain terms and default rules come from CONTEXT.md. Query shapes may change to serve the interface.
 - One Owner. Every public query and mutation passes the Owner gate.
-- Copy is English. Amounts print as `Rp 4.218.500` (id-ID grouping, no decimals for IDR).
+- Copy is in Bahasa Indonesia. Amounts print as `Rp 4.218.500` (id-ID grouping, no decimals for IDR).
 
 ## Brand Commitments
 
@@ -39,7 +40,7 @@ fud needs no bank login, no app from the bank, and no typing. Gmail Sync reads B
 
 ## Evidence on Hand
 
-- Real Owner data lives only in Convex. Demos and fixtures use fictional Payees and amounts; never show real personal values.
+- The API scopes D1 reads and writes to the verified Owner. Demos and fixtures use fictional Payees and amounts; never show real personal values.
 
 ## Product Principles
 
@@ -47,7 +48,7 @@ fud needs no bank login, no app from the bank, and no typing. Gmail Sync reads B
 2. Navigation feels like an app, not linked web pages.
 3. Motion tells state: what changed, where it went, what responded.
 4. Show the rule behind a number on request; never make the Owner guess what a figure counts.
-5. fud proposes, the Owner decides. No silent Group assignment.
+5. Handle receipt matching and Group suggestions in the background. Respect saved corrections and ask for permission before granting access.
 
 ## Accessibility & Inclusion
 

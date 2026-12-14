@@ -3,6 +3,7 @@
     name,
   }: {
     name:
+      | "ChatIcon"
       | "ReceiptIcon"
       | "DailyIcon"
       | "CategoryIcon"
@@ -30,11 +31,16 @@
   stroke-linejoin="round"
   aria-hidden="true"
 >
-  {#if name === "ReceiptIcon"}
+  {#if name === "ChatIcon"}
+    <path
+      d="M4 18.5 3 22l5-2.5h8a6 6 0 0 0 6-6V9a6 6 0 0 0-6-6H8a6 6 0 0 0-6 6v4.5a6 6 0 0 0 2 5Z"
+    />
+    <path stroke-width="2.8" d="M8 11h.01M12 11h.01M16 11h.01" />
+  {:else if name === "ReceiptIcon"}
     <path d="M6 3h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4L6 20z" />
     <path d="M9 8h6M9 11.5h6M9 15h3.5" />
   {:else if name === "DailyIcon"}
-    <path d="M3 16h4l3-8 4 12 3-8h4" />
+    <path d="M3 10.5 12 3l9 7.5V19a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2z" />
   {:else if name === "CategoryIcon"}
     <rect x="4" y="4" width="6" height="6" rx="1" />
     <rect x="14" y="4" width="6" height="6" rx="1" />

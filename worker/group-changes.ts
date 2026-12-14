@@ -28,7 +28,7 @@ export class GroupChanges {
     const row = aiGrant.parse(
       await this.db
         .prepare(
-          "SELECT consentId, clientId, access, generation, createdAt FROM mcpGrants WHERE userId = ? AND consentId = ?",
+          "SELECT consentId, clientId, access, allowRules, generation, createdAt FROM mcpGrants WHERE userId = ? AND consentId = ?",
         )
         .bind(this.userId, caller.consentId)
         .first(),
@@ -41,13 +41,27 @@ export class GroupChanges {
     return row;
   }
 
-  async setAccess(consentId: string, access: "read" | "write" | "revoked") {
+  async setAccess(
+    consentId: string,
+    access: "read" | "write" | "revoked",
+    allowRules = false,
+    generation?: number,
+  ) {
     const result = await this.db
       .prepare(
-        "UPDATE mcpGrants SET access = ?, generation = generation + 1 WHERE userId = ? AND consentId = ?",
+        "UPDATE mcpGrants SET access = ?, allowRules = ?, generation = generation + 1 WHERE userId = ? AND consentId = ? AND (? IS NULL OR generation = ?)",
       )
-      .bind(access, this.userId, consentId)
+      .bind(
+        access,
+        Number(access !== "revoked" && allowRules),
+        this.userId,
+        consentId,
+        generation ?? null,
+        generation ?? null,
+      )
       .run();
+    if (!result.meta.changes && generation !== undefined)
+      throw new HttpError(409, "Reload AI access and try again.");
     if (!result.meta.changes) throw new HttpError(404, "AI connection not found.");
   }
 
@@ -55,13 +69,13 @@ export class GroupChanges {
     const [grants, batches] = await Promise.all([
       this.db
         .prepare(
-          "SELECT consentId, clientId, access, generation, createdAt FROM mcpGrants WHERE userId = ? ORDER BY createdAt DESC LIMIT 100",
+          "SELECT consentId, clientId, access, allowRules, generation, createdAt FROM mcpGrants WHERE userId = ? ORDER BY createdAt DESC LIMIT 100",
         )
         .bind(this.userId)
         .all(),
       this.db
         .prepare(
-          "SELECT * FROM groupChangeBatches WHERE userId = ? AND status = 'applied' ORDER BY createdAt DESC, id DESC LIMIT 50",
+          "SELECT * FROM groupChangeBatches WHERE userId = ? AND status = 'applied' ORDER BY appliedVersion DESC LIMIT 50",
         )
         .bind(this.userId)
         .all<{ changes: string }>(),
@@ -88,7 +102,12 @@ export class GroupChanges {
     };
   }
 
-  async prepare(expectedVersion: number, input: GroupChange[], caller?: McpOwner) {
+  async prepare(
+    expectedVersion: number,
+    input: GroupChange[],
+    caller?: McpOwner,
+    restore?: string[],
+  ) {
     const changes = groupChanges
       .parse(input)
       .map((change) => ({ ...change, payeeKey: payeeKey(change.payeeKey) }));
@@ -108,13 +127,18 @@ export class GroupChanges {
       );
     const { results } = await this.db
       .prepare(
-        `SELECT t.payeeKey, p."group", COUNT(*) AS transactions FROM transactions t
+        `SELECT t.payeeKey, p."group",p.ownerConfirmed, COUNT(*) AS transactions FROM transactions t
        LEFT JOIN payees p ON p.userId = t.userId AND p.name = t.payeeKey
        WHERE t.userId = ? AND t.payeeKey IN (SELECT json_extract(value, '$.payeeKey') FROM json_each(?))
        GROUP BY t.payeeKey`,
       )
       .bind(this.userId, JSON.stringify(changes))
-      .all<{ payeeKey: string; group: GroupChange["from"]; transactions: number }>();
+      .all<{
+        payeeKey: string;
+        group: GroupChange["from"];
+        ownerConfirmed: number | null;
+        transactions: number;
+      }>();
     for (const change of changes) {
       const row = results.find(({ payeeKey }) => payeeKey === change.payeeKey);
       if (!row) throw new HttpError(400, "Choose an existing Payee from your record.");
@@ -131,7 +155,7 @@ export class GroupChanges {
       .run();
     await this.db
       .prepare(
-        "INSERT INTO groupChangeBatches (userId, id, consentId, grantGeneration, expectedVersion, changes, status, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+        "INSERT INTO groupChangeBatches (userId, id, consentId, grantGeneration, expectedVersion, changes, status, createdAt, expiresAt,confirmedBefore,confirmedAfter) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?,?,?)",
       )
       .bind(
         this.userId,
@@ -142,6 +166,8 @@ export class GroupChanges {
         JSON.stringify(changes),
         now,
         now + 900_000,
+        JSON.stringify(results.filter((r) => r.ownerConfirmed).map((r) => r.payeeKey)),
+        JSON.stringify(restore ?? (caller ? [] : changes.map((c) => c.payeeKey))),
       )
       .run();
     return {
@@ -185,12 +211,14 @@ export class GroupChanges {
         .bind(this.userId, this.userId, id, JSON.stringify(batch.changes)),
       this.db
         .prepare(
-          `INSERT INTO payees (userId, name, "group")
-        SELECT ?, json_extract(value, '$.payeeKey'), json_extract(value, '$.to') FROM json_each(?)
+          `INSERT INTO payees (userId, name, "group",ownerConfirmed)
+        SELECT ?, json_extract(value, '$.payeeKey'), json_extract(value, '$.to'),
+        json_extract(value, '$.payeeKey') IN (SELECT value FROM json_each((SELECT confirmedAfter FROM groupChangeBatches WHERE userId=? AND id=?)))
+        FROM json_each(?)
         WHERE json_extract(value, '$.to') IS NOT NULL AND ${claimed}
-        ON CONFLICT (userId, name) DO UPDATE SET "group" = excluded."group"`,
+        ON CONFLICT (userId, name) DO UPDATE SET "group" = excluded."group",ownerConfirmed=excluded.ownerConfirmed`,
         )
-        .bind(this.userId, JSON.stringify(batch.changes), this.userId, id),
+        .bind(this.userId, this.userId, id, JSON.stringify(batch.changes), this.userId, id),
       this.db
         .prepare(
           `UPDATE ownerGroupVersions SET version = version + 1 WHERE userId = ? AND ${claimed}`,
@@ -215,10 +243,30 @@ export class GroupChanges {
     const batch = await this.batch(id, caller);
     if (batch.status !== "applied" || batch.appliedVersion === null)
       throw new HttpError(409, "Only a saved category change can be undone.");
+    // Capture the version first so prepare/apply reject concurrent edits, including a change back.
+    const version = await this.version();
+    const touched = await this.db
+      .prepare(
+        `SELECT 1 FROM groupChangeBatches b, json_each(b.changes) c
+       WHERE b.userId = ? AND b.status = 'applied' AND b.appliedVersion > ?
+       AND json_extract(c.value, '$.payeeKey') IN (SELECT value FROM json_each(?)) LIMIT 1`,
+      )
+      .bind(
+        this.userId,
+        batch.appliedVersion,
+        JSON.stringify(batch.changes.map((change) => change.payeeKey)),
+      )
+      .first();
+    if (touched) throw new HttpError(409, "A Payee in this batch has changed since.");
+    const before = await this.db
+      .prepare("SELECT confirmedBefore FROM groupChangeBatches WHERE userId=? AND id=?")
+      .bind(this.userId, id)
+      .first<string>("confirmedBefore");
     const inverse = await this.prepare(
-      batch.appliedVersion,
+      version,
       batch.changes.map(({ payeeKey, from, to }) => ({ payeeKey, from: to, to: from })),
       caller,
+      JSON.parse(before ?? "[]"),
     );
     return this.apply(inverse.id, caller);
   }

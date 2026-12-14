@@ -7,7 +7,7 @@
 
   const nota = getNota();
   let { live, selectMonth } = $derived(nota);
-  let earliest = $derived(live.data?.earliestMonth ?? live.month);
+  let earliest = $derived(nota.data?.earliestMonth ?? live.month);
   let months = $derived.by(() => {
     const values: string[] = [];
     for (let month = live.currentMonth; month >= earliest; month = shiftMonth(month, -1))

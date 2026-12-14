@@ -1,4 +1,4 @@
-import * as env from "$app/env/private";
+import { requestApi } from "./api";
 import type { RequestEvent } from "@sveltejs/kit";
 import { endSession } from "./auth";
 
@@ -18,9 +18,9 @@ export async function signOut(event: RequestEvent) {
           },
         },
       );
-    if (!accessToken || !env.FUD_API_URL) return failure();
+    if (!accessToken) return failure();
     try {
-      const response = await fetch(new URL("/push/unsubscribe", env.FUD_API_URL), {
+      const response = await requestApi("push/unsubscribe", {
         method: "POST",
         headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({ endpoint }),

@@ -74,7 +74,6 @@ export async function signIn(event: RequestEvent) {
     response.headers.set("Location", result.url);
     return response;
   } catch {
-    // The public demo host has no WorkOS credentials.
     return new Response(null, {
       status: 303,
       headers: { ...privateHeaders, Location: "/?auth=unavailable" },
@@ -82,7 +81,7 @@ export async function signIn(event: RequestEvent) {
   }
 }
 
-export function reentry(event: Pick<RequestEvent, "url" | "cookies">) {
+function reentry(event: Pick<RequestEvent, "url" | "cookies">) {
   const state = event.url.searchParams.get("state");
   const hasVerifier = state && event.cookies.get(getPKCECookieNameForState(state)) === state;
   if (

@@ -213,7 +213,9 @@ const groupMap = new Map(payees.map((row) => [row.name, row.group]));
 const monthly = new Map();
 for (const row of transactions) {
   const month = new Date(row.occurredAt + 7 * 60 * 60 * 1000).toISOString().slice(0, 7);
-  const counted = row.currency === "IDR" && groupMap.get(payeeKey(row.counterparty)) !== "own";
+  const deposit = row.parserId === "bca-cash" && row.direction === "credit";
+  const counted =
+    !deposit && row.currency === "IDR" && groupMap.get(payeeKey(row.counterparty)) !== "own";
   monthly.set(
     month,
     (monthly.get(month) ?? 0) +
@@ -222,7 +224,7 @@ for (const row of transactions) {
 }
 for (const [month, expected] of monthly)
   statements.push(
-    `SELECT ${quote(month)} AS month, COALESCE(SUM(CASE WHEN t.currency='IDR' AND COALESCE(p."group",'')!='own' THEN CASE WHEN t.direction='debit' THEN t.amountMinor ELSE -t.amountMinor END ELSE 0 END),0) = ${expected} AS matches FROM transactions t LEFT JOIN payees p ON p.userId=t.userId AND p.name=t.payeeKey WHERE t.userId=${quote(owner)} AND strftime('%Y-%m',t.occurredAt/1000,'unixepoch','+7 hours')=${quote(month)};`,
+    `SELECT ${quote(month)} AS month, COALESCE(SUM(CASE WHEN t.incoming=0 AND t.currency='IDR' AND COALESCE(p."group",'')!='own' THEN CASE WHEN t.direction='debit' THEN t.amountMinor ELSE -t.amountMinor END ELSE 0 END),0) = ${expected} AS matches FROM transactions t LEFT JOIN payees p ON p.userId=t.userId AND p.name=t.payeeKey WHERE t.userId=${quote(owner)} AND strftime('%Y-%m',t.occurredAt/1000,'unixepoch','+7 hours')=${quote(month)};`,
   );
 await mkdir(dirname(output), { recursive: true, mode: 0o700 });
 await writeFile(output, statements.join("\n") + "\n", { flag: "wx", mode: 0o600 });
