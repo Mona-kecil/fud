@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Component } from "svelte";
 import { renderSvelte } from "./fixtures/render-svelte";
 import Dashboard from "./fixtures/DashboardHarness.svelte";
@@ -36,6 +36,9 @@ vi.mock("$app/navigation", async () => ({
 }));
 
 let owner = "fixture-owner";
+beforeAll(async () => {
+  await import("../src/lib/nota/AskFud.svelte");
+}, 30000);
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
@@ -1180,7 +1183,7 @@ test("masked receipt assistance has its own disclosure and explicit reversible c
   expect(enabled).toBe(false);
 });
 
-test("projected Home keeps the exact headline, searches beyond visible rows and retains local answers at the AI cap", async () => {
+test("projected Home keeps the exact headline, searches beyond visible rows and retains the draft at the AI cap", async () => {
   window.history.replaceState(null, "", "/");
   const row = {
     ...record().data.transactions[0],
@@ -1215,9 +1218,13 @@ test("projected Home keeps the exact headline, searches beyond visible rows and 
       },
     },
   };
+  const ready = Promise.withResolvers<void>();
   const fetch = vi.fn(async (path: string) => {
-    if (path.includes("history?"))
+    if (path.endsWith("ai/chats")) return Response.json({ days: 3, threads: [], more: false });
+    if (path.includes("history?")) {
+      await ready.promise;
       return Response.json([row, { ...row, _id: "hidden", counterparty: "Melati" }]);
+    }
     return new Response(null, { status: 429 });
   });
   vi.stubGlobal("fetch", fetch);
@@ -1230,14 +1237,28 @@ test("projected Home keeps the exact headline, searches beyond visible rows and 
     input.value = "Melati";
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await vi.waitFor(() => expect(container.textContent).toContain("Melati"));
+  await act(() =>
+    input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
   expect(fetch).toHaveBeenCalledOnce();
   await act(() => {
-    input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    input.value = "Mela";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    ready.resolve();
   });
-  await vi.waitFor(() => expect(container.textContent).toContain("Batas AI tercapai"));
-  expect(container.textContent).toContain("Melati");
-  expect(fetch).toHaveBeenCalledTimes(2);
-  const [, init] = fetch.mock.calls[1] as unknown as [string, RequestInit];
-  expect(JSON.parse(String(init.body))).toEqual({ question: "Melati" });
+  await vi.waitFor(() => expect(container.textContent).toContain("Melati"));
+  await act(() => {
+    input.value = "Melati";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(fetch).toHaveBeenCalledOnce();
+  await click(button("Tanya AI"));
+  await vi.waitFor(() => expect(container.textContent).toContain("Batas AI tercapai"), {
+    timeout: 15000,
+  });
+  expect(container.querySelector("textarea")?.value).toBe("Melati");
+  const calls = fetch.mock.calls.filter(([path]) => path.endsWith("ai/chat"));
+  expect(calls).toHaveLength(1);
+  const [, init] = calls[0] as unknown as [string, RequestInit];
+  expect(JSON.parse(String(init.body))).toEqual({ question: "Melati", thread: null });
 });

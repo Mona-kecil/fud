@@ -9,7 +9,9 @@
   import { go, screenAt, screenHref, type Screen } from "./navigation";
   import AppHeader from "./AppHeader.svelte";
   import Reports from "./Reports.svelte";
-  import AskFud from "./AskFud.svelte";
+  import CommandBar from "./CommandBar.svelte";
+  import { createChat } from "./chat.svelte";
+
   import {
     inboxParams,
     inboxPageForTransaction,
@@ -27,6 +29,8 @@
   import PayeePanel from "./PayeePanel.svelte";
   import styles from "../../../app/nota/nota.module.css";
   let { live }: { live: Live } = $props();
+  const chat = createChat(() => live);
+  onDestroy(chat.dispose);
   const media = useWide();
   const reduce = useReducedMotion();
   const wide = $derived(media.current);
@@ -71,6 +75,7 @@
   onDestroy(saves.dispose);
   $effect(() => {
     if (payee !== null) return;
+    selectedTransaction = undefined;
     pushedPayee = false;
     const previous = trigger;
     trigger = null;
@@ -130,7 +135,9 @@
     next.set("name", name);
     return `${base}/payee?${next}`;
   }
-  function openPayee(name: string) {
+  let selectedTransaction = $state<Nota["selectedTransaction"]>();
+  function openPayee(name: string, transaction?: Nota["selectedTransaction"]) {
+    selectedTransaction = transaction;
     const href = payeeHref(name);
     if (payee !== null) {
       go(href, true);
@@ -194,6 +201,9 @@
     monthHref,
     href,
     openPayee,
+    get selectedTransaction() {
+      return selectedTransaction;
+    },
     payeeHref,
     saveGroup: saves.save,
     undo: saves.undo,
@@ -201,6 +211,26 @@
     ending: (payment) => saves.endings.pending.some((save) => sameEnd(save, payment)),
   };
   setNota(nota);
+
+  function fitKeyboard(node: HTMLElement) {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    function fit() {
+      if (!viewport || viewport.scale !== 1) return;
+      node.style.height = viewport.height + "px";
+      node.style.setProperty("--visible-height", viewport.height + "px");
+      node.style.top = viewport.offsetTop + "px";
+    }
+    fit();
+    viewport.addEventListener("resize", fit);
+    viewport.addEventListener("scroll", fit);
+    return {
+      destroy() {
+        viewport.removeEventListener("resize", fit);
+        viewport.removeEventListener("scroll", fit);
+      },
+    };
+  }
 </script>
 
 <div class={`${styles.theme} ${styles.root}`} data-sveltekit-preload-data={false}>
@@ -216,43 +246,55 @@
       />
     </main>
   {:else}
-    <div class="workspace" inert={payee !== null}>
-      <AppHeader {screen} {back} />
-      {#key screen}
-        <main
-          class="page"
-          class:list={screen === "inbox"}
-          data-screen={screen}
-          bind:this={monthScreen}
-        >
-          <div class="content">
-            {#if screen === "inbox"}
-              <h1 class={styles.srOnly}>Transaksi</h1>
-              <Inbox
-                {selection}
-                onChange={changeInbox}
-                bind:listRef={inboxList}
-                positions={inboxPositions}
-              />
-            {:else if screen === "settings"}
-              <Settings onStart={() => go(href("settings") + "&setup=1")} />
-            {:else if screen === "reports" || screen === "trends" || screen === "repeating"}
-              <Reports {screen} />
-            {:else if !live.data && !(screen === "daily" && live.home)}
-              <p class={styles.lead} role="status">
-                {live.data === null
-                  ? "Catatan belum dapat dimuat. Coba muat ulang."
-                  : "Memuat bulan ini…"}
-              </p>
-            {:else}
-              {#key live.month + live.today}
-                {#if screen === "ask"}<AskFud />
-                {:else}<Dashboard />{/if}
-              {/key}
-            {/if}
-          </div>
+    <div class="workspace" inert={payee !== null} use:fitKeyboard>
+      {#if screen === "ask"}
+        <main class="chat" data-screen="ask">
+          {#await import("./AskFud.svelte")}
+            <p class={styles.lead} role="status">Membuka obrolan…</p>
+          {:then module}<module.default {chat} {back} />
+          {:catch}<button class={styles.chip} onclick={back}>Obrolan belum termuat. Kembali</button
+            >{/await}
         </main>
-      {/key}
+      {:else}
+        <AppHeader {screen} {back} />
+        {#key screen}
+          <main
+            class="page"
+            class:list={screen === "inbox"}
+            data-screen={screen}
+            bind:this={monthScreen}
+          >
+            <div class="content">
+              {#if screen === "inbox"}
+                <h1 class={styles.srOnly}>Transaksi</h1>
+                <Inbox
+                  {selection}
+                  onChange={changeInbox}
+                  bind:listRef={inboxList}
+                  positions={inboxPositions}
+                />
+              {:else if screen === "settings"}
+                <Settings onStart={() => go(href("settings") + "&setup=1")} />
+              {:else if screen === "reports" || screen === "trends" || screen === "repeating"}
+                <Reports {screen} />
+              {:else if !live.data && !(screen === "daily" && live.home)}
+                <p class={styles.lead} role="status">
+                  {live.data === null
+                    ? "Catatan belum dapat dimuat. Coba muat ulang."
+                    : "Memuat bulan ini…"}
+                </p>
+              {:else}
+                {#key live.month + live.today}
+                  <Dashboard />
+                {/key}
+              {/if}
+            </div>
+          </main>
+        {/key}
+        {#if screen === "daily" && live.month === live.currentMonth && (live.home || live.data)}
+          <CommandBar {chat} />
+        {/if}
+      {/if}
     </div>
     {#if payee !== null}
       <PayeePanel {payee} {closePayee} />
@@ -279,9 +321,15 @@
     --gutter: clamp(14px, 4vw, 64px);
     --canvas: calc(896px + 2 * var(--gutter));
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    position: relative;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     height: 100%;
     padding-bottom: env(safe-area-inset-bottom);
+  }
+  .chat {
+    grid-row: 1/-1;
+    min-height: 0;
   }
   .page {
     min-width: 0;
@@ -305,7 +353,6 @@
     padding-bottom: 0;
   }
   .page[data-screen="settings"] .content,
-  .page[data-screen="ask"] .content,
   .page[data-screen="reports"] .content,
   .page[data-screen="trends"] .content,
   .page[data-screen="repeating"] .content {

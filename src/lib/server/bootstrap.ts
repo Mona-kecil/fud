@@ -9,11 +9,7 @@ import { homeSchema, gmailSchema, payeeSchema, recordSchema } from "./record";
 
 type BootstrapEvent = Pick<RequestEvent, "url" | "locals" | "cookies" | "setHeaders">;
 
-export async function read<T>(
-  path: string,
-  token: string,
-  schema: z.ZodType<T>,
-): Promise<Loaded<T>> {
+async function read<T>(path: string, token: string, schema: z.ZodType<T>): Promise<Loaded<T>> {
   let response: Response;
   try {
     response = await requestApi(path, {

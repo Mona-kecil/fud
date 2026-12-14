@@ -330,3 +330,43 @@ test("upstream redirects are rejected without following them or exposing their d
   expect(fetch).toHaveBeenCalledOnce();
   expect(fetch.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual" });
 });
+
+test("the BFF forwards progress before completion and chat decodes split UTF-8", async () => {
+  const { ask } = await import("../app/data");
+  mocks.withAuth.mockResolvedValue({ user: { id: "alice" }, accessToken: "fixture-token" });
+  let writer!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      writer = c;
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () => new Response(stream, { headers: { "Content-Type": "application/x-ndjson" } }),
+    ),
+  );
+  const response = await POST(
+    new Request("https://fud.example/api/fud/ai/chat", {
+      method: "POST",
+      headers: { Origin: "https://fud.example" },
+      body: "{}",
+    }),
+    "ai/chat",
+  );
+  expect(response.headers.get("Cache-Control")).toContain("no-store");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => response),
+  );
+  const progress = vi.fn();
+  const result = ask("Tanya", null, progress);
+  const encoder = new TextEncoder();
+  writer.enqueue(encoder.encode('{"type":"progress","step":{"kind":"query"}}\n'));
+  await vi.waitFor(() => expect(progress).toHaveBeenCalledWith({ kind: "query" }));
+  const chunk = encoder.encode('{"type":"done","thread":"x","turn":{"question":"Ω"}}\n');
+  writer.enqueue(chunk.slice(0, chunk.indexOf(206) + 1));
+  writer.enqueue(chunk.slice(chunk.indexOf(206) + 1));
+  writer.close();
+  expect(await result).toMatchObject({ turn: { question: "Ω" } });
+});

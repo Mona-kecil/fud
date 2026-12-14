@@ -4,6 +4,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import { applyMigrations } from "../scripts/local-schema.mjs";
 import { payeeKey } from "../domain/payee";
 import { askAgent, maxChanges, maxRounds } from "../worker/agent";
+import { chat, history, removeChat } from "../worker/chat";
+import { pruneOperations } from "../worker/operations";
+import type { ChatEvent } from "../domain/ask";
 import { askAccess, readAskMode, setAskAccess } from "../worker/ask-access";
 import type { Env } from "../worker/env";
 import { GroupChanges } from "../worker/group-changes";
@@ -42,6 +45,7 @@ beforeEach(async () => {
   await env.DB.batch(
     [
       "askAccess",
+      "chatTurns",
       "aiUsage",
       "groupChangeBatches",
       "ownerGroupVersions",
@@ -498,4 +502,164 @@ test("a failure after a saved change still returns the change so the Owner can u
   expect(result.changes).toHaveLength(1);
   expect(result.answer).toMatch(/Jawaban terhenti/);
   expect(await group("STUDIO Ω")).toBe("entertainment");
+});
+
+const chats = (thread?: string) =>
+  new URL("https://fud.example/ai/chats" + (thread ? "?thread=" + thread : ""));
+async function talk(question: string, thread: string | null = null, environment = env) {
+  const response = await chat(environment, "alice", { question, thread });
+  const events = (await response.text())
+    .trim()
+    .split("\n")
+    .map((s) => JSON.parse(s) as ChatEvent);
+  const done = events.at(-1);
+  if (done?.type !== "done" || !done.thread) throw new Error(JSON.stringify(events));
+  return { ...done, thread: done.thread, events };
+}
+
+test("chat streams only public progress and saves evidence with isolated follow-ups", async () => {
+  await expect(chat(env, "alice", { question: "hello", thread: null })).rejects.toMatchObject({
+    status: 403,
+  });
+  await setMode("supervised");
+  await expect(
+    chat(env, "alice", { question: "x", thread: null, userId: "bob" }),
+  ).rejects.toMatchObject({ status: 400 });
+  replies.push(call("query", month), say("Jawaban **1**"));
+  const first = await talk("Berapa bulan ini?");
+  expect(first.events.map((e) => (e.type === "progress" ? e.step.kind : e.type))).toEqual([
+    "model",
+    "query",
+    "read",
+    "model",
+    "save",
+    "done",
+  ]);
+  expect(JSON.stringify(first.events)).not.toMatch(
+    /private-|tool_calls|reasoning_content|fixture-provider-key/,
+  );
+  expect(await history(env, "bob", chats(first.thread))).toEqual({ turns: [], more: false });
+  await removeChat(env, "bob", { thread: first.thread });
+  expect(await history(env, "alice", chats(first.thread))).toMatchObject({ turns: [first.turn] });
+  for (let i = 2; i <= 6; i++) {
+    replies.push(say("Jawaban " + i));
+    await talk("Lanjut " + i, first.thread);
+  }
+  expect(
+    requests
+      .at(-1)!
+      .messages.slice(1)
+      .map((m) => m.content),
+  ).toEqual([
+    "Lanjut 2",
+    "Jawaban 2",
+    "Lanjut 3",
+    "Jawaban 3",
+    "Lanjut 4",
+    "Jawaban 4",
+    "Lanjut 5",
+    "Jawaban 5",
+    "Lanjut 6",
+  ]);
+  replies.push(say("Baru"));
+  await talk("Obrolan baru");
+  expect(requests.at(-1)!.messages).toHaveLength(2);
+  await removeChat(env, "alice", { thread: first.thread });
+  await expect(
+    chat(env, "alice", { question: "Lanjut", thread: first.thread }),
+  ).rejects.toMatchObject({ status: 404 });
+});
+
+test("each turn expires independently, with server-only 72-hour and 365-day cutoffs", async () => {
+  await setMode("supervised");
+  const paid = { ...env, FUD_PAID_OWNER_IDS: "bob, alice" };
+  const day = 86400000;
+  const start = Date.now();
+  replies.push(say("A"), say("B"), say("C"));
+  const first = await talk("Free");
+  const year = await talk("Paid", null, paid);
+  expect(first.turn.expiresAt).toBe(start + 3 * day);
+  expect(year.turn.expiresAt).toBe(start + 365 * day);
+  vi.setSystemTime(start + day);
+  const next = await talk("Second", first.thread);
+  vi.setSystemTime(start + 3 * day);
+  expect(await history(env, "alice", chats())).toMatchObject({
+    days: 3,
+    threads: [{ title: "Second" }],
+  });
+  expect(await history(env, "alice", chats(first.thread))).toEqual({
+    turns: [next.turn],
+    more: false,
+  });
+  expect(await history(paid, "alice", chats())).toMatchObject({
+    days: 365,
+    threads: [{ title: "Second" }, { title: "Paid" }],
+  });
+  await pruneOperations(env);
+  expect(await env.DB.prepare("SELECT COUNT(*) FROM chatTurns").first("COUNT(*)")).toBe(2);
+  vi.setSystemTime(start + 365 * day);
+  expect(await history(paid, "alice", chats())).toEqual({ days: 365, threads: [], more: false });
+});
+
+test("a model error or revocation mid-answer leaves no saved response", async () => {
+  await setMode("supervised");
+  const failed = await chat(env, "alice", { question: "A", thread: null });
+  expect(await failed.text()).toContain('{"type":"error","status":502}');
+  const gate = Promise.withResolvers<Response>();
+  const start = Promise.withResolvers<void>();
+  vi.mocked(fetch).mockImplementationOnce(() => {
+    start.resolve();
+    return gate.promise;
+  });
+  const response = await chat(env, "alice", { question: "B", thread: null });
+  const reader = response.body!.getReader();
+  expect(new TextDecoder().decode((await reader.read()).value)).toContain('"kind":"model"');
+  await start.promise;
+  await setMode("off");
+  gate.resolve(Response.json({ choices: [say("secret")] }));
+  const chunks = [];
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    chunks.push(new TextDecoder().decode(chunk.value));
+  }
+  expect(chunks.join("")).toContain('"status":409');
+  expect(chunks.join("")).not.toContain("secret");
+  expect(await history(env, "alice", chats())).toMatchObject({ threads: [] });
+});
+
+test("a revoked full-access generation cannot claim a category write", async () => {
+  await setMode("full");
+  const { generation } = await askAccess(env, "alice");
+  await setMode("off");
+  await setMode("full");
+  const args = { merchant: "STUDIO Ω", category: "Hiburan" };
+  expect(await setCategory(env.DB, "alice", "full", args, generation)).toMatchObject({
+    error: expect.any(String),
+  });
+  expect(await group("STUDIO Ω")).toBeNull();
+});
+
+test("a failed history insert still returns Undo for an already committed category change", async () => {
+  await setMode("full");
+  replies.push(
+    call("set_category", { merchant: "STUDIO Ω", category: "Hiburan" }),
+    say("Berhasil"),
+  );
+  await env.DB.prepare(
+    "CREATE TRIGGER rejectChat BEFORE INSERT ON chatTurns BEGIN SELECT RAISE(ABORT,'failure'); END",
+  ).run();
+  try {
+    const response = await chat(env, "alice", { question: "ubah studio", thread: null });
+    const last = JSON.parse((await response.text()).trim().split("\n").at(-1)!);
+    expect(last).toMatchObject({
+      type: "done",
+      thread: null,
+      turn: { result: { changes: [{ payee: "STUDIO Ω" }] } },
+    });
+    await new GroupChanges(env.DB, "alice").undo(last.turn.result.changes[0].id);
+    expect(await group("STUDIO Ω")).toBeNull();
+  } finally {
+    await env.DB.prepare("DROP TRIGGER rejectChat").run();
+  }
 });

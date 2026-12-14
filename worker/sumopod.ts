@@ -69,6 +69,8 @@ export async function complete(
   let usage: unknown;
   let cost: string | null = null;
   let completed = false;
+  let status: number | undefined;
+  const started = Date.now();
   try {
     const response = await fetch("https://ai.sumopod.com/v1/chat/completions", {
       method: "POST",
@@ -80,6 +82,7 @@ export async function complete(
       body,
       signal,
     });
+    status = response.status;
     cost = response.headers.get("x-litellm-response-cost");
     if (!response.ok) throw new Error("Provider unavailable.");
     const result = await boundedJson(response, 64 * 1024);
@@ -87,6 +90,22 @@ export async function complete(
     const choice = responseSchema.parse(result).choices[0];
     completed = true;
     return choice;
+  } catch (error) {
+    console.warn({
+      event: "fud_provider_failed",
+      provider: "deepseek",
+      feature,
+      status,
+      outcome: signal.aborted
+        ? "timeout"
+        : status === undefined
+          ? "transport"
+          : status >= 200 && status < 300
+            ? "invalid_response"
+            : "http",
+      durationMs: Date.now() - started,
+    });
+    throw error;
   } finally {
     // Missing usage remains unknown. Never release a reservation after dispatch.
     await settle(completed, usage, cost).catch(() => console.error("fud_usage_unsettled"));

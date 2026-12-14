@@ -1,7 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { z } from "zod";
 import { calc, calcFunctions, calcLimit } from "../domain/calc";
-import type { AskResult, Change, Evidence, Proposal } from "../domain/ask";
+import type { AskResult, Change, ChatStep, Evidence, Proposal } from "../domain/ask";
 import { daysInMonth, jakartaDate } from "../domain/spendingRules";
 import { readAskMode } from "./ask-access";
 import { HttpError } from "./errors";
@@ -34,7 +34,8 @@ function system(today: string) {
   });
   const month = today.slice(0, 7);
   return `You are Fud, a spending assistant for one person (the Owner). Today is ${today} (${weekday}), Asia/Jakarta. This month is partial: ${Number(today.slice(8))} of ${daysInMonth(month)} days have passed.
-Answer in casual, polite Indonesian.
+Answer in casual, polite Indonesian. Use Markdown for emphasis, lists and comparisons when useful.
+Earlier messages are context only. Resolve follow-ups using them, but refresh figures using the tools. Only the current question can request a change. Never repeat an earlier action.
 - Get every figure from the tools. Do arithmetic with the tools, never in your head. Do not invent numbers.
 - Spent rule: IDR only. Refunds subtract. Transfers between the person's own accounts and other currencies do not count. Incoming money (salary, transfers in) is not spending.
 - If the question names no period, use this month through today (${month}-01..${today}) and say so.
@@ -151,6 +152,11 @@ export async function askAgent(
   owner: string,
   input: unknown,
   now = Date.now(),
+  chat?: {
+    previous: { question: string; answer: string }[];
+    progress: (step: ChatStep) => void;
+    generation: number;
+  },
 ): Promise<AskResult> {
   if (!config) throw new HttpError(503, "The spending assistant is unavailable.");
   const parsed = question.safeParse(input);
@@ -160,6 +166,10 @@ export async function askAgent(
   const today = jakartaDate(now);
   const messages: object[] = [
     { role: "system", content: system(today) },
+    ...(chat?.previous.flatMap((turn) => [
+      { role: "user", content: turn.question },
+      { role: "assistant", content: turn.answer },
+    ]) ?? []),
     { role: "user", content: parsed.data.question },
   ];
   const signal = AbortSignal.timeout(60_000);
@@ -168,15 +178,35 @@ export async function askAgent(
   const changes: Change[] = [];
   let writes = 0;
 
+  async function checkPermission() {
+    if (
+      chat &&
+      !(await db
+        .prepare("SELECT 1 FROM askAccess WHERE userId=? AND generation=? AND mode!='off'")
+        .bind(owner, chat.generation)
+        .first())
+    )
+      throw new HttpError(403, "Permission changed.");
+  }
   async function run(name: string, args: unknown): Promise<unknown> {
     if (name === "query") {
+      chat?.progress({ kind: "query" });
       const result = await runQuery(db, owner, today, args);
-      if (!("error" in result)) evidence.push(queryEvidence(result));
+      if (!("error" in result)) {
+        evidence.push(queryEvidence(result));
+        chat?.progress({
+          kind: "read",
+          from: result.period.from,
+          to: result.period.to,
+          rows: result.rows.length,
+        });
+      }
       return result;
     }
     if (name === "calc") {
       const expr =
         typeof args === "object" && args !== null && "expr" in args ? args.expr : undefined;
+      chat?.progress({ kind: "calc" });
       const result = calc(expr);
       if ("result" in result)
         evidence.push({ kind: "calc", expr: String(expr), result: result.result });
@@ -185,7 +215,15 @@ export async function askAgent(
     if (name === "set_category") {
       if (writes >= maxChanges)
         return { error: `At most ${maxChanges} category changes per question.` };
-      const result = await setCategory(db, owner, await readAskMode(db, owner), args);
+      chat?.progress({ kind: "category" });
+      await checkPermission();
+      const result = await setCategory(
+        db,
+        owner,
+        await readAskMode(db, owner),
+        args,
+        chat?.generation,
+      );
       if ("status" in result && (result.status === "proposal" || result.status === "applied")) {
         writes++;
         const { status, ...rest } = result;
@@ -207,6 +245,8 @@ export async function askAgent(
   try {
     // Six rounds of tool calls, then one turn without tools that must answer.
     for (let round = 1; round <= maxRounds + 1; round++) {
+      await checkPermission();
+      chat?.progress({ kind: "model", round });
       const last = round === maxRounds + 1;
       const result = await complete(config, messages, signal, last ? undefined : tools);
       if (result.finish_reason === "length") throw new Error("Truncated answer.");
@@ -234,7 +274,8 @@ export async function askAgent(
       }
     }
   } catch (error) {
-    if (error instanceof HttpError && error.status === 429 && !changes.length) throw error;
+    if (error instanceof HttpError && [403, 429].includes(error.status) && !changes.length)
+      throw error;
     // Provider failures can contain echoed prompts or credentials.
     if (changes.length) return partial();
     throw new HttpError(502, "Could not answer this spending question.");

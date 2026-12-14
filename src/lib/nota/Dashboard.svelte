@@ -6,13 +6,11 @@
   import { formatUnsignedAmount, netAmount } from "../../../app/money";
   import { ago, getNota, verdict } from "./context";
   import { go, inPlace, screenHref } from "./navigation";
-  import AskFud from "./AskFud.svelte";
   import TransferCheck from "./TransferCheck.svelte";
   import Meadow from "./Meadow.svelte";
   import TransactionRow from "./TransactionRow.svelte";
   import Icon from "./Icon.svelte";
   import styles from "../../../app/nota/nota.module.css";
-  let answering = $state(false);
   const nota = getNota();
   const live = $derived(nota.live);
   const data = $derived(live.home ?? nota.data!);
@@ -124,39 +122,33 @@
       {live.failedToday} struk belum terbaca. Periksa Gmail
     </a>
   {/if}
-  {#if current && !(empty && (connect || awaitingFirst))}<AskFud
-      inline
-      bind:active={answering}
-    />{/if}
-  {#if !answering}
-    {#if current}<TransferCheck />{/if}
-    <section class="feed" aria-label="Transaksi">
-      {#each timeline as day, i (day.date)}
-        <section>
-          <h2 class={day.date === live.today ? styles.srOnly : undefined}>
-            {current && day.date === live.today
-              ? "Hari ini"
-              : day.date === shiftDate(live.today, -1)
-                ? "Kemarin"
-                : dayLabel(day.date)}
-            {#if day.date !== live.today && day.transactions.length > 1}<span
-                >{netAmount(day.amountMinor)}</span
-              >{/if}
-          </h2>
-          {#each day.transactions.slice(0, i === 0 ? 6 : 3) as transaction (transaction._id)}
-            <TransactionRow {transaction} />
-          {/each}
-        </section>
-      {:else}
-        {#if !connect && !awaitingFirst}<p class={styles.empty}>
-            Belum ada transaksi bulan ini.
-          </p>{/if}
-      {/each}
-      <a class="history" href={resolve(all)} onclick={inPlace(() => go(all))}
-        >Riwayat lengkap <Icon name="ChevronRight" /></a
-      >
-    </section>
-  {/if}
+  {#if current}<TransferCheck />{/if}
+  <section class="feed" aria-label="Transaksi">
+    {#each timeline as day, i (day.date)}
+      <section>
+        <h2 class={day.date === live.today ? styles.srOnly : undefined}>
+          {current && day.date === live.today
+            ? "Hari ini"
+            : day.date === shiftDate(live.today, -1)
+              ? "Kemarin"
+              : dayLabel(day.date)}
+          {#if day.date !== live.today && day.transactions.length > 1}<span
+              >{netAmount(day.amountMinor)}</span
+            >{/if}
+        </h2>
+        {#each day.transactions.slice(0, i === 0 ? 6 : 3) as transaction (transaction._id)}
+          <TransactionRow {transaction} />
+        {/each}
+      </section>
+    {:else}
+      {#if !connect && !awaitingFirst}<p class={styles.empty}>
+          Belum ada transaksi bulan ini.
+        </p>{/if}
+    {/each}
+    <a class="history" href={resolve(all)} onclick={inPlace(() => go(all))}
+      >Riwayat lengkap <Icon name="ChevronRight" /></a
+    >
+  </section>
 </div>
 
 <style>

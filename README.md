@@ -128,9 +128,9 @@ The tool preserves record ids, links, references, Payee Groups, Repeating Paymen
 
 ## Tanya Fud
 
-Search from home with a merchant name or ask “Berapa habis di Maple Market?” in the demo. Tap the arrow in the empty field to expand common questions in place. Tap a question to open its answer or tap it again to close it. The other questions stay visible. The browser calculates the answers from the loaded Transactions. It can show the payments and refunds behind an answer, even in the local demo. Yesterday appears from the second day of the month. The seven-day comparison appears from day 14, when both periods fit in the loaded month. These questions never call a model.
+Use the bottom search field or Ctrl/Cmd+K on Home. Fud searches this month's Transactions and navigation commands in the browser. Enter opens the highlighted result. A Transaction opens its Payee with that payment highlighted. The example questions use local calculations and never call a model.
 
-Only the pilot Owner can choose **Kirim ke DeepSeek** after a local search. This action sends the question and requested spending summaries through Sumopod. Keep personal details out of questions.
+When there is no match, Enter selects **Tanya AI**. The pilot Owner can also choose it directly. Typing alone sends nothing to DeepSeek. Questions go through Sumopod only after the Owner enables access in Settings. Keep personal details out of questions.
 
 Set three values on the **API Worker only**. Use local `.dev.vars` for development and Worker secrets for deployment. Keep all three off the web Worker and the public preview.
 
@@ -138,9 +138,11 @@ Set three values on the **API Worker only**. Use local `.dev.vars` for developme
 - `SUMOPOD_MODEL` is the exact tool-capable DeepSeek model ID in the Sumopod account. Confirm it with fictional data before enabling private use.
 - `FUD_AGENT_OWNER_ID` is the verified WorkOS subject allowed to use the pilot. Remove it to disable the pilot.
 
-Apply migration 0011. The Owner turns Tanya Fud on in Pengaturan → Akses AI and picks Supervised or Full access; the choice lives in `askAccess`. The app posts `{ question }` (up to 500 characters) to `/api/fud/ai/ask`, which answers 403 while access is off. The Worker allows six rounds of tool calls and one final turn without tools, inside a 60-second limit. Each provider call counts against the daily and monthly AI limits.
+Apply migrations through 0012. The Owner turns Tanya Fud on in Pengaturan → Akses AI and picks Supervised or Full access. The choice lives in `askAccess`. The app posts `{ question, thread }` (up to 500 characters, null thread for a new chat) to `/api/fud/ai/chat`, which answers 403 while access is off. The Worker allows six rounds of tool calls and one final turn without tools, inside a 60-second limit. Each provider call counts against the daily and monthly AI limits.
 
-The model has three tools. `query` takes a Query spec, a semantic layer over the Owner's transactions. `calc` evaluates arithmetic. `set_category` changes one Payee's category. The Worker binds the verified Owner into every statement and validates every key, so a model cannot name an Owner, a column or SQL. The model sees merchant names, categories, dates and amounts in query results, as the disclosure in Settings says. It never sees email content, references, account identifiers or tokens. The answer is the model's prose beside the tool results it used. The app renders those results under the answer. A model can still pick the wrong period or filter, so the evidence stays on screen. Fud does not store conversations.
+The model has three tools. `query` takes a Query spec, a semantic layer over the Owner's transactions. `calc` evaluates arithmetic. `set_category` changes one Payee's category. The Worker binds the verified Owner into every statement and validates every key, so a model cannot name an Owner, a column or SQL. The model sees merchant names, categories, dates and amounts in query results, as the disclosure in Settings says. It never sees email content, references, account identifiers or tokens. The answer is the model's prose beside the tool results it used. The app renders those results under the answer. A model can still pick the wrong period or filter, so the evidence stays on screen.
+
+The Worker streams public progress events and the final answer as NDJSON. D1 stores each question, answer and displayed evidence for 72 hours by default. Set `FUD_PAID_OWNER_IDS` on the API Worker to a comma-separated list of paid WorkOS subjects for 365 days on new turns. The Owner can delete a thread. Expiry applies per turn, even in an active thread. Only the last four unexpired exchanges from the same thread enter the next request, with each answer limited to 1,200 characters. History never restores action buttons or model reasoning.
 
 Supervised mode returns a proposal and writes nothing. The app shows a card, and Setujui saves through the same path as the Correction screen. Full access saves through that path at once and offers Undo. A question may change at most five Payees. Neither mode can touch My accounts.
 

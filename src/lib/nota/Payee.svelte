@@ -34,6 +34,9 @@
   const nota = getNota();
   let { live, showMonth, monthHref } = $derived(nota);
 
+  const selected = $derived(
+    payee.transactions.find((row) => row._id === nota.selectedTransaction?._id),
+  );
   let visible = $state(3);
   let revealed = $state<string | null>(null);
   function revealHeading(element: HTMLHeadingElement, selected: boolean) {
@@ -84,6 +87,21 @@
 </script>
 
 <h1 class={styles.screenTitle}>{displayName(payee.counterparty) || "Tanpa nama"}</h1>
+{#if selected}
+  <section class="picked" aria-label="Transaksi yang dipilih">
+    <div>
+      {transactionName(selected)}<small
+        >{fullDate(jakartaDate(selected.occurredAt))} · {clock(selected.occurredAt)} WIB</small
+      >
+    </div>
+    <b
+      >{selected.direction === "credit" ? "+" : ""}{formatUnsignedAmount(
+        selected.amountMinor,
+        selected.currency,
+      )}</b
+    >
+  </section>
+{/if}
 {#if !onlyIncoming}<Correction {payee} />{/if}
 
 <dl class="stats">
@@ -220,6 +238,28 @@
 </section>
 
 <style>
+  .picked {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    background: var(--daily);
+    font-weight: 620;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+    padding: 16px;
+    border-radius: 16px;
+    margin: 12px 0;
+  }
+  .picked b {
+    flex: none;
+  }
+  .picked small {
+    display: block;
+    font-weight: 480;
+    color: var(--daily-label);
+    margin-top: 4px;
+  }
   h1 {
     overflow-wrap: anywhere;
   }

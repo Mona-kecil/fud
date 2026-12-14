@@ -177,7 +177,7 @@ export class GroupChanges {
     };
   }
 
-  async apply(id: string, caller?: McpOwner) {
+  async apply(id: string, caller?: McpOwner, askGeneration?: number) {
     if (caller) {
       const grant = await this.grant(caller);
       if (grant.access !== "write")
@@ -199,10 +199,19 @@ export class GroupChanges {
           `UPDATE groupChangeBatches SET status = 'applying'
         WHERE userId = ? AND id = ? AND status = 'pending' AND expiresAt > ?
         AND expectedVersion = (SELECT version FROM ownerGroupVersions WHERE userId = ?)
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM askAccess a WHERE a.userId = groupChangeBatches.userId
+          AND a.mode = 'full' AND a.generation = ?))
         AND (consentId IS NULL OR EXISTS (SELECT 1 FROM mcpGrants g WHERE g.userId = groupChangeBatches.userId
           AND g.consentId = groupChangeBatches.consentId AND g.access = 'write' AND g.generation = groupChangeBatches.grantGeneration))`,
         )
-        .bind(this.userId, id, Date.now(), this.userId),
+        .bind(
+          this.userId,
+          id,
+          Date.now(),
+          this.userId,
+          askGeneration ?? null,
+          askGeneration ?? null,
+        ),
       this.db
         .prepare(
           `DELETE FROM payees WHERE userId = ? AND ${claimed}

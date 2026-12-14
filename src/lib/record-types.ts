@@ -2,7 +2,8 @@ import type { OwnerPreferences, PreferencesInput } from "../../domain/preference
 import type { Ledger } from "../../worker/ledger";
 import type { GmailSettings, GmailStatus, GmailDisconnectResult } from "../../domain/gmail";
 
-import type { AskMode, AskResult } from "../../domain/ask";
+import type * as api from "../../app/data";
+import type { AskMode } from "../../domain/ask";
 import type { GroupId } from "../../domain/groups";
 import type { MonthData, RepeatingPaymentEnd, TrendsData } from "../../app/month";
 
@@ -53,7 +54,7 @@ export type Live = {
   preferences?: OwnerPreferences;
   setPreferences?: (input: PreferencesInput) => Promise<OwnerPreferences>;
   suggestCategory?: (name: string) => Promise<GroupId | null>;
-  ask?: { mode: AskMode; send: (question: string) => Promise<AskResult> };
+  ask?: { mode: AskMode; send: typeof api.ask; conversations?: typeof api.conversations };
   alerts?: PushSettings;
   demo?: { reset: () => void };
   refresh?: () => Promise<void>;

@@ -3,6 +3,13 @@
     name,
   }: {
     name:
+      | "Search"
+      | "Send"
+      | "History"
+      | "New"
+      | "Spark"
+      | "Trash"
+      | "Enter"
       | "ChatIcon"
       | "ReceiptIcon"
       | "DailyIcon"
@@ -31,7 +38,18 @@
   stroke-linejoin="round"
   aria-hidden="true"
 >
-  {#if name === "ChatIcon"}
+  {#if name === "Search"}<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+  {:else if name === "Send"}<path d="M12 20V4M5 11l7-7 7 7" stroke-width="2.3" />
+  {:else if name === "Enter"}<path d="M20 5v7a2 2 0 0 1-2 2H4m5-5-5 5 5 5" />
+  {:else if name === "New"}<path d="M12 4v16M4 12h16" />
+  {:else if name === "Trash"}<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />
+  {:else if name === "History"}<path d="M3 11a9 9 0 1 1 2.3 7M3 5v6h6M12 7v5l3 2" />
+  {:else if name === "Spark"}<path
+      d="M10 4c.8 6.8 2.2 8.2 9 9-6.8.8-8.2 2.2-9 9-.8-6.8-2.2-8.2-9-9 6.8-.8 8.2-2.2 9-9Z"
+      fill="currentColor"
+      stroke="none"
+    /><path d="M19 2v6m-3-3h6" />
+  {:else if name === "ChatIcon"}
     <path
       d="M4 18.5 3 22l5-2.5h8a6 6 0 0 0 6-6V9a6 6 0 0 0-6-6H8a6 6 0 0 0-6 6v4.5a6 6 0 0 0 2 5Z"
     />

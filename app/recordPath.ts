@@ -9,7 +9,10 @@ export function screenAt(path: string, params: Pick<URLSearchParams, "get" | "ha
 }
 
 export function recordPathFor(url: URL, month: string, today: string) {
-  if (month === today.slice(0, 7) && screenAt(url.pathname, url.searchParams) === "daily")
+  if (
+    month === today.slice(0, 7) &&
+    ["daily", "ask"].includes(screenAt(url.pathname, url.searchParams))
+  )
     return `home?today=${today}`;
   return `dashboard?${new URLSearchParams({ month, today })}`;
 }

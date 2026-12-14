@@ -114,7 +114,9 @@
       </label>
       <p id="ask-sharing" class={styles.rule}>
         DeepSeek melalui Sumopod menerima pertanyaanmu dan hasil query: nama penerima, kategori,
-        tanggal, dan nominal transaksi.
+        tanggal, dan nominal transaksi. Fud menyimpan percakapan selama 3 hari (1 tahun untuk akun
+        berbayar). Untuk pertanyaan lanjutan, DeepSeek menerima hingga 4 tanya jawab terakhir di
+        obrolan ini.
       </p>
       {#if ask.mode !== "off"}
         {#each [["supervised", "Supervised", "Fud mengusulkan kategori baru. Kamu menyetujui tiap perubahan."], ["full", "Full access", "Fud langsung menyimpan perubahan kategori. Kamu bisa membatalkannya."]] as const as [mode, label, effect] (mode)}

@@ -26,9 +26,15 @@ The commands select their Wrangler config explicitly. A bare `wrangler deploy` s
 2. Deploy the matching API and web builds in a coordinated cutover. Avoid mixing web and API versions during the switch. The preference request and dashboard response shapes changed. Reload stale web clients. Migration 0006 adds the incoming-money flag. The computed incoming flag also recognizes earlier BCA cash deposits, including writes by the previous API during rollout. Check that deposits no longer lower spending and that refunds still do. Test a payment, an incoming transfer and a refund on a fictional mailbox before offering the wider Gmail search. Older API versions cannot read grants with the new receipts source and would count incoming transfers as refunds. After activation use a compatible rollback build that understands both fields, or roll forward.
 3. After the rollback window closes and no old API versions serve traffic, back up D1 again. In a separate release, copy `docs/retire-payment-threshold.sql` to the next numbered file in `migrations/` and apply it. This step deletes the obsolete threshold values and prevents rollback to an API that reads them. The cleanup stays outside the automatic migration directory until then.
 
+## Tanya Fud rollout
+
+Apply migrations 0011 and 0012 before deploying the API Worker. Deploy the web Worker last. The old single-question endpoint remains available during rollout. Set `FUD_PAID_OWNER_IDS` only on the API Worker for paid accounts. Check a fictional conversation, a follow-up and deletion. Expired messages disappear on read. The scheduled cleanup removes expired rows hourly in production. Private staging runs maintenance on authenticated opens.
+
 ## API Worker settings
 
-Set `FUD_OPERATOR_IDS` to comma-separated WorkOS user IDs on the API Worker. Leave it unset to disable `/operations` and request sampling. `FUD_SAMPLE_EVERY` defaults to 10. Set it to 1 to measure every successful read on the monitored routes. Check access with an operator and a regular session. Keep these bindings off branch Previews.
+Apply migrations through 0013 before deploying Operations. Configure `FUD_OPERATOR_IDS` with the WorkOS subjects for that environment on the API Worker. The authenticated operator page is `/operations` on the web host. Branch Previews have no operator access. Check the route with an operator and a regular session.
+
+`FUD_SAMPLE_EVERY` defaults to 10 for successful requests on monitored routes. The API counts every 5xx and 429 outcome on those routes, including chat stream failures. Worker Logs can filter on `fud_api_outcome`, `fud_background_failed`, and `fud_provider_failed`. These events contain fixed labels, outcome, and duration. Keep invocation logging disabled to avoid capturing private request context.
 
 `FUD_AI_DAILY_CALLS` and `FUD_AI_MONTHLY_CALLS` default to 60 and 600 calls per Owner. Within those limits, `FUD_AI_RECEIPT_DAILY` and `FUD_AI_RECEIPT_MONTHLY` default to 12 and 240. `FUD_AI_CATEGORY_DAILY` and `FUD_AI_CATEGORY_MONTHLY` default to 12 and 180 for JeV. Each provider attempt consumes one call. Limits reset at midnight in Jakarta. Unset a cap to use its default. Zero, empty or invalid values block that class of calls.
 

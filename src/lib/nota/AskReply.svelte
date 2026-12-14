@@ -3,6 +3,8 @@
   import { dayLabel, displayName } from "../../../app/month";
   import { netAmount } from "../../../app/money";
   import { categoryLabel, getNota } from "./context";
+  import Icon from "./Icon.svelte";
+  import { Markdown } from "@ruckc/truss-markdown";
   import UndoCorrection from "./UndoCorrection.svelte";
   import styles from "../../../app/nota/nota.module.css";
 
@@ -91,7 +93,20 @@
   }
 </script>
 
-<p class="answer">{result.answer}</p>
+<Markdown
+  text={result.answer}
+  logLanguages={[]}
+  labels={{
+    copyCode: "Salin kode",
+    copied: "Disalin",
+    copyFailed: "Gagal menyalin",
+    plainText: "Teks",
+    codeRegion: (language) => "Kode " + language,
+    table: (columns, rows) => "Tabel, " + columns + " kolom dan " + rows + " baris",
+  }}
+>
+  {#snippet link({ children })}{@render children()}{/snippet}
+</Markdown>
 
 {#each result.proposals as proposal (proposal.payee)}
   {@const name = displayName(proposal.payee) || proposal.payee}
@@ -144,7 +159,7 @@
 
 {#if result.evidence.length}
   <details class="evidence">
-    <summary>Perhitungan</summary>
+    <summary>Perhitungan <Icon name="ChevronRight" /></summary>
     {#each result.evidence as item, index (index)}
       {#if item.kind === "calc"}
         <p class="calc">
@@ -205,11 +220,6 @@
 {/if}
 
 <style>
-  .answer {
-    margin: 0;
-    white-space: pre-line;
-    overflow-wrap: anywhere;
-  }
   .card {
     margin: 14px 0 0;
     padding: 12px 14px;
@@ -248,6 +258,13 @@
     letter-spacing: 0;
     line-height: 1.45;
     color: var(--ink-2);
+  }
+  summary :global(svg) {
+    width: 16px;
+    margin-left: 5px;
+  }
+  details[open] summary :global(svg) {
+    transform: rotate(90deg);
   }
   summary {
     min-height: 44px;

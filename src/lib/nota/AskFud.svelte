@@ -1,453 +1,523 @@
 <script lang="ts">
-  import { CallLimitError } from "../../../app/data";
-  import { tick } from "svelte";
+  import { ChatComposer, ChatMessage, ChatThread } from "@ruckc/truss-chat";
+  import "@ruckc/truss-ui/tokens.css";
+  import { tick, untrack } from "svelte";
   import { resolve } from "$app/paths";
-  import type { AskResult } from "../../../domain/ask";
-  import { countsInSpent, spentMinor } from "../../../domain/spendingRules";
-  import { netAmount } from "../../../app/money";
-  import { transactionName } from "../../../app/month";
-  import { answerSpending, questions, type Question } from "../../../app/spendingAnswers";
+  import type { Chat } from "./chat.svelte";
+  import { getNota } from "./context";
   import { go, inPlace } from "./navigation";
-  import TransactionRow from "./TransactionRow.svelte";
+  import Icon from "./Icon.svelte";
   import DailyMascot from "./DailyMascot.svelte";
   import AskReply from "./AskReply.svelte";
-  import Icon from "./Icon.svelte";
-  import { getNota, groupLabel } from "./context";
+  import QuickQuestions from "./QuickQuestions.svelte";
+  import ChatProgress from "./ChatProgress.svelte";
   import styles from "../../../app/nota/nota.module.css";
-  let { inline = false, active = $bindable(false) }: { inline?: boolean; active?: boolean } =
-    $props();
+
+  let { chat, back }: { chat: Chat; back: () => void } = $props();
   const nota = getNota();
-  const day = $derived(Number(nota.live.today.slice(8)));
-  const prompts = $derived(
-    questions.filter(({ id }) => (id !== "week" || day >= 14) && (id !== "yesterday" || day >= 2)),
-  );
-  let examples = $state(false);
-  let expanded = $state<Question>();
-  let examplesButton = $state<HTMLButtonElement>();
-  const prefix = $props.id();
-  let query = $state("");
-  let limit = $state(10);
-  let busy = $state(false);
-  let error = $state(false);
-  let limited = $state(false);
-  let denied = $state(false);
-  let response = $state<AskResult>();
-  // Typing filters the loaded record by a plain, case-insensitive match on the name.
-  const term = $derived(query.trim().toLowerCase());
-  const source = $derived(
-    nota.live.home
-      ? nota.live.history
-        ? { ...nota.live.home, transactions: nota.live.history }
-        : nota.live.history
-      : nota.data,
-  );
-  $effect(() => {
-    if ((expanded || term) && nota.live.historyStale) nota.live.requestHistory?.();
+  const access = $derived(nota.live.ask);
+  const enabled = $derived(access && access.mode !== "off");
+  const busy = $derived(!!chat.pending || chat.loading);
+  let history = $state(false);
+  let confirm = $state(false);
+  let pane: HTMLDivElement;
+  let composer = $state<ReturnType<typeof ChatComposer>>();
+  let follow = $state(true);
+  const date = new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "numeric",
+    month: "short",
   });
+  const settings = $derived(nota.href("settings") + "#akses-ai");
+  let now = $state(Date.now());
+  const visible = $derived(access ? chat.turns.filter((turn) => turn.expiresAt > now) : []);
+  const sessions = $derived(chat.threads.filter((t) => t.titleExpiresAt > now));
   $effect(() => {
-    active = term !== "";
+    const next = Math.min(
+      ...visible.map((t) => t.expiresAt),
+      ...sessions.map((t) => t.titleExpiresAt),
+    );
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(
+      () => {
+        now = Date.now();
+        if (chat.threads.some((t) => t.titleExpiresAt <= now)) void chat.list();
+      },
+      Math.min(2_000_000_000, Math.max(0, next - Date.now())),
+    );
+    return () => clearTimeout(timer);
   });
-  const found = $derived(
-    source && term
-      ? source.transactions.filter((row) =>
-          (transactionName(row) + " " + row.counterparty).toLowerCase().includes(term),
-        )
-      : [],
-  );
-  const counted = $derived(found.filter(countsInSpent));
-  const local = $derived(
-    source && expanded ? answerSpending(expanded, source, nota.live.today, groupLabel) : undefined,
-  );
-  const settled = $derived(!busy && !response && !error && !limited && !denied);
 
-  function reset() {
-    expanded = undefined;
-    response = undefined;
-    error = false;
-    limited = false;
-    denied = false;
+  const hasHistory = $derived(!!access?.conversations);
+  $effect(() => {
+    if (hasHistory) untrack(() => void chat.list());
+  });
+  function send(question: string) {
+    follow = true;
+    confirm = false;
+    void chat.send(question);
+    composer?.focus({ preventScroll: true });
   }
-  async function submit() {
-    const send = nota.live.ask;
-    const question = query.trim();
-    if (!question || !send || busy) return;
-    reset();
-    examples = false;
-    if (send.mode === "off") {
-      denied = true;
-      return;
-    }
-    busy = true;
-    try {
-      response = await send.send(question);
-    } catch (cause) {
-      if (cause instanceof CallLimitError) limited = true;
-      else error = true;
-    } finally {
-      busy = false;
-    }
-  }
-  function toggleExamples() {
-    examples = !examples;
-    expanded = undefined;
-  }
-
-  async function toggleAnswer(id: Question, trigger: HTMLButtonElement) {
+  function newChat() {
     if (busy) return;
-    const opening = expanded !== id;
-    reset();
-    if (!opening) return;
-    expanded = id;
-    limit = 3;
-    await tick();
-    if (expanded !== id || !trigger.isConnected) return;
-    // Keep the selected question in view when the previous answer above it closes.
-    trigger.scrollIntoView({ block: "nearest" });
-    document.getElementById(prefix + id + "-summary")?.scrollIntoView({ block: "nearest" });
+    chat.fresh();
+    history = false;
+    confirm = false;
+    follow = true;
+    void tick().then(() => composer?.focus({ preventScroll: true }));
   }
-
-  function escape(event: KeyboardEvent) {
-    if (
-      event.key !== "Escape" ||
-      event.defaultPrevented ||
-      document.querySelector('[aria-modal="true"]')
-    )
-      return;
-    if (expanded) {
-      const trigger = document.getElementById(prefix + expanded);
-      expanded = undefined;
-      trigger?.focus();
-    } else if (inline && examples) {
-      toggleExamples();
-      examplesButton?.focus();
-    } else return;
-    event.preventDefault();
+  async function earlier() {
+    const messages = pane.querySelector('[role="log"]')!;
+    follow = false;
+    const height = messages.scrollHeight;
+    if (chat.thread) await chat.open(chat.thread, true);
+    await tick();
+    if (messages.isConnected) messages.scrollTop += messages.scrollHeight - height;
+  }
+  function open(id: string) {
+    history = false;
+    confirm = false;
+    follow = true;
+    void chat.open(id);
   }
 </script>
 
-<svelte:window onkeydown={escape} />
-
-{#if !inline}<h1 class={styles.screenTitle}>Tanya Fud</h1>{/if}
-<form
-  onsubmit={(event) => {
-    event.preventDefault();
-    void submit();
-  }}
->
-  <Icon name="ChatIcon" />
-  <input
-    type="search"
-    aria-label="Tanya Fud atau cari transaksi"
-    placeholder={inline ? "Tanya Fud atau cari transaksi" : "Berapa habis di Kopi?"}
-    maxlength="500"
-    enterkeyhint={nota.live.ask ? "send" : "search"}
-    bind:value={query}
-    disabled={busy}
-    oninput={() => {
-      reset();
-      limit = 10;
-      examples = false;
-    }}
-  />
-  {#if inline && !query.trim()}
+<div class="layout" class:history>
+  <header>
     <button
-      type="button"
-      class="examples"
-      bind:this={examplesButton}
-      aria-controls={prefix + "-questions"}
-      aria-expanded={examples}
-      onclick={toggleExamples}
-      aria-label="Contoh pertanyaan"><Icon name="ChevronRight" /></button
+      class={styles.iconButton}
+      aria-label="Kembali"
+      onclick={() => (history ? (history = false) : back())}><Icon name="ChevronLeft" /></button
     >
-  {:else if query.trim() && nota.live.ask}<button
-      type="submit"
-      aria-label="Tanya Fud"
-      disabled={busy}><Icon name="ChevronRight" /></button
-    >
-  {/if}
-</form>
-{#if term}
-  {@render agent()}
-  {#if settled}
-    {@render matches()}
-  {/if}
-  <button
-    class={styles.chip}
-    disabled={busy}
-    onclick={() => {
-      reset();
-      query = "";
-    }}>{inline ? "Kembali ke riwayat" : "Hapus pencarian"}</button
-  >
-{/if}
-
-<div class="prompts" id={prefix + "-questions"} hidden={inline && !examples}>
-  {#if !inline || examples}
-    {#each prompts as prompt (prompt.id)}
-      {@const open = expanded === prompt.id}
-      <div class="question" class:open>
-        <button
-          class="trigger"
-          id={prefix + prompt.id}
-          aria-expanded={open}
-          aria-controls={prefix + prompt.id + "-answer"}
-          disabled={busy}
-          onclick={(event) => toggleAnswer(prompt.id, event.currentTarget)}
-        >
-          {prompt.label}<Icon name="ChevronRight" />
-        </button>
-        <div class="details" id={prefix + prompt.id + "-answer"} hidden={!open}>
-          {#if open}{@render example()}{/if}
-        </div>
+    <h1>{history ? "Riwayat obrolan" : "Tanya Fud"}</h1>
+    {#if access}
+      <button
+        class="compact {styles.iconButton}"
+        aria-label="Riwayat obrolan"
+        aria-expanded={history}
+        onclick={() => (history = !history)}><Icon name="History" /></button
+      >
+      <button class={styles.iconButton} aria-label="Obrolan baru" disabled={busy} onclick={newChat}
+        ><Icon name="New" /></button
+      >
+    {/if}
+  </header>
+  {#if access}
+    <aside aria-label="Riwayat obrolan">
+      <div class="heading">
+        <h2>Riwayat</h2>
+        {#if chat.days}<span>{chat.days === 3 ? "3 hari" : "1 tahun"}</span>{/if}
       </div>
-    {/each}
+      {#each sessions as item (item.thread)}
+        <button
+          class="thread"
+          aria-current={chat.thread === item.thread ? "true" : undefined}
+          disabled={busy}
+          onclick={() => open(item.thread)}
+        >
+          <span>{item.title}</span><time datetime={new Date(item.updatedAt).toISOString()}
+            >{date.format(item.updatedAt)}</time
+          >
+        </button>
+      {:else}
+        <p class="hint">
+          {chat.listing ? "Memuat obrolan…" : chat.historyError || "Belum ada obrolan."}
+        </p>
+      {/each}
+      {#if chat.historyError || chat.more}
+        <button
+          class={styles.chip}
+          disabled={chat.listing}
+          onclick={() => void chat.list(!chat.historyError)}
+          >{chat.historyError ? "Muat ulang" : "Lihat lainnya"}</button
+        >
+      {/if}
+    </aside>
   {/if}
+  <div class="pane" bind:this={pane} class:alone={!access}>
+    {#if !visible.length && !chat.pending && !chat.loading && !chat.failure}
+      <div class="start">
+        <section class="empty">
+          <div class="portrait"><DailyMascot mood="active" /></div>
+          <h2>Mulai dari mana?</h2>
+          <QuickQuestions />
+        </section>
+      </div>
+    {:else}
+      <ChatThread bind:follow label="Obrolan dengan Fud" jumpLabel="Ke pesan terbaru">
+        <div class="inner">
+          {#if chat.thread}
+            <div class="actions">
+              {#if chat.earlier}<button class={styles.chip} disabled={busy} onclick={earlier}
+                  >Pesan sebelumnya</button
+                >{/if}
+              {#if confirm}
+                <span>Hapus obrolan ini?</span>
+                <button class={styles.chip} onclick={() => (confirm = false)}>Batal</button>
+                <button
+                  class={styles.button}
+                  data-danger=""
+                  disabled={busy}
+                  onclick={() => {
+                    confirm = false;
+                    void chat.remove();
+                  }}>Hapus</button
+                >
+              {:else}
+                <button
+                  class={styles.iconButton}
+                  disabled={busy}
+                  aria-label="Hapus obrolan"
+                  onclick={() => (confirm = true)}><Icon name="Trash" /></button
+                >
+              {/if}
+            </div>
+          {/if}
+          {#if chat.loading}<p role="status" class="hint">Memuat obrolan…</p>{/if}
+          {#each visible as turn (turn.id)}
+            <ChatMessage role="user" label="Kamu" plain text={turn.question} />
+            <div class="answer">
+              <div class="avatar"><DailyMascot mood="new" /></div>
+              <ChatMessage label="Fud" announce={chat.latest === turn.id}
+                ><AskReply result={turn.result} /></ChatMessage
+              >
+            </div>
+          {/each}
+          {#if chat.pending}
+            <ChatMessage role="user" label="Kamu" plain text={chat.pending} />
+            <div class="answer">
+              <div class="avatar"><DailyMascot mood="above" /></div>
+              <ChatProgress steps={chat.steps} />
+            </div>
+          {/if}
+        </div>
+      </ChatThread>{/if}
+    <div class="foot">
+      {#if chat.failure || chat.historyError}<p class="notice" role="alert">
+          {chat.failure || chat.historyError}
+        </p>{/if}
+      {#if access}
+        {#if !enabled}
+          <p class="notice">
+            Izinkan DeepSeek di <a href={resolve(settings)} onclick={inPlace(() => go(settings))}
+              >Pengaturan</a
+            > untuk bertanya.
+          </p>
+        {/if}
+        <ChatComposer
+          bind:this={composer}
+          bind:value={chat.draft}
+          onsend={send}
+          {busy}
+          disabled={!enabled}
+          inputAttrs={{ maxlength: 500, autocomplete: "off" }}
+          maxRows={5}
+          label="Pesan untuk Fud"
+          sendLabel="Kirim pertanyaan"
+          placeholder={visible.length ? "Tanya lagi…" : "Tulis pertanyaan…"}
+        />
+      {/if}
+    </div>
+  </div>
 </div>
 
-{#snippet agent()}
-  {#if busy}
-    <div class="reply" role="status" aria-busy="true">
-      {#if !inline}<div class="friend"><DailyMascot mood="quiet" /></div>{/if}
-      Mencari jawaban…
-    </div>
-  {:else if response}
-    <div class="reply" role="status">
-      {#if !inline}<div class="friend"><DailyMascot mood="new" /></div>{/if}
-      <AskReply result={response} />
-    </div>
-    <button class={styles.chip} onclick={reset}>Kembali ke hasil pencarian</button>
-  {:else if error}
-    <div class="reply" role="alert">Fud belum bisa menjawab. Coba lagi.</div>
-  {:else if limited}
-    <p class="note" role="status">Batas AI tercapai. Hasil di bawah berasal dari catatanmu.</p>
-    {@render matches()}
-  {:else if denied}
-    <p class="note" role="status">
-      Izinkan DeepSeek di <a
-        href={resolve(nota.href("settings") + "#akses-ai")}
-        onclick={inPlace(() => go(nota.href("settings") + "#akses-ai"))}>Pengaturan</a
-      > untuk bertanya.
-    </p>
-    {@render matches()}
-  {/if}
-{/snippet}
-
-{#snippet matches()}
-  {#if source === null}
-    <button class={styles.chip} onclick={() => nota.live.requestHistory?.()}
-      >Riwayat belum termuat. Coba lagi</button
-    >
-  {:else if !source || nota.historyPending}
-    <p class="note" role="status">Memperbarui pengeluaran…</p>
-  {:else if !found.length}
-    <p class="note" role="status">Tidak ada transaksi yang cocok.</p>
-  {:else}
-    <p class="note" role="status">
-      {counted.length
-        ? `${netAmount(counted.reduce((sum, row) => sum + spentMinor(row), 0))} dari ${counted.length} transaksi.`
-        : `${found.length} transaksi, tidak dihitung.`}
-    </p>
-    {#each found.slice(0, limit) as transaction (transaction._id)}
-      <TransactionRow {transaction} recent anchor />
-    {/each}
-    {#if found.length > limit}<button class={styles.chip} onclick={() => (limit += 10)}
-        >Lihat lainnya</button
-      >{/if}
-  {/if}
-{/snippet}
-
-{#snippet example()}
-  <div class="reply" id={expanded ? prefix + expanded + "-summary" : undefined} role="status">
-    {#if !inline && !expanded}<div class="friend"><DailyMascot mood="usual" /></div>{/if}
-    {#if source === null}<button class={styles.chip} onclick={() => nota.live.requestHistory?.()}
-        >Riwayat belum termuat. Coba lagi</button
-      >
-    {:else if !source || nota.historyPending}Memperbarui pengeluaran…
-    {:else}{local?.text}{/if}
-  </div>
-  {#if local && !nota.historyPending}
-    {#if expanded === "month"}
-      <a
-        class={styles.chip}
-        href={resolve(nota.href("reports"))}
-        onclick={inPlace(() => go(nota.href("reports")))}>Lihat ringkasan bulan ini</a
-      >
-    {:else}
-      {#each local.transactions.slice(0, limit) as transaction (transaction._id)}
-        <TransactionRow {transaction} recent anchor={!inline} />
-      {/each}
-      {#if local.transactions.length > limit}<button
-          class={styles.chip}
-          onclick={() => (limit += 10)}>Lihat lainnya</button
-        >{/if}
-    {/if}
-  {/if}
-{/snippet}
-
 <style>
-  form,
-  .trigger {
+  .layout {
+    --tr-primary: var(--yellow);
+    --tr-on-primary: var(--on-yellow);
+    --tr-primary-container: var(--daily);
+    --tr-on-primary-container: var(--ink);
+    --tr-on-surface: var(--ink);
+    --tr-on-surface-variant: var(--ink-2);
+    --tr-surface: var(--raised);
+    --tr-surface-container: var(--press);
+    --tr-surface-container-high: var(--press);
+    --tr-outline-variant: var(--rule);
+    --tr-placeholder: var(--ink-2);
+    --tr-control-h: 44px;
+    --tr-text-sm: 14px;
+    --tr-radius-lg: 20px;
+    --tr-space-2: 10px;
+    --tr-space-3: 16px;
+    --tr-font-sans: var(--nota-sans), sans-serif;
+
+    height: 100%;
+    margin: auto;
+    max-width: 1120px;
+    padding-inline: var(--gutter);
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: clamp(18px, 3vw, 52px);
+  }
+  header,
+  .heading,
+  .thread,
+  .actions {
     display: flex;
     align-items: center;
-    gap: 8px;
   }
-  form {
-    padding: 6px 7px 6px 16px;
-    margin: 22px 0;
+  header {
+    grid-column: 1/-1;
+    gap: 6px;
+    padding: calc(env(safe-area-inset-top) + 10px) 0 12px;
+    margin: 0 -9px;
+  }
+  h1,
+  h2 {
+    font-size: 21px;
+    font-weight: 760;
+    letter-spacing: -0.04em;
+  }
+  h1 {
+    margin-right: auto;
+  }
+  .compact {
+    display: none;
+  }
+  aside {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--rule) transparent;
+    padding: 10px 10px 18px;
     background: var(--raised);
-    border-radius: 24px;
     border: 1px solid var(--rule);
+    border-radius: 22px;
+    margin-bottom: 20px;
   }
-  form > :global(svg) {
-    color: var(--g-wallets);
+  .heading,
+  .thread {
+    gap: 10px;
+    justify-content: space-between;
+    padding: 12px;
+  }
+  .heading h2 {
+    font-size: 17px;
+  }
+  .thread {
+    cursor: pointer;
+    text-align: left;
+    font-size: 14px;
+    min-height: 48px;
+    border-radius: 12px;
+    width: 100%;
+    font-weight: 560;
+  }
+  .thread span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  time,
+  .heading span {
+    font-size: 12px;
+    color: var(--ink-2);
     flex: none;
   }
-  form input::placeholder {
+  .thread[aria-current] {
+    background: var(--daily);
+  }
+  .hint,
+  .notice {
+    font-size: 14px;
     color: var(--ink-2);
-    opacity: 1;
+    padding: 10px 12px;
+    line-height: 1.5;
   }
-  form {
-    box-shadow: 0 3px 8px color-mix(in srgb, var(--shadow) 40%, transparent);
+  .notice a {
+    text-decoration: underline;
+    font-weight: 700;
   }
-  @media (max-width: 480px) {
-    form {
-      padding: 4px 4px 4px 12px;
-      gap: 5px;
-      margin-block: 12px;
-      border-radius: 18px;
-    }
-    form input::placeholder {
-      font-size: 14px;
-    }
-    form > :global(svg) {
-      width: 20px;
-    }
+  .notice[role="alert"] {
+    color: var(--red);
   }
-  @media (max-width: 352px) {
-    form > :global(svg) {
-      display: none;
-    }
+  .pane {
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
   }
-  form:focus-within {
+  .alone {
+    grid-column: 1/-1;
+  }
+  .inner {
+    display: flex;
+    flex-direction: column;
+  }
+  .inner,
+  .foot {
+    width: 100%;
+    max-width: 680px;
+    margin-inline: auto;
+    padding-inline: 5px;
+  }
+  .foot {
+    padding-bottom: clamp(10px, 2vh, 22px);
+    padding-top: 8px;
+  }
+  .actions {
+    justify-content: flex-end;
+    gap: 12px;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .actions :global(svg) {
+    width: 18px;
+  }
+  .start {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .empty {
+    margin: clamp(6px, 6vh, 72px) auto 0;
+    max-width: 480px;
+  }
+  .portrait {
+    width: 84px;
+    margin: auto;
+  }
+  .empty h2 {
+    font-size: 26px;
+    text-align: center;
+    margin: 6px 0 20px;
+  }
+  .pane :global(.content) {
+    padding: 0;
+  }
+  .pane :global(.tr-visually-hidden) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .inner :global(.msg[data-role="user"]) {
+    margin: 12px 0 18px auto;
+  }
+  .inner :global(.md ul) {
+    list-style: disc;
+  }
+  .inner :global(.md ol) {
+    list-style: decimal;
+  }
+  .inner :global(.md strong) {
+    font-weight: 740;
+  }
+  .inner :global(.cs .icon) {
+    color: var(--g-wallets);
+  }
+  .answer {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+    margin-bottom: 30px;
+  }
+  .avatar {
+    width: 40px;
+  }
+  .answer > :global(:nth-child(2)) {
+    min-width: 0;
+    padding-top: 5px;
+  }
+  .foot :global(.composer) {
+    background: var(--raised);
+    padding: 7px;
+    border: 1px solid var(--rule);
+    box-shadow: 0 3px 14px var(--shadow);
+    border-radius: 23px;
+  }
+  .foot :global(.composer:focus-within) {
     border-color: var(--ink-2);
   }
-  form input {
-    min-width: 0;
-    flex: 1;
-    min-height: 44px;
+  .foot :global(.tr-control) {
+    display: flex;
+    padding-block: 10px;
+  }
+  .foot :global(textarea) {
     font-size: 16px;
+    line-height: 1.5;
     outline: none !important;
   }
-  form .examples {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    color: var(--ink);
-  }
-  .examples :global(svg),
-  .trigger :global(svg) {
-    transform: rotate(90deg);
-    flex: none;
-  }
-  .examples[aria-expanded="true"] :global(svg),
-  .open .trigger :global(svg) {
-    transform: rotate(-90deg);
-  }
-  form button[type="submit"] {
+  .foot :global(.tr-btn) {
+    border-radius: 16px;
     width: 44px;
     height: 44px;
     background: var(--yellow);
     color: var(--on-yellow);
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
+  }
+  .foot :global(.tr-btn:disabled) {
+    background: var(--press);
+    color: var(--ink-2);
   }
   button {
-    cursor: pointer;
     touch-action: manipulation;
   }
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .trigger {
-    font-size: 16px;
-    text-align: left;
-    width: 100%;
-    justify-content: space-between;
-    padding: 14px 16px;
-    min-height: 56px;
-    font-weight: 600;
-    border-radius: 12px;
-  }
-  .question {
-    border-radius: 18px;
-  }
-  .open {
-    background: var(--press);
-  }
-  .open .trigger {
-    font-weight: 720;
-  }
-  .trigger:active,
-  .examples:active {
-    background: var(--press);
-  }
-  .details {
-    padding: 0 16px 12px;
-  }
-  .details .reply {
-    background: none;
-    padding: 0;
-    border-radius: 0;
-    font-weight: 500;
-    font-size: 16px;
-    line-height: 1.55;
-    margin: 0 0 6px;
-    color: var(--ink-2);
-  }
-  .trigger :global(svg) {
-    width: 17px;
-    color: var(--ink-2);
-  }
-  .reply {
-    display: flow-root;
-    background: var(--daily);
-    border-radius: 24px;
-    padding: clamp(18px, 3vw, 30px);
-    margin-bottom: 12px;
-    font-size: clamp(19px, 2.3vw, 25px);
-    font-weight: 680;
-    letter-spacing: -0.025em;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-    white-space: pre-line;
-  }
-  .friend {
-    float: right;
-    width: clamp(68px, 12vw, 100px);
-    margin-left: 15px;
-  }
-  .note {
-    font-size: 14px;
-    line-height: 1.55;
-    color: var(--ink-2);
-    margin: 20px 0;
-    display: block;
-    font-weight: 450;
-    letter-spacing: 0;
-  }
-  .note a {
-    color: inherit;
-    font-weight: 650;
-    text-decoration: underline;
-  }
   @media (hover: hover) and (pointer: fine) {
-    .trigger[aria-expanded="false"]:hover,
-    .examples:hover {
+    .thread:not([aria-current]):hover {
       background: var(--press);
+    }
+  }
+  @media (max-width: 800px) {
+    .layout {
+      --tr-primary: var(--yellow);
+      --tr-on-primary: var(--on-yellow);
+      --tr-primary-container: var(--daily);
+      --tr-on-primary-container: var(--ink);
+      --tr-on-surface: var(--ink);
+      --tr-on-surface-variant: var(--ink-2);
+      --tr-surface: var(--raised);
+      --tr-surface-container: var(--press);
+      --tr-surface-container-high: var(--press);
+      --tr-outline-variant: var(--rule);
+      --tr-placeholder: var(--ink-2);
+      --tr-control-h: 44px;
+      --tr-text-sm: 14px;
+      --tr-radius-lg: 20px;
+      --tr-space-2: 10px;
+      --tr-space-3: 16px;
+      --tr-font-sans: var(--nota-sans), sans-serif;
+
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .compact {
+      display: grid;
+    }
+    aside,
+    .history .pane {
+      display: none;
+    }
+    .history aside {
+      display: block;
+    }
+    .avatar {
+      width: 30px;
+    }
+    .answer {
+      grid-template-columns: 30px minmax(0, 1fr);
+      gap: 8px;
+    }
+    .answer > :global(:nth-child(2)) {
+      padding-top: 1px;
+    }
+    .inner,
+    .foot {
+      padding-inline: 1px;
+    }
+    .start {
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    .empty {
+      margin-top: 6px;
+    }
+    .empty h2 {
+      font-size: 23px;
+    }
+    .portrait {
+      width: 68px;
     }
   }
 </style>

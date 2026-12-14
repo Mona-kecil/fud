@@ -4,7 +4,7 @@ import { Miniflare } from "miniflare";
 import { beforeAll, afterAll, beforeEach, expect, test, vi } from "vitest";
 import { reserveCall } from "../worker/ai-usage";
 import type { Env } from "../worker/env";
-import { meter, measurement } from "../worker/metrics";
+import { meter, measurement, recordBackground } from "../worker/metrics";
 import { operations, pruneOperations } from "../worker/operations";
 import { jakartaDate } from "../domain/spendingRules";
 
@@ -21,7 +21,7 @@ beforeAll(async () => {
   await applyMigrations(DB);
 });
 beforeEach(async () => {
-  for (const table of ["apiMetrics", "aiUsage", "gmailConnections"])
+  for (const table of ["apiMetrics", "aiUsage", "gmailConnections", "backgroundMetrics"])
     await env.DB.prepare("DELETE FROM " + table).run();
 });
 afterAll(async () => runtime.dispose());
@@ -145,4 +145,41 @@ test("the benchmark and sampled API count batched D1 reads without sharing reque
     queries: 1,
   });
   expect(second.stats).toEqual({ rowsRead: 0, rowsWritten: 0, queries: 0 });
+});
+
+test("hourly drilldowns separate sampled successes from all failures and provider limits", async () => {
+  const req = new Request("https://fud.test/ai/chat?private=ignore", { method: "POST" });
+  await measurement(req, env)!.record(200, 3700);
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
+  try {
+    const sampled = { ...env, FUD_SAMPLE_EVERY: "10" };
+    await measurement(req, sampled)!.record(200, 1200);
+    await measurement(req, sampled)!.record(502, "provider message");
+    await measurement(req, sampled)!.record(429, "owner budget");
+  } finally {
+    random.mockRestore();
+  }
+  await recordBackground(env, "gmail", true, Date.now() - 48 * 3600000);
+  await recordBackground(env, "merchant", false, Date.now());
+  const today = await operations(env, "root");
+  expect(today.routes.find((r) => r.endpoint === "chat")).toMatchObject({
+    samples: 1,
+    errors: 1,
+    limited: 1,
+    hours: [{ samples: 1, errors: 1, limited: 1 }],
+  });
+  expect(today.background).toContainEqual({
+    job: "gmail",
+    completed: 0,
+    failed: 0,
+    lastFailure: null,
+  });
+  const week = await operations(env, "root", 168);
+  expect(week.background).toContainEqual({
+    job: "gmail",
+    completed: 0,
+    failed: 1,
+    lastFailure: expect.any(Number),
+  });
+  expect(JSON.stringify(week)).not.toMatch(/ignore|provider message|owner budget/);
 });

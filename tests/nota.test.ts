@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 
+import type { AskResult } from "../domain/ask";
 import { defaultPolicy } from "../domain/spendingPolicy";
 import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import Demo from "../src/lib/Demo.svelte";
 import AiControl from "../src/lib/nota/AiControl.svelte";
@@ -22,6 +23,9 @@ vi.mock("$app/navigation", async () => ({
   goto: (await import("./fixtures/svelte-harness.svelte")).goto,
 }));
 
+beforeAll(async () => {
+  await import("../src/lib/nota/AskFud.svelte");
+}, 30000);
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
@@ -69,6 +73,10 @@ const text = (element: Element) => element.textContent?.replace(/\s+/g, " ").tri
 const mount = async (live: Live, url = "/?month=2026-10") => {
   window.history.replaceState(null, "", url);
   await act(async () => root.render(createElement(Nota, { live })));
+  if (url === "/?section=ask")
+    await vi.waitFor(() => expect(container.querySelector(".prompts")).not.toBeNull(), {
+      timeout: 15000,
+    });
 };
 function button(name: string | RegExp, scope: ParentNode = document) {
   const matches = [
@@ -756,11 +764,12 @@ test("home opens on today, searches by name and keeps the month total independen
   expect(text(container)).toContain("Rp 14.000 dari 4 transaksi");
   expect(text(container)).toContain("pengembalian dana");
   expect(hero()).toBe("Rp 9.000");
-  expect(rows()).toEqual(["nota-9", "nota-8", "nota-7", "nota-6"]);
+  expect(rows()).toEqual(["nota-9", "nota-8", "nota-7"]);
+  expect(container.querySelectorAll(".results .option")).toHaveLength(4);
   expect(text(container.querySelector("[data-month-total]")!)).toBe("Rp 14.000");
   await enter('input[type="search"]', "kemarin habis berapa?");
   expect(text(container)).toContain("Tidak ada transaksi yang cocok.");
-  await click(button("Kembali ke riwayat"));
+  await click(button("Hapus pencarian"));
   await click(container.querySelector<HTMLAnchorElement>('a[href="/?month=2026-10"]')!);
   expect(rows()).toEqual(["nota-9", "nota-8", "nota-7", "nota-6"]);
 });
@@ -797,18 +806,48 @@ const askResult = {
   proposals: [],
   changes: [],
 };
-const submit = () =>
-  act(() =>
+function completed(question: string, result: AskResult = askResult, id = 1) {
+  return {
+    type: "done" as const,
+    thread: "thread",
+    turn: { id, question, createdAt: Date.now(), expiresAt: Date.now() + 3 * 86400000, result },
+  };
+}
+const submit = async () => {
+  await act(() =>
     container
       .querySelector("form")!
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
+  if (window.location.search === "?section=ask")
+    await vi.waitFor(() => expect(container.querySelector("textarea")).not.toBeNull(), {
+      timeout: 15000,
+    });
+};
+
+test("arrow keys select a transaction and open it above the merchant history without calling AI", async () => {
+  const send = vi.fn();
+  const live = liveData({ ask: { mode: "full", send } });
+  await mount(live, "/");
+  await enter('input[type="search"]', "grab");
+  await act(() =>
+    container
+      .querySelector("input[type=search]")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+      ),
+  );
+  await submit();
+  expect(live.markSeen).toHaveBeenCalledWith(live.data!.transactions[1]._id);
+  expect(container.querySelector('[aria-label="Transaksi yang dipilih"]')).not.toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
 
 test("typing filters by name without parsing, and nothing is sent until Enter", async () => {
-  const send = vi.fn().mockResolvedValue(askResult);
+  const send = vi.fn();
   await mount(liveData({ ask: { mode: "supervised", send } }), "/");
   await enter('input[type="search"]', "berapa habis di Grab?");
-  expect(text(container)).toContain("Tidak ada transaksi yang cocok.");
+  expect(button("Tanya AI")).toBeTruthy();
   await enter('input[type="search"]', "grab");
   expect(text(container)).toContain("dari 2 transaksi");
   expect(window.location.search).toBe("");
@@ -817,16 +856,35 @@ test("typing filters by name without parsing, and nothing is sent until Enter", 
 });
 
 test("Enter sends one question, shows the loading state, then the answer and its working", async () => {
-  const pending = Promise.withResolvers<typeof askResult>();
-  const send = vi.fn().mockReturnValue(pending.promise);
+  const pending = Promise.withResolvers<ReturnType<typeof completed>>();
+  const send = vi
+    .fn()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(
+      completed(
+        "Kemarin?",
+        {
+          ...askResult,
+          answer:
+            "**Hemat**\n\n|A|B|\n|---|---|\n|1|2|\n\n<img src=x> ![pixel](https://external.example/pixel) [cek](https://external.example)",
+        },
+        2,
+      ),
+    );
   await mount(liveData({ ask: { mode: "supervised", send } }), "/");
-  await enter('input[type="search"]', "grab");
+  const question = "berapa habis di Grab?";
+  await enter('input[type="search"]', question);
   await submit();
-  expect(send).toHaveBeenCalledExactlyOnceWith("grab");
-  expect(text(container)).toContain("Mencari jawaban…");
+  expect(send).toHaveBeenCalledExactlyOnceWith(question, null, expect.any(Function));
+  expect(text(container)).toContain("Mengirim pertanyaan…");
+  await act(() => {
+    send.mock.calls[0][2]({ kind: "model", round: 1 });
+    send.mock.calls[0][2]({ kind: "query" });
+  });
+  expect(text(container)).toContain("Membaca transaksi…");
+  expect(text(container.querySelector("details")!)).toContain("Menunggu DeepSeek");
   expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
-  expect(container.querySelector<HTMLInputElement>('input[type="search"]')!.disabled).toBe(true);
-  await act(async () => pending.resolve(askResult));
+  await act(async () => pending.resolve(completed(question)));
   expect(text(container)).toContain("Sejauh ini Rp 100.");
   const working = container.querySelector("details")!;
   expect(text(working)).toContain("1 Okt – 9 Okt · sampai hari ini");
@@ -839,40 +897,49 @@ test("Enter sends one question, shows the loading state, then the answer and its
     ["Total", "Rp 100", "2", "–"],
   ]);
   expect(text(working)).toContain("round(100/3,1) = 33,3");
-  expect(window.location.search).toBe("");
-  await click(button("Kembali ke hasil pencarian"));
-  expect(text(container)).toContain("dari 2 transaksi");
+  expect(window.location.search).toBe("?section=ask");
+  await enter("textarea", "Kemarin?");
+  await act(() =>
+    container
+      .querySelector("textarea")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true })),
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  await click(button("Kirim pertanyaan"));
+  expect(send).toHaveBeenLastCalledWith("Kemarin?", "thread", expect.any(Function));
+  expect(container.querySelectorAll('article[data-role="assistant"]')).toHaveLength(2);
+  expect(container.querySelector(".md strong")?.textContent).toBe("Hemat");
+  expect(container.querySelector(".md table")).not.toBeNull();
+  expect(container.querySelector(".md img, .md a")).toBeNull();
 });
 
-test("with access off, Enter points to the setting and sends nothing", async () => {
+test("with access off, Ask AI points to the setting and sends nothing", async () => {
   const send = vi.fn();
   await mount(liveData({ ask: { mode: "off", send } }), "/");
   await enter('input[type="search"]', "grab");
-  await submit();
+  await click(button("Tanya AI"));
+  await vi.waitFor(() => expect(container.querySelector("textarea")?.value).toBe("grab"));
   expect(send).not.toHaveBeenCalled();
-  const link = container.querySelector<HTMLAnchorElement>('.note a[href*="/settings"]')!;
+  const link = container.querySelector<HTMLAnchorElement>('.notice a[href*="/settings"]')!;
   expect(text(link)).toBe("Pengaturan");
   expect(text(container)).toContain("Izinkan DeepSeek di Pengaturan");
-  expect(text(container)).toContain("dari 2 transaksi");
   await mount(liveData(), "/");
   await enter('input[type="search"]', "grab");
-  await submit();
-  expect(container.querySelector(".note a")).toBeNull();
-  expect(container.querySelector('button[aria-label="Tanya Fud"]')).toBeNull();
+  expect(container.querySelector('button[aria-label="Tanya AI"]')).toBeNull();
 });
 
-test("a call limit and a failure each say so and keep the search", async () => {
+test("a call limit and a failure each say so and keep the draft", async () => {
   const { CallLimitError } = await import("../app/data");
   const send = vi
     .fn()
     .mockRejectedValueOnce(new CallLimitError())
     .mockRejectedValueOnce(new Error("x"));
   await mount(liveData({ ask: { mode: "full", send } }), "/");
-  await enter('input[type="search"]', "grab");
+  await enter('input[type="search"]', "berapa ya?");
   await submit();
   expect(text(container)).toContain("Batas AI tercapai.");
-  expect(text(container)).toContain("dari 2 transaksi");
-  await submit();
+  expect(container.querySelector("textarea")?.value).toBe("berapa ya?");
+  await click(button("Kirim pertanyaan"));
   expect(text(container)).toContain("Fud belum bisa menjawab. Coba lagi.");
   expect(container.querySelector('[role="alert"]')).not.toBeNull();
 });
@@ -884,7 +951,11 @@ test("a proposal waits for Setujui and then saves through the Correction path", 
     to: "entertainment" as const,
     affectedCount: 2,
   };
-  const send = vi.fn().mockResolvedValue({ ...askResult, proposals: [proposal] });
+  const send = vi
+    .fn()
+    .mockResolvedValue(
+      completed("ubah studio jadi hiburan", { ...askResult, proposals: [proposal] }),
+    );
   const live = liveData({
     ask: { mode: "supervised", send },
     setPayeeGroup: vi.fn(async () => "batch-1"),
@@ -912,7 +983,7 @@ test("a change saved in full mode offers Undo", async () => {
     to: "entertainment" as const,
     id: "batch-9",
   };
-  const send = vi.fn().mockResolvedValue({ ...askResult, changes: [change] });
+  const send = vi.fn().mockResolvedValue(completed("studio", { ...askResult, changes: [change] }));
   const undo = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValueOnce(undefined);
   await mount(liveData({ ask: { mode: "full", send }, undoCorrection: undo }), "/");
   await enter('input[type="search"]', "studio");
@@ -987,8 +1058,8 @@ test("the rows behind a local answer exclude own transfers and foreign refunds",
 test("quick questions keep their place, preserve a draft, and expand one local answer at a time", async () => {
   const ask = vi.fn();
   await mount(liveData({ ask: { mode: "supervised", send: ask } }), "/?section=ask");
-  const field = container.querySelector<HTMLInputElement>("input[type=search]")!;
-  await enter("input[type=search]", "Kopi Lantern");
+  const field = container.querySelector("textarea")!;
+  await enter("textarea", "Kopi Lantern");
   const first = button("Bulan ini lebih boros?");
   const next = button("Kemarin habis berapa?");
   await click(first);
@@ -1361,4 +1432,51 @@ test("an incoming transfer has a positive amount and never offers to classify a 
   const panel = container.querySelector('[role="dialog"]')!;
   expect(text(panel)).toContain("Masuk di Oktober Rp 50.000");
   expect(text(panel)).not.toMatch(/Ubah|Rata-rata pembayaran|Pengeluaran tiap bulan/);
+});
+
+test("chat history opens, paginates and deletes without sending questions to the model", async () => {
+  const send = vi.fn();
+  const last = completed("Kopi", askResult, 21).turn;
+  const first = completed("Belanja", askResult, 1).turn;
+  const page = vi
+    .fn()
+    .mockResolvedValueOnce({ turns: [last], more: true })
+    .mockResolvedValueOnce({ turns: [first], more: false });
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce({
+      days: 365,
+      threads: [
+        {
+          title: "Belanja",
+          thread: "alpha",
+          updatedAt: last.createdAt,
+          last: last.id,
+          titleExpiresAt: first.expiresAt,
+        },
+      ],
+      more: false,
+    })
+    .mockResolvedValue({ days: 365, threads: [], more: false });
+  const remove = vi.fn().mockResolvedValue({ deleted: true });
+  await mount(
+    liveData({ ask: { mode: "supervised", send, conversations: { list, page, remove } } }),
+    "/?section=ask",
+  );
+  expect(text(container)).toContain("1 tahun");
+  await click(button(/^Belanja/, container.querySelector("aside")!));
+  expect(page).toHaveBeenCalledWith("alpha", undefined);
+  await click(button("Pesan sebelumnya"));
+  expect(page).toHaveBeenCalledWith("alpha", 21);
+  expect([...container.querySelectorAll('[data-role="user"]')].map(text)).toEqual([
+    "Belanja",
+    "Kopi",
+  ]);
+  await click(button("Hapus obrolan"));
+  expect(remove).not.toHaveBeenCalled();
+  await click(button("Hapus"));
+  expect(remove).toHaveBeenCalledWith("alpha");
+  expect(text(container)).toContain("Belum ada obrolan.");
+  expect(container.querySelector(".md")).toBeNull();
+  expect(send).not.toHaveBeenCalled();
 });

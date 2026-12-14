@@ -16,6 +16,7 @@ export type Env = {
   SUMOPOD_API_KEY?: string;
   SUMOPOD_MODEL?: string;
   FUD_STAGING_OWNER_ID?: string;
+  FUD_PAID_OWNER_IDS?: string;
   FUD_AGENT_OWNER_ID?: string;
   FUD_MERCHANT_AI?: string;
   FUD_AI_CATEGORY_DAILY?: string;

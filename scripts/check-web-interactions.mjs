@@ -47,19 +47,19 @@ try {
   const search = page.getByRole("searchbox");
   await search.fill("maple market");
   await expect(page.getByRole("status")).toContainText("Rp 220.000 dari 2 transaksi");
-  await expect(page.locator("[data-transaction]")).toHaveCount(2);
+  await expect(page.locator(".results .option")).toHaveCount(2);
   await expect(page).toHaveURL(new URL("/demo", origin).href);
   await capture("answer");
-  await page.getByRole("button", { name: "Kembali ke riwayat" }).click();
+  await page.getByRole("button", { name: "Hapus pencarian" }).click();
   await search.fill("terry");
-  await expect(page.getByRole("status")).toContainText("1 transaksi, tidak dihitung.");
-  await expect(page.locator("[data-transaction]")).toContainText("Terry Sample");
-  await expect(page.locator("[data-transaction]")).toContainText("uang masuk");
+  await expect(page.getByRole("status")).toContainText("1 transaksi, tidak dihitung");
+  await expect(page.locator(".results .option")).toContainText("Terry Sample");
+  await expect(page.locator(".results .option")).toContainText("Uang masuk");
   await expect(page.locator("[data-month-total]")).toHaveText("Rp 3.197.000");
   await capture("incoming");
-  await page.getByRole("button", { name: "Kembali ke riwayat" }).click();
+  await page.getByRole("button", { name: "Hapus pencarian" }).click();
   const examples = page.getByRole("button", { name: "Contoh pertanyaan" });
-  await examples.click();
+
   await expect(examples).toHaveAttribute("aria-expanded", "true");
   await expect(daily).toBeVisible();
   await expect(page).toHaveURL(new URL("/demo", origin).href);
@@ -93,11 +93,11 @@ try {
   await month.focus();
   await page.keyboard.press("Enter");
   await expect(month).toBeFocused();
-  await expect(page.getByRole("status")).toContainText("Rp 3.197.000");
+  await expect(page.locator(".reply[role=status]")).toContainText("Rp 3.197.000");
   await capture("dropdown");
   await page.keyboard.press("Space");
   await expect(month).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByRole("status")).toHaveCount(0);
+  await expect(page.locator(".reply[role=status]")).toHaveCount(0);
   await page.goto(new URL("/demo?group=food&q=nasi", origin).href, { waitUntil: "networkidle" });
   await expect(search).toHaveValue("nasi");
   await page.locator("[data-transaction]").click();
@@ -195,14 +195,15 @@ try {
   });
   await desktop.goto(new URL("/demo", origin).href, { waitUntil: "networkidle" });
   const entries = desktop.locator("[data-transaction]");
-  const first = entries.first();
+  const first = desktop.locator(".results .option").first();
   await expect(entries).toHaveCount(4);
   const field = desktop.getByRole("searchbox");
   await field.fill("maple market");
-  await expect(entries).toHaveCount(2);
+  await expect(desktop.locator(".results .option")).toHaveCount(2);
   await first.click();
   const drawer = desktop.getByRole("dialog", { name: "Penerima" });
   const close = drawer.getByRole("button", { name: "Kembali" });
+  await expect(drawer.getByRole("region", { name: "Transaksi yang dipilih" })).toBeVisible();
   await expect(close).toBeFocused();
   await desktop.keyboard.press("Shift+Tab");
   await expect(
@@ -214,7 +215,8 @@ try {
   await expect(first).toBeFocused();
   await desktop.setViewportSize({ width: 390, height: 844 });
   await expect(desktop.getByRole("status")).toContainText("Rp 220.000 dari 2 transaksi");
-  await desktop.getByRole("button", { name: "Kembali ke riwayat" }).click();
+  await desktop.getByRole("button", { name: "Hapus pencarian" }).click();
+  await desktop.keyboard.press("Escape");
   const follow = (name) => desktop.getByRole("link", { name, exact: true }).click();
   await follow("Riwayat lengkap");
   await field.fill("nasi");

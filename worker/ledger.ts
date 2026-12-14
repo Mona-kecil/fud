@@ -419,15 +419,18 @@ export class Ledger {
     return row !== null;
   }
 
-  async setPayeeGroup({
-    counterparty,
-    group,
-    onlyUnassigned,
-  }: {
-    counterparty: string;
-    group: GroupId | null;
-    onlyUnassigned?: boolean;
-  }) {
+  async setPayeeGroup(
+    {
+      counterparty,
+      group,
+      onlyUnassigned,
+    }: {
+      counterparty: string;
+      group: GroupId | null;
+      onlyUnassigned?: boolean;
+    },
+    askGeneration?: number,
+  ) {
     const name = payeeKey(counterparty);
     const changes = new GroupChanges(this.db, this.userId);
     const version = await changes.version();
@@ -441,7 +444,7 @@ export class Ledger {
     const batch = await changes.prepare(version, [
       { payeeKey: name, from: current?.group ?? null, to: group },
     ]);
-    await changes.apply(batch.id);
+    await changes.apply(batch.id, undefined, askGeneration);
     return batch.id;
   }
 

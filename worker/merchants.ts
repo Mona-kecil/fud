@@ -131,13 +131,18 @@ async function recognize(
       .run();
     throw error;
   });
+  let status: number | undefined;
+  let started: number | undefined;
+  let signal: AbortSignal | undefined;
   try {
     if (!(await env.DB.prepare(`SELECT 1 WHERE ${live}`).bind(owner, name, generation).first()))
       throw new HttpError(409, "Permission changed.");
+    started = Date.now();
+    signal = AbortSignal.timeout(12000);
     const response = await fetch("https://ai.sumopod.com/v1/systemone", {
       method: "POST",
       redirect: "manual",
-      signal: AbortSignal.timeout(12000),
+      signal,
       headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
       body: JSON.stringify({
         model,
@@ -152,6 +157,7 @@ async function recognize(
         },
       }),
     });
+    status = response.status;
     cost = response.headers.get("x-litellm-response-cost");
     if (!response.ok) throw new Error();
     const raw = await boundedJson(response, 32 * 1024);
@@ -167,6 +173,21 @@ async function recognize(
     return { choice, confidence };
   } catch (error) {
     if (error instanceof HttpError) throw error;
+    if (started !== undefined)
+      console.warn({
+        event: "fud_provider_failed",
+        provider: "jev",
+        feature: "category",
+        status,
+        outcome: signal?.aborted
+          ? "timeout"
+          : status === undefined
+            ? "transport"
+            : status >= 200 && status < 300
+              ? "response_or_storage"
+              : "http",
+        durationMs: Date.now() - started,
+      });
     throw new HttpError(502, "Could not recognize this merchant.");
   } finally {
     await settle(completed, usage, cost).catch(() => console.error("fud_usage_unsettled"));

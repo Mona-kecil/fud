@@ -33,6 +33,7 @@ export async function setCategory(
   owner: string,
   mode: AskMode,
   input: unknown,
+  askGeneration?: number,
 ): Promise<SetCategoryResult> {
   if (typeof input !== "object" || input === null || Array.isArray(input))
     return { error: "Send an object with merchant and category." };
@@ -69,7 +70,10 @@ export async function setCategory(
   if (from === to) return { status: "unchanged", payee, category: show(to) };
   if (mode === "supervised") return { status: "proposal", payee, from, to, affectedCount: count };
   try {
-    const id = await new Ledger(db, owner).setPayeeGroup({ counterparty: payee, group: to });
+    const id = await new Ledger(db, owner).setPayeeGroup(
+      { counterparty: payee, group: to },
+      askGeneration,
+    );
     if (id === null) return { status: "unchanged", payee, category: show(to) };
     return { status: "applied", payee, from, to, id };
   } catch (error) {

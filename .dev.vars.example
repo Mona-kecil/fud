@@ -14,6 +14,8 @@ TOKEN_ENCRYPTION_KEY=replace_with_32_random_bytes_in_base64url
 # SUMOPOD_API_KEY=
 # SUMOPOD_MODEL=
 # FUD_AGENT_OWNER_ID=
+# Optional comma-separated WorkOS subjects with 365-day chat history. Defaults to 72 hours.
+# FUD_PAID_OWNER_IDS=
 # Optional JeV pilot. Background recognition also needs Owner permission.
 # FUD_MERCHANT_AI=jev-1.14.0
 # FUD_AI_CATEGORY_DAILY=12

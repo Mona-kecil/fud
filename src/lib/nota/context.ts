@@ -18,7 +18,8 @@ export type Nota = {
   selectMonth: (month: string) => void;
   monthHref: (month: string) => string;
   href: (screen: import("./navigation").Screen) => string;
-  openPayee: (name: string) => void;
+  openPayee: (name: string, transaction?: MonthData["transactions"][number]) => void;
+  selectedTransaction?: MonthData["transactions"][number];
   payeeHref: (name: string) => string;
   saveGroup: ReturnType<typeof createSaves>["save"];
   undo: ReturnType<typeof createSaves>["undo"];
@@ -51,12 +52,13 @@ export function ago(now: number, time: number) {
   return days === 1 ? "kemarin" : `${days} hari lalu`;
 }
 
+const jakartaClock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "Asia/Jakarta",
+});
 export function clock(time: number) {
-  return new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Asia/Jakarta",
-  }).format(time);
+  return jakartaClock.format(time);
 }
 
 export function daysUntil(today: string, date: string) {

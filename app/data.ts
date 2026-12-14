@@ -1,4 +1,4 @@
-import type { AskResult } from "../domain/ask";
+import type { ChatEvent, ChatStep, ChatList, ChatPage } from "../domain/ask";
 import type { GmailSettings, GmailDisconnectResult } from "../domain/gmail";
 import type { OwnerPreferences, PreferencesInput } from "../domain/preferences";
 import type { GroupId, RepeatingPaymentEnd } from "./month";
@@ -67,10 +67,57 @@ export const savePreferences = async (input: PreferencesInput) => {
   return result;
 };
 
-export async function ask(question: string) {
-  const result = await write<AskResult>("ai/ask", { question });
-  if (!result) throw new Error("Pertanyaan belum terjawab.");
-  return result;
+export class ChatError extends Error {
+  constructor(public status: number) {
+    super("Chat unavailable.");
+  }
+}
+
+export const conversations = {
+  list: (before?: number) => read<ChatList>("ai/chats" + (before ? "?before=" + before : "")),
+  page: (thread: string, before?: number) =>
+    read<ChatPage>(
+      "ai/chats?thread=" + encodeURIComponent(thread) + (before ? "&before=" + before : ""),
+    ),
+  remove: (thread: string) => write("ai/chat-delete", { thread }),
+};
+
+export async function ask(
+  question: string,
+  thread: string | null,
+  progress: (step: ChatStep) => void,
+) {
+  const response = await fetch("/api/fud/ai/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, thread }),
+    cache: "no-store",
+  });
+  if (response.status === 429) throw new CallLimitError();
+  if (!response.ok || !response.body) throw new ChatError(response.status);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new ChatError(502);
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        const event = JSON.parse(line) as ChatEvent;
+        if (event.type === "done") return event;
+        if (event.type === "error") {
+          if (event.status === 429) throw new CallLimitError();
+          throw new ChatError(event.status);
+        }
+        progress(event.step);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export async function suggestCategory(payeeKey: string) {

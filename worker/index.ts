@@ -2,7 +2,8 @@ import { stagingOrigin } from "../domain/staging";
 import { checkHome } from "./home-check";
 import { homeResponse } from "./home-response";
 import { policySettings, restorePolicy } from "./spending-policy";
-import { measurement } from "./metrics";
+import { measurement, recordBackground } from "./metrics";
+import { operationsHours } from "../domain/operations";
 import { operations, pruneOperations } from "./operations";
 import type { ExecutionContext, MessageBatch } from "@cloudflare/workers-types";
 import { groups } from "../domain/groups";
@@ -28,6 +29,7 @@ import { Ledger } from "./ledger";
 import { deliverAlert, resumeAlerts } from "./push";
 import { GroupChanges } from "./group-changes";
 import { agentConfig } from "./sumopod";
+import { chat, history, removeChat } from "./chat";
 import { askAgent } from "./agent";
 import { askAccess, readAskMode, setAskAccess } from "./ask-access";
 import {
@@ -98,13 +100,19 @@ function date(value: string | null) {
   return value;
 }
 
-async function route(request: Request, env: Env) {
+async function route(
+  request: Request,
+  env: Env,
+  recordChat?: (status: number, bytes: number) => void,
+) {
   const owner = await requireOwner(request, env);
   const url = new URL(request.url);
   const ledger = new Ledger(env.DB, owner.userId);
   if (request.method === "GET") {
+    if (url.pathname === "/ai/chats") return history(env, owner.userId, url);
     if (url.pathname === "/history") return ledger.history(date(url.searchParams.get("today")));
-    if (url.pathname === "/operations") return operations(env, owner.userId);
+    if (url.pathname === "/operations")
+      return operations(env, owner.userId, operationsHours(url.searchParams.get("hours")));
     if (url.pathname === "/home")
       return homeResponse(
         env,
@@ -142,6 +150,8 @@ async function route(request: Request, env: Env) {
   if (url.pathname === "/ai/merchants") return setMerchantAccess(env, owner.userId, input);
   if (url.pathname === "/ai/suggest") return suggestCategory(env, owner.userId, input);
   if (url.pathname === "/ai/ask-access") return setAskAccess(env, owner.userId, input);
+  if (url.pathname === "/ai/chat-delete") return removeChat(env, owner.userId, input);
+  if (url.pathname === "/ai/chat") return chat(env, owner.userId, input, recordChat);
   if (url.pathname === "/ai/ask")
     return askAgent(agentConfig(env, owner.userId), env.DB, owner.userId, input);
   if (url.pathname === "/ai/reset-rules" || url.pathname === "/ai/undo-rules") {
@@ -291,22 +301,24 @@ const worker = {
       "X-Content-Type-Options": "nosniff",
     };
     const metric = measurement(request, env);
+    function record(status: number, body: string | number) {
+      if (!metric) return;
+      const pending = metric.record(status, body).catch(() => console.error("fud_metrics_failed"));
+      if (ctx) ctx.waitUntil(pending);
+      return pending;
+    }
     async function respond(data: unknown, status = 200) {
       const json = JSON.stringify(data);
-      if (metric && (status === 200 || status >= 500)) {
-        const pending = metric
-          .record(status, json)
-          .catch(() => console.error("fud_metrics_failed"));
-        if (ctx) ctx.waitUntil(pending);
-        else await pending;
-      }
+      const pending = record(status, json);
+      if (!ctx) await pending;
       return new Response(json, {
         status,
         headers: { ...headers, "Content-Type": "application/json" },
       });
     }
     try {
-      const data = await route(request, metric?.env ?? env);
+      const data = await route(request, metric?.env ?? env, metric ? record : undefined);
+      if (data instanceof Response) return data;
       if (
         ctx &&
         env.APP_ORIGIN === stagingOrigin &&
@@ -335,8 +347,10 @@ const worker = {
   },
   async queue(batch: MessageBatch<Job>, env: Env) {
     for (const message of batch.messages) {
+      const job = message.body;
+      const start = Date.now();
+      let failed = false;
       try {
-        const job = message.body;
         if (job.kind === "gmail") {
           await importGmailPage(env, job.userId, job.connectionId);
           await enqueueMerchants(env, job.userId);
@@ -344,11 +358,16 @@ const worker = {
         else await deliverAlert(env, job.userId, job.month);
         message.ack();
       } catch {
+        failed = true;
         message.retry();
       }
+      await recordBackground(env, job.kind, failed, start).catch(() =>
+        console.error("fud_metrics_failed"),
+      );
     }
   },
   async scheduled(controller: { scheduledTime: number } | null, env: Env) {
+    const start = Date.now();
     const results = await Promise.allSettled([
       resumeGmail(env),
       env.FUD_AGENT_OWNER_ID ? enqueueMerchants(env, env.FUD_AGENT_OWNER_ID) : undefined,
@@ -358,8 +377,12 @@ const worker = {
         ? Promise.all([pruneOperations(env), checkHome(env.DB, controller.scheduledTime)])
         : undefined,
     ]);
-    if (results.some((result) => result.status === "rejected"))
-      console.error("fud_schedule_failed");
+    await recordBackground(
+      env,
+      "maintenance",
+      results.some((result) => result.status === "rejected"),
+      start,
+    ).catch(() => console.error("fud_metrics_failed"));
   },
 };
 

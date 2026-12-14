@@ -668,25 +668,26 @@ const filters: Record<string, object> = {
   amounts: { min_amount: 1, max_amount: 999999999 },
 };
 
-test("every dimension and filter reads only the asking Owner's rows", async () => {
+test.each(everyDimension)("%s filters read only the asking Owner's rows", async (dimension) => {
   const bRows = JSON.stringify(
     rows(`SELECT payee_key FROM tx WHERE owner = '${OWNER_B}'`).map((r) => r.payee_key),
   );
   expect(bRows).toContain(B_ONLY[0]);
-  for (const dimension of everyDimension)
-    for (const [name, filter] of Object.entries(filters)) {
-      const spec = {
-        measures: ["spent", "count"],
-        dimensions: [dimension],
-        filter: { period: "last_365_days", ...filter },
-        limit: 200,
-      };
-      const a = JSON.stringify(await qa(spec));
-      for (const name of B_ONLY) expect(a, `${dimension}/${name}`).not.toContain(name);
-      expect(a).not.toMatch(/owner_b|b\d{5}/);
-      expect(a, `${dimension}/${name}`).not.toContain('"error"');
-    }
-  // Totals differ per Owner and each matches its own reference.
+  for (const [name, filter] of Object.entries(filters)) {
+    const spec = {
+      measures: ["spent", "count"],
+      dimensions: [dimension],
+      filter: { period: "last_365_days", ...filter },
+      limit: 200,
+    };
+    const a = JSON.stringify(await qa(spec));
+    for (const name of B_ONLY) expect(a, `${dimension}/${name}`).not.toContain(name);
+    expect(a).not.toMatch(/owner_b|b\d{5}/);
+    expect(a, `${dimension}/${name}`).not.toContain('"error"');
+  }
+});
+
+test("each Owner's total matches only their own reference", async () => {
   const expected = (owner: string) =>
     Math.round(
       Number(

@@ -90,6 +90,7 @@ beforeEach(async () => {
   for (const table of [
     "merchantAccess",
     "askAccess",
+    "chatTurns",
     "merchantNames",
     "merchantTypes",
     "aiUsage",
@@ -992,4 +993,46 @@ test("JeV consent is Owner-only, opt-in and independent of MCP and chat", async 
   expect((await app("ai/merchants", { generation: 0, sharePublicBrands: false })).status).toBe(200);
   expect((await app("ai/merchants", body)).status).toBe(409);
   expect(requests).toEqual([]);
+});
+
+test("the signed-in Worker streams chat and only the Owner can list and delete its history", async () => {
+  expect((await app("ai/ask-access", { generation: 0, mode: "supervised" })).status).toBe(200);
+  replies.push({ finish_reason: "stop", message: { content: "Halo!" } });
+  const response = await app("ai/chat", { thread: null, question: "Hai" });
+  expect(response.headers.get("Content-Type")).toBe("application/x-ndjson");
+  const events = (await response.text())
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(events).toMatchObject([
+    { type: "progress", step: { kind: "model" } },
+    { type: "progress", step: { kind: "save" } },
+    { type: "done", turn: { question: "Hai", result: { answer: "Halo!" } } },
+  ]);
+  const thread = events[2].thread;
+  expect(await (await app("ai/chats?thread=" + thread, undefined, "bob")).json()).toMatchObject({
+    turns: [],
+  });
+  expect(await (await app("ai/chats")).json()).toMatchObject({
+    threads: [{ thread, title: "Hai" }],
+  });
+  expect((await app("ai/chat-delete", { thread })).status).toBe(200);
+  expect(await (await app("ai/chats")).json()).toMatchObject({ threads: [] });
+});
+
+test("Operations captures failures that arrive inside a chat stream", async () => {
+  const enabled = await app("ai/ask-access", { generation: 0, mode: "supervised" });
+  expect(enabled.status).toBe(200);
+  const reply = await app("ai/chat", { question: "Hello", thread: null });
+  expect(reply.status).toBe(200);
+  expect(await reply.text()).toContain('{"type":"error","status":502}');
+  await expect
+    .poll(async () => {
+      const metrics = await app("operations?hours=168", undefined, "operator");
+      const report = (await metrics.json()) as {
+        routes: { endpoint: string; errors: number; samples: number }[];
+      };
+      return report.routes.find((row) => row.endpoint === "chat");
+    })
+    .toMatchObject({ errors: 1, samples: 0 });
 });

@@ -210,7 +210,7 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
     },
     get ask() {
       return !denied && record.data?.agentAvailable && !record.snapshot
-        ? { mode: record.data.askMode ?? "off", send: api.ask }
+        ? { mode: record.data.askMode ?? "off", send: api.ask, conversations: api.conversations }
         : undefined;
     },
     alerts: {

@@ -34,3 +34,29 @@ export type AskResult = {
   proposals: Proposal[];
   changes: Change[];
 };
+
+export type ChatStep =
+  | { kind: "model"; round: number }
+  | { kind: "query" | "calc" | "category" | "save" }
+  | { kind: "read"; from: string; to: string; rows: number };
+
+export type ChatTurn = {
+  id: number;
+  question: string;
+  createdAt: number;
+  expiresAt: number;
+  result: AskResult;
+};
+export type ChatSummary = {
+  thread: string;
+  title: string;
+  titleExpiresAt: number;
+  updatedAt: number;
+  last: number;
+};
+export type ChatList = { days: 3 | 365; threads: ChatSummary[]; more: boolean };
+export type ChatPage = { turns: ChatTurn[]; more: boolean };
+export type ChatEvent =
+  | { type: "progress"; step: ChatStep }
+  | { type: "done"; thread: string | null; turn: ChatTurn }
+  | { type: "error"; status: number };
