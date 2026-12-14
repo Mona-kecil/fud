@@ -9,9 +9,10 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { groupLabel, categoryLabel } from "../app/groupLabel";
 import type { Failure } from "../domain/calc";
+import { createGroupSuggester, type CategoryHints } from "../domain/groupSuggestion";
 import { groups, type GroupId } from "../domain/groups";
 import { payeeKey } from "../domain/payee";
-import { effectiveCategories } from "./category-book";
+import { readCategories } from "./category-book";
 
 export const MEASURES = ["spent", "count", "avg_spent", "incoming", "median"] as const;
 export const DIMENSIONS = [
@@ -75,7 +76,27 @@ const DIRECTION_WHERE: Record<Direction, string> = {
 type Param = string | number;
 type Statement = { sql: string; params: Param[] };
 type Raw = Record<string, number | string | null>;
-type EffectiveMap = ReadonlyMap<string, GroupId>;
+type CategoryResolver = (payeeKey: string) => GroupId | null;
+
+function createCategoryResolver(
+  payees: ReadonlyMap<string, GroupId>,
+  hints: CategoryHints,
+): CategoryResolver {
+  const cache = new Map<string, GroupId | null>();
+  let suggest: ReturnType<typeof createGroupSuggester> | undefined;
+  return (key) => {
+    const assigned = payees.get(key);
+    if (assigned !== undefined) return assigned;
+    if (!key) return null;
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    suggest ??= createGroupSuggester(payees, hints);
+    const decision = suggest(key);
+    const group = decision?.automatic ? decision.group : null;
+    cache.set(key, group);
+    return group;
+  };
+}
 
 /** The only place that binds the Owner ahead of a statement's own parameters. */
 const scopedParams = (statement: Statement, owner: string): Param[] => [owner, ...statement.params];
@@ -516,7 +537,7 @@ const medianOf = (xs: number[]) => {
 
 type Plan = {
   statements: Statement[];
-  finish: (results: Raw[][], effective: EffectiveMap) => QueryResult;
+  finish: (results: Raw[][], categoryOf: CategoryResolver) => QueryResult;
 };
 
 /** Validates a spec and lays out the statements to run. Pure: it touches no database. */
@@ -557,12 +578,12 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
     if (p.dimensions[0] === "transaction") {
       return {
         statements: [listing(p)],
-        finish: ([rawRows], effective) => {
+        finish: ([rawRows], categoryOf) => {
           const total = emptyAcc();
           const found: { r: Raw; grp: GroupId | null }[] = [];
           for (const r of rawRows) {
             const payee = String(r.payee_key);
-            const grp = effective.get(payee) ?? null;
+            const grp = categoryOf(payee);
             if (!matchesCategory(grp, p.category)) continue;
             const incoming = Number(r.incoming);
             const direction = String(r.direction);
@@ -612,13 +633,13 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
     const previous = p.compare ? p.period.previous(p.compare) : undefined;
     const statements = [aggregate(p, p.period)];
     if (previous) statements.push(aggregate(p, previous));
-    const rollup = (rawRows: Raw[], effective: EffectiveMap) => {
+    const rollup = (rawRows: Raw[], categoryOf: CategoryResolver) => {
       const total = emptyAcc();
       const groups = new Map<string, { dims: Record<string, unknown>; acc: Acc }>();
       const med = wantsMedian(p);
       for (const r of rawRows) {
         const payee = String(r.payee_key);
-        const grp = effective.get(payee) ?? null;
+        const grp = categoryOf(payee);
         if (!matchesCategory(grp, p.category)) continue;
         const delta: Acc = {
           n_rows: Number(r.n_rows),
@@ -650,10 +671,10 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
     };
     return {
       statements,
-      finish: (results, effective) => {
-        const cur = rollup(results[0], effective);
+      finish: (results, categoryOf) => {
+        const cur = rollup(results[0], categoryOf);
         const prev = previous
-          ? rollup(results[1], effective)
+          ? rollup(results[1], categoryOf)
           : {
               total: emptyAcc(),
               groups: new Map<string, { dims: Record<string, unknown>; acc: Acc }>(),
@@ -745,13 +766,13 @@ export async function runQuery(
   const plan = planQuery(raw, today);
   if ("error" in plan) return plan;
   try {
-    const { effective } = await effectiveCategories(db, owner);
+    const book = await readCategories(db, owner);
     const results = await db.batch<Raw>(
       plan.statements.map((s) => db.prepare(s.sql).bind(...scopedParams(s, owner))),
     );
     return plan.finish(
       results.map(({ results: rows }) => rows),
-      effective,
+      createCategoryResolver(book.payees, book.hints),
     );
   } catch {
     return { error: "Query failed." }; // never echo internals
