@@ -76,7 +76,15 @@ const DIRECTION_WHERE: Record<Direction, string> = {
 type Param = string | number;
 type Statement = { sql: string; params: Param[] };
 type Raw = Record<string, number | string | null>;
-type CategoryResolver = (payeeKey: string) => GroupId | null;
+export type CategoryResolver = (payeeKey: string) => GroupId | null;
+
+export async function loadCategoryResolver(
+  db: D1Database,
+  owner: string,
+): Promise<CategoryResolver> {
+  const book = await readCategories(db, owner);
+  return createCategoryResolver(book.payees, book.hints);
+}
 
 function createCategoryResolver(
   payees: ReadonlyMap<string, GroupId>,
@@ -762,17 +770,18 @@ export async function runQuery(
   owner: string,
   today: string,
   raw: unknown,
+  loadCategories?: () => Promise<CategoryResolver>,
 ): Promise<QueryResult | Failure> {
   const plan = planQuery(raw, today);
   if ("error" in plan) return plan;
   try {
-    const book = await readCategories(db, owner);
+    const categoryOf = await (loadCategories ? loadCategories() : loadCategoryResolver(db, owner));
     const results = await db.batch<Raw>(
       plan.statements.map((s) => db.prepare(s.sql).bind(...scopedParams(s, owner))),
     );
     return plan.finish(
       results.map(({ results: rows }) => rows),
-      createCategoryResolver(book.payees, book.hints),
+      categoryOf,
     );
   } catch {
     return { error: "Query failed." }; // never echo internals
