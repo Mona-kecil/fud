@@ -26,6 +26,7 @@
     "preview:web": "node scripts/preview-web.ts",
     "check:preview-access": "node scripts/preview-web.ts --check-only",
     "verify": "pnpm lint && pnpm typecheck && pnpm knip && pnpm test && pnpm build && pnpm check:web && pnpm check:platform && pnpm check:worker",
+    "verify:live": "node scripts/verify-live.mjs",
     "knip": "knip"
   },
   "dependencies": {
