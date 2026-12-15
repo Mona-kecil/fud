@@ -1,11 +1,5 @@
-import { stagingOrigin } from "../domain/staging";
-import { checkHome } from "./home-check";
-import { homeResponse } from "./home-response";
-import { policySettings, restorePolicy } from "./spending-policy";
-import { measurement, recordBackground } from "./metrics";
-import { operationsHours } from "../domain/operations";
-import { operations, pruneOperations } from "./operations";
 import type { ExecutionContext, MessageBatch } from "@cloudflare/workers-types";
+import { z } from "zod";
 import {
   exportFormat,
   exportPeriod,
@@ -13,8 +7,8 @@ import {
   formatSvgCard,
   formatWhatsAppReport,
 } from "../domain/export";
-import { groups } from "../domain/groups";
 import { readGmailSettings } from "../domain/gmail";
+import { groups } from "../domain/groups";
 import {
   commitDraftInput,
   draftInput,
@@ -24,6 +18,7 @@ import {
 } from "../domain/ingestion";
 import { readPreferencesInput } from "../domain/preferences";
 import { isMonth, jakartaDate, validateToday } from "../domain/spendingRules";
+import { stagingOrigin } from "../domain/staging";
 import { requireOwner } from "./auth";
 import type { Env, Job } from "./env";
 import { HttpError } from "./errors";
@@ -35,29 +30,18 @@ import {
   importGmailPage,
   requestGmailImport,
   requestGmailSync,
-  setReceiptAi,
   resumeGmail,
 } from "./gmail";
 import { GoogleError } from "./google";
+import { GroupChanges } from "./group-changes";
+import { checkHome } from "./home-check";
+import { homeResponse } from "./home-response";
 import { Ingestion } from "./ingestion";
 import { Ledger } from "./ledger";
+import { mcp } from "./mcp";
 import { ingestMediaUpload } from "./media-ingest";
 import { deliverAlert, resumeAlerts } from "./push";
-import { GroupChanges } from "./group-changes";
-import { agentConfig } from "./sumopod";
-import { chat, history, removeChat } from "./chat";
-import { askAgent } from "./agent";
-import { askAccess, readAskMode, setAskAccess } from "./ask-access";
-import {
-  merchantAvailable,
-  merchantAccess,
-  setMerchantAccess,
-  enqueueMerchants,
-  processMerchants,
-  suggestCategory,
-} from "./merchants";
-import { mcp } from "./mcp";
-import { z } from "zod";
+import { policySettings, restorePolicy } from "./spending-policy";
 
 async function body(request: Request): Promise<Record<string, unknown>> {
   if (request.headers.get("Content-Type")?.split(";")[0] !== "application/json")
@@ -116,21 +100,13 @@ function date(value: string | null) {
   return value;
 }
 
-async function route(
-  request: Request,
-  env: Env,
-  headers: Record<string, string>,
-  recordChat?: (status: number, bytes: number) => void,
-) {
+async function route(request: Request, env: Env, headers: Record<string, string>) {
   const owner = await requireOwner(request, env);
   const url = new URL(request.url);
   const ledger = new Ledger(env.DB, owner.userId);
   const ingestion = new Ingestion(env.DB, owner.userId);
   if (request.method === "GET") {
-    if (url.pathname === "/ai/chats") return history(env, owner.userId, url);
     if (url.pathname === "/history") return ledger.history(date(url.searchParams.get("today")));
-    if (url.pathname === "/operations")
-      return operations(env, owner.userId, operationsHours(url.searchParams.get("hours")));
     if (url.pathname === "/home")
       return homeResponse(
         env,
@@ -145,9 +121,6 @@ async function route(
       return {
         ...(await ledger.dashboard(month, today)),
         publicKey: env.VAPID_PUBLIC_KEY || null,
-        agentAvailable: !!agentConfig(env, owner.userId),
-        askMode: await readAskMode(env.DB, owner.userId),
-        merchantAvailable: merchantAvailable(env, owner.userId),
       };
     }
     if (url.pathname === "/payee")
@@ -157,8 +130,6 @@ async function route(
       return {
         ...(await new GroupChanges(env.DB, owner.userId).settings()),
         ...(await policySettings(env.DB, owner.userId)),
-        merchants: await merchantAccess(env, owner.userId),
-        ask: await askAccess(env, owner.userId),
         mcpUrl: env.MCP_RESOURCE_URL ?? null,
       };
     if (url.pathname === "/ingest/drafts") {
@@ -231,13 +202,6 @@ async function route(
     if (!parsed.success) throw new HttpError(400, "Choose a valid draft to reject.");
     return ingestion.rejectDraft(parsed.data.id);
   }
-  if (url.pathname === "/ai/merchants") return setMerchantAccess(env, owner.userId, input);
-  if (url.pathname === "/ai/suggest") return suggestCategory(env, owner.userId, input);
-  if (url.pathname === "/ai/ask-access") return setAskAccess(env, owner.userId, input);
-  if (url.pathname === "/ai/chat-delete") return removeChat(env, owner.userId, input);
-  if (url.pathname === "/ai/chat") return chat(env, owner.userId, input, recordChat);
-  if (url.pathname === "/ai/ask")
-    return askAgent(agentConfig(env, owner.userId), env.DB, owner.userId, input);
   if (url.pathname === "/ai/reset-rules" || url.pathname === "/ai/undo-rules") {
     const parsed = z.strictObject({ expectedRevision: z.int().positive() }).safeParse(input);
     if (!parsed.success) throw new HttpError(400, "Choose the current revision.");
@@ -277,20 +241,20 @@ async function route(
   }
   if (url.pathname === "/preferences") {
     const preferences = readPreferencesInput(input);
-    if (preferences === null) throw new HttpError(400, "Choose valid Groups.");
+    if (preferences === null) throw new HttpError(400, "Choose Groups.");
     return ledger.savePreferences(preferences);
   }
   if (url.pathname === "/payee-group") {
     fields(input, ["counterparty", "group", "onlyUnassigned"]);
-    if (input.onlyUnassigned !== undefined && input.onlyUnassigned !== true)
-      throw new HttpError(400, "Invalid request.");
     const counterparty = text(input.counterparty);
     const group = input.group === null ? null : groups.find(({ id }) => id === input.group)?.id;
     if (group === undefined) throw new HttpError(400, "Choose a Group.");
+    if (input.onlyUnassigned !== undefined && input.onlyUnassigned !== true)
+      throw new HttpError(400, "Invalid request.");
     const id = await ledger.setPayeeGroup({
       counterparty,
       group,
-      onlyUnassigned: input.onlyUnassigned === true,
+      ...(input.onlyUnassigned ? { onlyUnassigned: true as const } : {}),
     });
     return { saved: true, id };
   }
@@ -348,13 +312,6 @@ async function route(
       ...(input.error === undefined ? {} : { error: text(input.error, 200) }),
     });
   }
-  if (url.pathname === "/gmail/receipt-ai") {
-    const parsed = z
-      .strictObject({ revision: z.string().uuid(), shareMaskedLayout: z.boolean() })
-      .safeParse(input);
-    if (!parsed.success) throw new HttpError(400, "Choose a receipt permission.");
-    return setReceiptAi(env, owner, parsed.data.revision, parsed.data.shareMaskedLayout);
-  }
   if (url.pathname === "/gmail/sync") {
     fields(input, []);
     return requestGmailSync(env, owner);
@@ -385,24 +342,8 @@ const worker = {
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     };
-    const metric = measurement(request, env);
-    function record(status: number, body: string | number) {
-      if (!metric) return;
-      const pending = metric.record(status, body).catch(() => console.error("fud_metrics_failed"));
-      if (ctx) ctx.waitUntil(pending);
-      return pending;
-    }
-    async function respond(data: unknown, status = 200) {
-      const json = JSON.stringify(data);
-      const pending = record(status, json);
-      if (!ctx) await pending;
-      return new Response(json, {
-        status,
-        headers: { ...headers, "Content-Type": "application/json" },
-      });
-    }
     try {
-      const data = await route(request, metric?.env ?? env, headers, metric ? record : undefined);
+      const data = await route(request, env, headers);
       if (data instanceof Response) return data;
       if (
         ctx &&
@@ -412,66 +353,55 @@ const worker = {
       ) {
         ctx.waitUntil(maintainStaging(env).catch(() => console.error("fud_schedule_failed")));
       }
-      return respond(data);
+      return Response.json(data, { headers });
     } catch (error) {
-      if (error instanceof HttpError) return respond({ error: error.message }, error.status);
+      if (error instanceof HttpError)
+        return Response.json({ error: error.message }, { status: error.status, headers });
       if (error instanceof GoogleError)
-        return respond(
+        return Response.json(
           {
             error:
               error.code === "reconnect"
                 ? "Reconnect Gmail to continue importing."
                 : "Gmail could not be reached. Try again.",
           },
-          502,
+          { status: 502, headers },
         );
       // Do not put provider errors, OAuth URLs, email content or credentials in logs/responses.
       console.error("fud_request_failed");
-      return respond({ error: "Your request could not be completed. Try again." }, 503);
+      return Response.json(
+        { error: "Your request could not be completed. Try again." },
+        { status: 503, headers },
+      );
     }
   },
   async queue(batch: MessageBatch<Job>, env: Env) {
     for (const message of batch.messages) {
-      const job = message.body;
-      const start = Date.now();
-      let failed = false;
       try {
-        if (job.kind === "gmail") {
-          await importGmailPage(env, job.userId, job.connectionId);
-          await enqueueMerchants(env, job.userId);
-        } else if (job.kind === "merchant") await processMerchants(env, job.userId);
+        const job = message.body;
+        if (job.kind === "gmail") await importGmailPage(env, job.userId, job.connectionId);
         else await deliverAlert(env, job.userId, job.month);
         message.ack();
       } catch {
-        failed = true;
         message.retry();
       }
-      await recordBackground(env, job.kind, failed, start).catch(() =>
-        console.error("fud_metrics_failed"),
-      );
     }
   },
   async scheduled(controller: { scheduledTime: number } | null, env: Env) {
-    const start = Date.now();
     const results = await Promise.allSettled([
       resumeGmail(env),
-      env.FUD_AGENT_OWNER_ID ? enqueueMerchants(env, env.FUD_AGENT_OWNER_ID) : undefined,
       resumeAlerts(env),
       controller &&
       (env.APP_ORIGIN === stagingOrigin || new Date(controller.scheduledTime).getUTCMinutes() === 0)
-        ? Promise.all([pruneOperations(env), checkHome(env.DB, controller.scheduledTime)])
+        ? checkHome(env.DB, controller.scheduledTime)
         : undefined,
     ]);
-    await recordBackground(
-      env,
-      "maintenance",
-      results.some((result) => result.status === "rejected"),
-      start,
-    ).catch(() => console.error("fud_metrics_failed"));
+    if (results.some((result) => result.status === "rejected"))
+      console.error("fud_schedule_failed");
   },
 };
 
-// Staging has no Cron slot. Recover stuck imports and prune metrics on an authenticated open.
+// Staging has no Cron slot. Recover stuck imports on an authenticated open.
 async function maintainStaging(env: Env) {
   const now = Date.now();
   const due = await env.DB.prepare("SELECT 1 FROM ownerHomeState WHERE userId=? AND checkedAt<?")

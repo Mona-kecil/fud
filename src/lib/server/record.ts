@@ -1,6 +1,5 @@
 import { spendingPolicy } from "../../../domain/spendingPolicy";
 import { z } from "zod";
-import { askModes } from "../../../domain/ask";
 import { groups } from "../../../domain/groups";
 import { allSourceIds, type GmailStatus } from "../../../domain/gmail";
 import type { HomeRecord, PayeeData, RecordData } from "../record-types";
@@ -74,9 +73,6 @@ export const recordSchema: z.ZodType<RecordData> = z.object({
   unreadReceipts: z.number().int().nonnegative().optional(),
   latestEmailAt: number.nullable(),
   publicKey: z.string().nullable(),
-  merchantAvailable: z.boolean().optional(),
-  agentAvailable: z.boolean().optional(),
-  askMode: z.enum(askModes).optional(),
 });
 
 export const homeSchema: z.ZodType<HomeRecord> = z.object({
@@ -84,9 +80,6 @@ export const homeSchema: z.ZodType<HomeRecord> = z.object({
   today: z.iso.date(),
   preferences: z.object({ onboarded: z.boolean() }),
   publicKey: z.string().nullable(),
-  merchantAvailable: z.boolean().optional(),
-  agentAvailable: z.boolean(),
-  askMode: z.enum(askModes).optional(),
   failedToday: z.int().nonnegative(),
   data: z.object({
     spentMinor: number,
@@ -103,9 +96,6 @@ export const gmailSchema: z.ZodType<GmailStatus> = z.object({
   configured: z.boolean(),
   connection: z
     .object({
-      receiptAi: z
-        .object({ revision: z.string().uuid(), enabled: z.boolean(), available: z.boolean() })
-        .optional(),
       emailAddress: z.string(),
       sources: z.array(z.enum(allSourceIds)),
       days: z.union([z.literal(30), z.literal(90), z.literal(365)]),

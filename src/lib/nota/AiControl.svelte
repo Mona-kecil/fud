@@ -56,10 +56,7 @@
       active = false;
     };
   });
-  async function save(
-    path: "ask-access" | "merchants" | "access" | "undo" | "reset-rules" | "undo-rules",
-    body: object,
-  ) {
+  async function save(path: "access" | "undo" | "reset-rules" | "undo-rules", body: object) {
     busy = true;
     error = null;
     let saved = false;
@@ -93,77 +90,6 @@
 
 <section class={embedded ? undefined : styles.settingsSection}>
   {#if !embedded}<h2 class={styles.slipTitle}>Akses AI</h2>{/if}
-
-  {#if data?.ask && (data.ask.available || data.ask.mode !== "off")}
-    {@const ask = data.ask}
-    <fieldset class={styles.preferenceField} disabled={busy}>
-      <label class={styles.aiAccess}>
-        <input
-          type="checkbox"
-          checked={ask.mode !== "off"}
-          aria-describedby="ask-sharing"
-          onchange={(event) => {
-            event.currentTarget.checked = ask.mode !== "off";
-            void save("ask-access", {
-              generation: ask.generation,
-              mode: ask.mode === "off" ? "supervised" : "off",
-            });
-          }}
-        />
-        <span>Izinkan Tanya Fud memakai DeepSeek</span>
-      </label>
-      <p id="ask-sharing" class={styles.rule}>
-        DeepSeek melalui Sumopod menerima pertanyaanmu dan hasil query: nama penerima, kategori,
-        tanggal, dan nominal transaksi. Fud menyimpan percakapan selama 3 hari (1 tahun untuk akun
-        berbayar). Untuk pertanyaan lanjutan, DeepSeek menerima hingga 4 tanya jawab terakhir di
-        obrolan ini.
-      </p>
-      {#if ask.mode !== "off"}
-        {#each [["supervised", "Supervised", "Fud mengusulkan kategori baru. Kamu menyetujui tiap perubahan."], ["full", "Full access", "Fud langsung menyimpan perubahan kategori. Kamu bisa membatalkannya."]] as const as [mode, label, effect] (mode)}
-          <label class={styles.aiAccess}>
-            <input
-              type="radio"
-              name="ask-mode"
-              value={mode}
-              checked={ask.mode === mode}
-              aria-describedby="ask-mode-{mode}"
-              onchange={(event) => {
-                event.currentTarget.checked = ask.mode === mode;
-                void save("ask-access", { generation: ask.generation, mode });
-              }}
-            />
-            <span>{label}</span>
-          </label>
-          <p id="ask-mode-{mode}" class={styles.rule}>{effect}</p>
-        {/each}
-      {/if}
-    </fieldset>
-  {/if}
-  {#if data?.merchants && (data.merchants.available || data.merchants.enabled)}
-    {@const access = data.merchants}
-    <fieldset class={styles.preferenceField} disabled={busy}>
-      <label class={styles.aiAccess}>
-        <input
-          type="checkbox"
-          checked={access.enabled}
-          aria-describedby="merchant-sharing"
-          onchange={(event) => {
-            event.currentTarget.checked = access.enabled;
-            void save("merchants", {
-              generation: access.generation,
-              sharePublicBrands: !access.enabled,
-            });
-          }}
-        />
-        <span>Kenali jenis usaha otomatis</span>
-      </label>
-      <p id="merchant-sharing" class={styles.rule}>
-        Fud dapat mengirim nama merek dari 100 pembayaran terakhir dan pembayaran baru ke JeV
-        melalui Sumopod. Kategori, nominal, dan preferensi tetap di Fud. Matikan untuk menghapus
-        hasil pengenalan otomatis.
-      </p>
-    </fieldset>
-  {/if}
   {#if data?.mcpUrl}
     <p class={styles.rule}>
       Tambahkan alamat ini sebagai koneksi MCP di aplikasi AI milikmu. Data yang dibaca akan

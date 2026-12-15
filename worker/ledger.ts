@@ -1,5 +1,4 @@
 import { readCategories } from "./category-book";
-import type { Recognition } from "./receipt-reader";
 import { defaultPolicy, spendingPolicy, type SpendingPolicy } from "../domain/spendingPolicy";
 import { generalSubject } from "../domain/gmail";
 import { HttpError } from "./errors";
@@ -443,18 +442,15 @@ export class Ledger {
     return row !== null;
   }
 
-  async setPayeeGroup(
-    {
-      counterparty,
-      group,
-      onlyUnassigned,
-    }: {
-      counterparty: string;
-      group: GroupId | null;
-      onlyUnassigned?: boolean;
-    },
-    askGeneration?: number,
-  ) {
+  async setPayeeGroup({
+    counterparty,
+    group,
+    onlyUnassigned,
+  }: {
+    counterparty: string;
+    group: GroupId | null;
+    onlyUnassigned?: boolean;
+  }) {
     const name = payeeKey(counterparty);
     const changes = new GroupChanges(this.db, this.userId);
     const version = await changes.version();
@@ -468,7 +464,7 @@ export class Ledger {
     const batch = await changes.prepare(version, [
       { payeeKey: name, from: current?.group ?? null, to: group },
     ]);
-    await changes.apply(batch.id, undefined, askGeneration);
+    await changes.apply(batch.id);
     return batch.id;
   }
 
@@ -492,7 +488,6 @@ export class Ledger {
   async receive(
     email: EmailPayload,
     connectionId: string,
-    fallback?: () => Promise<Recognition | null>,
   ): Promise<{ inserted: boolean; newTransaction: boolean }> {
     const existing = await this.db
       .prepare(
@@ -506,26 +501,15 @@ export class Ledger {
       if (status === "parsed" || status === "grabReceipt")
         return { inserted: false, newTransaction: false };
     }
-    let parsed = parseEmail(email);
+    const parsed = parseEmail(email);
     const general = generalSubject(email.subject);
-    const recognition = general && parsed.status === "unrecognized" ? await fallback?.() : null;
-    if (recognition)
-      parsed = {
-        status: "parsed",
-        parserId: "receipt-layout",
-        transaction: recognition.transaction,
-      };
     // A candidate from the broader search may be unrelated. Keep no record of a non-match.
     if (general && parsed.status !== "parsed") return { inserted: false, newTransaction: false };
     const emailId = crypto.randomUUID();
     const itemId = crypto.randomUUID();
     const now = Date.now();
     // Every write checks the connection generation, including retries of existing metadata.
-    const guard = recognition
-      ? " AND receiptConnection=id AND receiptEnabled=1 AND receiptRevision=? AND leaseToken=? AND leaseUntil>?"
-      : "";
-    const guardArgs = recognition ? [recognition.revision, recognition.lease, now] : [];
-    const live = `EXISTS (SELECT 1 FROM gmailConnections c WHERE c.userId = ? AND c.id = ?${guard})`;
+    const live = "EXISTS (SELECT 1 FROM gmailConnections c WHERE c.userId = ? AND c.id = ?)";
     const pending = `userId = ? AND mailbox = (SELECT emailAddress FROM gmailConnections WHERE userId = ? AND id = ?) AND gmailMessageId = ? AND json_extract(parse, '$.status') IN ('failed', 'unrecognized') AND ${live}`;
     const pendingArgs = [
       this.userId,
@@ -534,12 +518,11 @@ export class Ledger {
       email.gmailMessageId,
       this.userId,
       connectionId,
-      ...guardArgs,
     ];
     const statements = [
       this.db
         .prepare(
-          `INSERT INTO inboundEmails (userId, _id, _creationTime, mailbox, gmailMessageId, "from", subject, receivedAt, parse) SELECT userId, ?, ?, emailAddress, ?, ?, ?, ?, '{"status":"unrecognized"}' FROM gmailConnections WHERE userId = ? AND id = ?${guard} ON CONFLICT (userId, mailbox, gmailMessageId) DO NOTHING RETURNING _id`,
+          `INSERT INTO inboundEmails (userId, _id, _creationTime, mailbox, gmailMessageId, "from", subject, receivedAt, parse) SELECT userId, ?, ?, emailAddress, ?, ?, ?, ?, '{"status":"unrecognized"}' FROM gmailConnections WHERE userId = ? AND id = ? ON CONFLICT (userId, mailbox, gmailMessageId) DO NOTHING RETURNING _id`,
         )
         .bind(
           emailId,
@@ -550,7 +533,6 @@ export class Ledger {
           email.receivedAt,
           this.userId,
           connectionId,
-          ...guardArgs,
         ),
     ];
     if (parsed.status === "parsed") {
@@ -618,26 +600,6 @@ export class Ledger {
         this.db
           .prepare(`UPDATE inboundEmails SET parse = ? WHERE ${pending}`)
           .bind(JSON.stringify(status), ...pendingArgs),
-      );
-    }
-    if (recognition?.proof) {
-      // Only a new, committed transaction teaches the format. Duplicate copies never vote.
-      statements.push(
-        this.db
-          .prepare(
-            `UPDATE receiptAttempts SET selection=? WHERE userId=? AND messageHash=?
-        AND EXISTS (SELECT 1 FROM transactions WHERE userId=? AND _id=?) AND ${live}`,
-          )
-          .bind(
-            recognition.proof.selection,
-            this.userId,
-            recognition.proof.hash,
-            this.userId,
-            itemId,
-            this.userId,
-            connectionId,
-            ...guardArgs,
-          ),
       );
     }
     const results = await this.db.batch<{ _id: string }>(statements);

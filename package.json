@@ -10,13 +10,11 @@
   "scripts": {
     "dev": "concurrently --kill-others-on-fail --names web,worker \"vite dev\" \"CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --config wrangler.jsonc --port 8787\"",
     "build": "vite build",
-    "bench:home": "node scripts/bench-home.mjs",
     "start": "wrangler dev --config wrangler.web.jsonc --env-file .env.local --port 3100",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "lint": "eslint .",
     "test": "vitest run",
     "db:local": "wrangler d1 migrations apply fud --local",
-    "migrate:convex": "node scripts/import-convex.mjs",
     "deploy:staging": "wrangler deploy --config wrangler.jsonc --env staging && wrangler deploy --config wrangler.web.jsonc --env staging",
     "deploy:worker": "wrangler deploy --config wrangler.jsonc --env production",
     "format": "prettier --write .",
@@ -33,9 +31,6 @@
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
     "@modelcontextprotocol/server": "2.4.0",
-    "@ruckc/truss-chat": "^1.80.0",
-    "@ruckc/truss-markdown": "^1.80.0",
-    "@ruckc/truss-ui": "^1.80.0",
     "@workos-inc/node": "^10.14.0",
     "@workos/authkit-session": "0.5.1",
     "@workos/authkit-sveltekit": "0.3.0",

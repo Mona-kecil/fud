@@ -14,15 +14,6 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0
-      '@ruckc/truss-chat':
-        specifier: ^1.80.0
-        version: 1.80.0(@ruckc/truss-ui@1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1)))(svelte@5.57.3(@typescript-eslint/types@8.72.1))
-      '@ruckc/truss-markdown':
-        specifier: ^1.80.0
-        version: 1.80.0(@ruckc/truss-ui@1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1)))(svelte@5.57.3(@typescript-eslint/types@8.72.1))
-      '@ruckc/truss-ui':
-        specifier: ^1.80.0
-        version: 1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1))
       '@workos-inc/node':
         specifier: ^10.14.0
         version: 10.14.0
@@ -1150,28 +1141,6 @@ packages:
 
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
-
-  '@ruckc/truss-chat@1.80.0':
-    resolution: {integrity: sha512-WL6dnI6tPt3N0sJDBZh+T1ZW7gPaPiSqKUf3lLS/B14fPvZFMSDm8/I6cQIiVquWGEFElyOORlZXa9MSNKxclg==}
-    peerDependencies:
-      '@ruckc/truss-ui': ^1.80.0
-      svelte: ^5.20.0
-
-  '@ruckc/truss-markdown@1.80.0':
-    resolution: {integrity: sha512-SOl9hZyWorCUcsFMYVv4p1KB/RDJEDRAU2L4mLmQ8xgjUjQq45TNjtPKhFzlt6jax7+h2YV80cftKwHzvSKXsA==}
-    peerDependencies:
-      '@ruckc/truss-ui': ^1.80.0
-      svelte: ^5.20.0
-      temml: ^0.14.1
-    peerDependenciesMeta:
-      temml:
-        optional: true
-
-  '@ruckc/truss-ui@1.80.0':
-    resolution: {integrity: sha512-8rJzxK6q2xmskwsisW5y2BqfQLaSwbdjUBJgrnK1A15ls7wWYy2crhx/jpH88RsBdgTyDTWG6EUjNIEi0G33yg==}
-    engines: {node: '>=22.17'}
-    peerDependencies:
-      svelte: ^5.20.0
 
   '@sindresorhus/is@7.2.0':
     resolution: {integrity: sha512-P1Cz1dWaFfR4IR+U13mqqiGsLFf1KbayybWwdd2vfctdV6hDpUkgCY0nKOLLTMSoRd/jJNjtbqzf13K8DCCXQw==}
@@ -3306,23 +3275,6 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.0.1': {}
-
-  '@ruckc/truss-chat@1.80.0(@ruckc/truss-ui@1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1)))(svelte@5.57.3(@typescript-eslint/types@8.72.1))':
-    dependencies:
-      '@ruckc/truss-markdown': 1.80.0(@ruckc/truss-ui@1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1)))(svelte@5.57.3(@typescript-eslint/types@8.72.1))
-      '@ruckc/truss-ui': 1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1))
-      svelte: 5.57.3(@typescript-eslint/types@8.72.1)
-    transitivePeerDependencies:
-      - temml
-
-  '@ruckc/truss-markdown@1.80.0(@ruckc/truss-ui@1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1)))(svelte@5.57.3(@typescript-eslint/types@8.72.1))':
-    dependencies:
-      '@ruckc/truss-ui': 1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1))
-      svelte: 5.57.3(@typescript-eslint/types@8.72.1)
-
-  '@ruckc/truss-ui@1.80.0(svelte@5.57.3(@typescript-eslint/types@8.72.1))':
-    dependencies:
-      svelte: 5.57.3(@typescript-eslint/types@8.72.1)
 
   '@sindresorhus/is@7.2.0': {}
 

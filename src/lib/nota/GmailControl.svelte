@@ -87,39 +87,6 @@
           >Perluas pencarian Gmail</button
         >
       {/if}
-      {#if connection.receiptAi}
-        {@const ai = connection.receiptAi}
-        <details>
-          <summary
-            >Kenali struk dengan AI{ai.enabled
-              ? ai.available
-                ? " · Aktif"
-                : " · Dijeda"
-              : ""}</summary
-          >
-          <p>
-            Untuk format yang belum dikenali, Fud mengirim susunan label dan posisi data ke DeepSeek
-            melalui Sumopod. Nama, nominal, nomor rekening, dan isi email lengkap tetap di Fud.
-          </p>
-          <p>
-            Fud memeriksa ulang riwayat Gmail yang kamu izinkan dan struk baru. Hasil yang lolos
-            pemeriksaan langsung masuk ke catatan. Matikan kapan saja untuk menghapus pola yang
-            dipelajari dan menghentikan pengiriman berikutnya.
-          </p>
-          <button
-            type="button"
-            class={styles.chip}
-            disabled={busy}
-            onclick={() =>
-              void perform(
-                () => gmail.setReceiptAi(ai.revision, !ai.enabled),
-                ai.enabled
-                  ? "Izin AI dicabut. Catatan tetap tersimpan."
-                  : "Izin AI aktif. Fud memeriksa ulang struk.",
-              )}>{ai.enabled ? "Matikan AI untuk struk" : "Izinkan dan periksa ulang"}</button
-          >
-        </details>
-      {/if}
       {#if live.unreadReceipts}
         <p class={styles.empty}>
           {live.unreadReceipts} struk terbaru belum terbaca. Total bisa kurang lengkap.

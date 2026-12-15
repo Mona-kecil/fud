@@ -201,7 +201,6 @@ test("concurrent Owner loads carry only their own credentials and records", asyn
               revision: "1",
               today: "2026-10-09",
               failedToday: 0,
-              agentAvailable: false,
               publicKey: token?.endsWith("alice") ? "alice-key" : "bob-key",
             }
           : { configured: false, connection: null },

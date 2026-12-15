@@ -19,8 +19,8 @@ beforeAll(async () => {
     d1Databases: ["DB"],
   });
   db = await runtime.getD1Database("DB");
-  const prior = migrations.filter((file) => file !== "0014_multi_source.sql");
-  await applyMigrations(db, prior);
+  const cut = migrations.indexOf("0014_multi_source.sql");
+  await applyMigrations(db, migrations.slice(0, cut));
   await db.batch([
     db.prepare(
       `INSERT INTO inboundEmails (userId,_id,_creationTime,gmailMessageId,mailbox,"from",subject,receivedAt,parse)
@@ -31,7 +31,7 @@ beforeAll(async () => {
        VALUES ('pre-migration','tx-pre',1,'email-1',5000000,'IDR','debit','Kopi Kenangan','KOPI KENANGAN',1756702800000,'bca','ref-pre')`,
     ),
   ]);
-  await applyMigrations(db, ["0014_multi_source.sql"]);
+  await applyMigrations(db, migrations.slice(cut));
 }, 30_000);
 
 afterAll(async () => runtime?.dispose());

@@ -46,8 +46,6 @@
         "WORKOS_CLIENT_ID": "client_01JWWYFB0RXXWF6RMRRXTP0VTT",
         "WORKOS_ISSUER": "https://api.workos.com/user_management/client_01JWWYFB0RXXWF6RMRRXTP0VTT",
         "GMAIL_REDIRECT_URI": "https://preview.fud.monosodiums.com/api/fud/gmail/callback",
-        "FUD_MERCHANT_AI": "jev-1.14.0",
-        "FUD_SAMPLE_EVERY": "1",
       },
       "d1_databases": [
         {

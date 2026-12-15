@@ -43,7 +43,6 @@ export type GmailDisconnectResult = { disconnected: true; revoked: boolean };
 export type GmailStatus = {
   configured: boolean;
   connection: null | {
-    receiptAi?: { revision: string; enabled: boolean; available: boolean };
     emailAddress: string;
     sources: EmailSourceId[];
     days: GmailSettings["days"];

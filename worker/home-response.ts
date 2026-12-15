@@ -1,10 +1,7 @@
-import { merchantAvailable } from "./merchants";
 import type { HomeRecord } from "../src/lib/record-types";
 import { readHome, readRevision } from "./home";
 import type { Env } from "./env";
 import { Ledger } from "./ledger";
-import { agentConfig } from "./sumopod";
-import { readAskMode } from "./ask-access";
 
 export async function homeResponse(
   env: Env,
@@ -13,19 +10,9 @@ export async function homeResponse(
   previous: string | null,
 ): Promise<HomeRecord | { unchanged: true }> {
   const publicKey = env.VAPID_PUBLIC_KEY || null;
-  const agentAvailable = !!agentConfig(env, userId);
-  const merchants = merchantAvailable(env, userId);
   async function version(revision: string) {
     // Bump when derived Home values or the wire contract change.
-    const key = JSON.stringify([
-      "home-v3",
-      merchants,
-      userId,
-      today,
-      revision,
-      publicKey,
-      agentAvailable,
-    ]);
+    const key = JSON.stringify(["home-v4", userId, today, revision, publicKey]);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
     return btoa(String.fromCharCode(...new Uint8Array(digest, 0, 16)));
   }
@@ -38,9 +25,6 @@ export async function homeResponse(
     today,
     revision: await version(home.revision),
     publicKey,
-    agentAvailable,
-    askMode: await readAskMode(env.DB, userId),
-    merchantAvailable: merchants,
     failedToday,
     preferences: { onboarded: home.onboarded },
     data: {

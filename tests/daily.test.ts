@@ -1,4 +1,3 @@
-import { answerSpending, questions } from "../app/spendingAnswers";
 import { expect, test } from "vitest";
 import { dailyMood, journalFor } from "../app/daily";
 import type { MonthTransaction } from "../app/month";
@@ -80,20 +79,6 @@ test("comparing calendar periods handles leap day, Jakarta cutoffs and missing i
     deltaMinor: null,
     changes: [],
   });
-});
-
-test("each suggested question answers from the loaded month without a model", () => {
-  const rows = [
-    payment("a", "2026-10-13T12:00:00+07:00", { group: "food" }),
-    payment("b", "2026-10-02T12:00:00+07:00", { direction: "credit", group: "food" }),
-  ];
-  const data = { transactions: rows, spentMinor: 0, usualSpentMinor: null, rules: undefined };
-  for (const { id } of questions)
-    expect(answerSpending(id, data, "2026-10-14", () => "Makan").text).toMatch(/\S/);
-  expect(answerSpending("yesterday", data, "2026-10-14", () => "Makan").text).toContain("13 Okt");
-  expect(answerSpending("refund", data, "2026-10-14", () => "Makan").transactions).toEqual([
-    rows[1],
-  ]);
 });
 
 test("incoming money stays visible without offsetting spending", () => {

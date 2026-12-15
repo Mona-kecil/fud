@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
 
-import type { AskResult } from "../domain/ask";
 import { defaultPolicy } from "../domain/spendingPolicy";
 import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import Demo from "../src/lib/Demo.svelte";
 import AiControl from "../src/lib/nota/AiControl.svelte";
@@ -23,9 +22,6 @@ vi.mock("$app/navigation", async () => ({
   goto: (await import("./fixtures/svelte-harness.svelte")).goto,
 }));
 
-beforeAll(async () => {
-  await import("../src/lib/nota/AskFud.svelte");
-}, 30000);
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
@@ -91,13 +87,6 @@ function button(name: string | RegExp, scope: ParentNode = document) {
 const paragraphs = () => [...container.querySelectorAll("p")].map(text);
 const click = async (element: HTMLElement) => act(async () => element.click());
 
-async function enter(selector: string, value: string) {
-  const input = container.querySelector<HTMLInputElement>(selector)!;
-  await act(() => {
-    input.value = value;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
 async function choose(label?: string) {
   const current = container.querySelector<HTMLElement>('[aria-controls="category-choices"]')!;
   if (current.getAttribute("aria-expanded") !== "true") await click(current);
@@ -742,7 +731,7 @@ test("Rutin retains past-month payments and desktop shares the same navigation a
   expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
 });
 
-test("home opens on today, searches by name and keeps the month total independent", async () => {
+test("home opens on today and keeps the month total independent", async () => {
   const tx = monthData().transactions[0];
   const transactions = [9, 8, 7, 6].map((day) => ({
     ...tx,
@@ -760,16 +749,7 @@ test("home opens on today, searches by name and keeps the month total independen
   expect(hero()).toBe("Rp 9.000");
   expect(rows()).toEqual(["nota-9", "nota-8", "nota-7"]);
   expect(container.querySelector('[role="slider"]')).toBeNull();
-  await enter('input[type="search"]', "GRAB");
-  expect(text(container)).toContain("Rp 14.000 dari 4 transaksi");
-  expect(text(container)).toContain("pengembalian dana");
-  expect(hero()).toBe("Rp 9.000");
-  expect(rows()).toEqual(["nota-9", "nota-8", "nota-7"]);
-  expect(container.querySelectorAll(".results .option")).toHaveLength(4);
   expect(text(container.querySelector("[data-month-total]")!)).toBe("Rp 14.000");
-  await enter('input[type="search"]', "kemarin habis berapa?");
-  expect(text(container)).toContain("Tidak ada transaksi yang cocok.");
-  await click(button("Hapus pencarian"));
   await click(container.querySelector<HTMLAnchorElement>('a[href="/?month=2026-10"]')!);
   expect(rows()).toEqual(["nota-9", "nota-8", "nota-7", "nota-6"]);
 });
@@ -778,7 +758,6 @@ test("past dashboard shows the month without offering current questions", async 
   expect(container.querySelector('[aria-label="Pengeluaran per hari"]')).toBeNull();
   expect(text(container)).toContain("September 2026");
   expect(text(container)).toContain("Rp 600.000");
-  expect(container.querySelector("input[type=search]")).toBeNull();
 });
 test("several incoming transactions share one notification with a working reveal", async () => {
   const live = liveData();
@@ -788,214 +767,6 @@ test("several incoming transactions share one notification with a working reveal
   expect(text(notices)).toContain("2 transaksi baru");
   await click(button("Lihat", notices));
   expect(text(notices)).toBe("");
-  expect(container.querySelector('input[type="search"]')).not.toBeNull();
-});
-
-const askResult = {
-  answer: "Sejauh ini Rp 100.",
-  evidence: [
-    {
-      kind: "query" as const,
-      period: { from: "2026-10-01", to: "2026-10-09", partial: true },
-      rows: [{ merchant: "GRAB", spent: 100, count: 2, spent_delta_pct: -12.5 }],
-      total: { spent: 100, count: 2 },
-      more: 0,
-    },
-    { kind: "calc" as const, expr: "round(100/3,1)", result: 33.3 },
-  ],
-  proposals: [],
-  changes: [],
-};
-function completed(question: string, result: AskResult = askResult, id = 1) {
-  return {
-    type: "done" as const,
-    thread: "thread",
-    turn: { id, question, createdAt: Date.now(), expiresAt: Date.now() + 3 * 86400000, result },
-  };
-}
-const submit = async () => {
-  await act(() =>
-    container
-      .querySelector("form")!
-      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-  );
-  if (window.location.search === "?section=ask")
-    await vi.waitFor(() => expect(container.querySelector("textarea")).not.toBeNull(), {
-      timeout: 15000,
-    });
-};
-
-test("arrow keys select a transaction and open it above the merchant history without calling AI", async () => {
-  const send = vi.fn();
-  const live = liveData({ ask: { mode: "full", send } });
-  await mount(live, "/");
-  await enter('input[type="search"]', "grab");
-  await act(() =>
-    container
-      .querySelector("input[type=search]")!
-      .dispatchEvent(
-        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
-      ),
-  );
-  await submit();
-  expect(live.markSeen).toHaveBeenCalledWith(live.data!.transactions[1]._id);
-  expect(container.querySelector('[aria-label="Transaksi yang dipilih"]')).not.toBeNull();
-  expect(send).not.toHaveBeenCalled();
-});
-
-test("typing filters by name without parsing, and nothing is sent until Enter", async () => {
-  const send = vi.fn();
-  await mount(liveData({ ask: { mode: "supervised", send } }), "/");
-  await enter('input[type="search"]', "berapa habis di Grab?");
-  expect(button("Tanya AI")).toBeTruthy();
-  await enter('input[type="search"]', "grab");
-  expect(text(container)).toContain("dari 2 transaksi");
-  expect(window.location.search).toBe("");
-  expect(send).not.toHaveBeenCalled();
-  expect(text(container)).not.toContain("Kirim ke DeepSeek");
-});
-
-test("Enter sends one question, shows the loading state, then the answer and its working", async () => {
-  const pending = Promise.withResolvers<ReturnType<typeof completed>>();
-  const send = vi
-    .fn()
-    .mockReturnValueOnce(pending.promise)
-    .mockResolvedValueOnce(
-      completed(
-        "Kemarin?",
-        {
-          ...askResult,
-          answer:
-            "**Hemat**\n\n|A|B|\n|---|---|\n|1|2|\n\n<img src=x> ![pixel](https://external.example/pixel) [cek](https://external.example)",
-        },
-        2,
-      ),
-    );
-  await mount(liveData({ ask: { mode: "supervised", send } }), "/");
-  const question = "berapa habis di Grab?";
-  await enter('input[type="search"]', question);
-  await submit();
-  expect(send).toHaveBeenCalledExactlyOnceWith(question, null, expect.any(Function));
-  expect(text(container)).toContain("Mengirim pertanyaan…");
-  await act(() => {
-    send.mock.calls[0][2]({ kind: "model", round: 1 });
-    send.mock.calls[0][2]({ kind: "query" });
-  });
-  expect(text(container)).toContain("Membaca transaksi…");
-  expect(text(container.querySelector("details")!)).toContain("Menunggu DeepSeek");
-  expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
-  await act(async () => pending.resolve(completed(question)));
-  expect(text(container)).toContain("Sejauh ini Rp 100.");
-  const working = container.querySelector("details")!;
-  expect(text(working)).toContain("1 Okt – 9 Okt · sampai hari ini");
-  const table = [...working.querySelectorAll("tr")].map((tr) =>
-    [...tr.children].map((cell) => text(cell)),
-  );
-  expect(table).toEqual([
-    ["Penerima", "Pengeluaran", "Jumlah", "Pengeluaran selisih %"],
-    ["GRAB", "Rp 100", "2", "−12,5%"],
-    ["Total", "Rp 100", "2", "–"],
-  ]);
-  expect(text(working)).toContain("round(100/3,1) = 33,3");
-  expect(window.location.search).toBe("?section=ask");
-  await enter("textarea", "Kemarin?");
-  await act(() =>
-    container
-      .querySelector("textarea")!
-      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true })),
-  );
-  expect(send).toHaveBeenCalledTimes(1);
-  await click(button("Kirim pertanyaan"));
-  expect(send).toHaveBeenLastCalledWith("Kemarin?", "thread", expect.any(Function));
-  expect(container.querySelectorAll('article[data-role="assistant"]')).toHaveLength(2);
-  expect(container.querySelector(".md strong")?.textContent).toBe("Hemat");
-  expect(container.querySelector(".md table")).not.toBeNull();
-  expect(container.querySelector(".md img, .md a")).toBeNull();
-});
-
-test("with access off, Ask AI points to the setting and sends nothing", async () => {
-  const send = vi.fn();
-  await mount(liveData({ ask: { mode: "off", send } }), "/");
-  await enter('input[type="search"]', "grab");
-  await click(button("Tanya AI"));
-  await vi.waitFor(() => expect(container.querySelector("textarea")?.value).toBe("grab"));
-  expect(send).not.toHaveBeenCalled();
-  const link = container.querySelector<HTMLAnchorElement>('.notice a[href*="/settings"]')!;
-  expect(text(link)).toBe("Pengaturan");
-  expect(text(container)).toContain("Izinkan DeepSeek di Pengaturan");
-  await mount(liveData(), "/");
-  await enter('input[type="search"]', "grab");
-  expect(container.querySelector('button[aria-label="Tanya AI"]')).toBeNull();
-});
-
-test("a call limit and a failure each say so and keep the draft", async () => {
-  const { CallLimitError } = await import("../app/data");
-  const send = vi
-    .fn()
-    .mockRejectedValueOnce(new CallLimitError())
-    .mockRejectedValueOnce(new Error("x"));
-  await mount(liveData({ ask: { mode: "full", send } }), "/");
-  await enter('input[type="search"]', "berapa ya?");
-  await submit();
-  expect(text(container)).toContain("Batas AI tercapai.");
-  expect(container.querySelector("textarea")?.value).toBe("berapa ya?");
-  await click(button("Kirim pertanyaan"));
-  expect(text(container)).toContain("Fud belum bisa menjawab. Coba lagi.");
-  expect(container.querySelector('[role="alert"]')).not.toBeNull();
-});
-
-test("a proposal waits for Setujui and then saves through the Correction path", async () => {
-  const proposal = {
-    payee: "STUDIO Ω",
-    from: null,
-    to: "entertainment" as const,
-    affectedCount: 2,
-  };
-  const send = vi
-    .fn()
-    .mockResolvedValue(
-      completed("ubah studio jadi hiburan", { ...askResult, proposals: [proposal] }),
-    );
-  const live = liveData({
-    ask: { mode: "supervised", send },
-    setPayeeGroup: vi.fn(async () => "batch-1"),
-    undoCorrection: vi.fn(async () => {}),
-  });
-  await mount(live, "/");
-  await enter('input[type="search"]', "ubah studio jadi hiburan");
-  await submit();
-  expect(text(container)).toContain(
-    "Studio Ω Belum dikategorikan → Hiburan 2 transaksi, lama dan baru",
-  );
-  expect(live.setPayeeGroup).not.toHaveBeenCalled();
-  await click(button("Setujui"));
-  expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith("STUDIO Ω", "entertainment");
-  expect(container.querySelector("button:not([disabled])")).not.toBeNull();
-  expect(text(container)).not.toContain("Setujui");
-  await click(button("Batalkan koreksi"));
-  expect(live.undoCorrection).toHaveBeenCalledExactlyOnceWith("batch-1");
-});
-
-test("a change saved in full mode offers Undo", async () => {
-  const change = {
-    payee: "STUDIO Ω",
-    from: "food" as const,
-    to: "entertainment" as const,
-    id: "batch-9",
-  };
-  const send = vi.fn().mockResolvedValue(completed("studio", { ...askResult, changes: [change] }));
-  const undo = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValueOnce(undefined);
-  await mount(liveData({ ask: { mode: "full", send }, undoCorrection: undo }), "/");
-  await enter('input[type="search"]', "studio");
-  await submit();
-  expect(text(container)).toContain("Studio Ω Makan & minum → Hiburan Tersimpan");
-  await click(button("Batalkan"));
-  expect(text(container)).toContain("Belum dibatalkan.");
-  await click(button("Batalkan"));
-  expect(undo).toHaveBeenCalledTimes(2);
-  expect(undo).toHaveBeenLastCalledWith("batch-9");
-  expect(text(container)).toContain("Dibatalkan");
-  expect(text(container)).not.toContain("Batalkan");
 });
 
 test("a busy day links to all transactions and explains exclusions", async () => {
@@ -1017,189 +788,13 @@ test("a busy day links to all transactions and explains exclusions", async () =>
   expect(text(container)).toMatch(/Rekening sendiri · .* · tidak dihitung/);
 });
 
-test("local questions stay within loaded history and filtered totals clear in one tap", async () => {
+test("filtered totals clear in one tap", async () => {
   const live = liveData();
-  await mount(live, "/?section=ask");
-  expect(text(container)).not.toContain("7 hari terakhir");
-  expect(text(container)).toContain("Kemarin habis berapa?");
   await mount(live, "/?month=2026-10&q=impossible&group=own");
   expect(text(container)).toContain("0 transaksi");
   await click(button("Hapus filter"));
   expect(window.location.search).toBe("?month=2026-10");
   expect(container.querySelectorAll("[data-transaction]")).toHaveLength(2);
-});
-
-test("a past month link cannot answer questions about today with old data", async () => {
-  await mount(liveData({ month: "2026-09" }), "/?month=2026-09&section=ask");
-  expect(container.querySelector('[data-screen="reports"]')).not.toBeNull();
-  expect(text(container)).not.toContain("Kemarin habis berapa?");
-});
-
-test("the rows behind a local answer exclude own transfers and foreign refunds", async () => {
-  const tx = monthData().transactions[0];
-  const transactions = [
-    { ...tx, _id: "own", group: "own" as const },
-    { ...tx, _id: "usd", currency: "USD" },
-    { ...tx, _id: "refund", group: "food" as const },
-  ].map((row) => ({ ...row, direction: "credit" as const }));
-  const ask = vi.fn();
-  await mount(
-    liveData({ data: monthData({ transactions }), ask: { mode: "supervised", send: ask } }),
-    "/?section=ask",
-  );
-  await click(button("Ada pengembalian dana?"));
-
-  expect(container.querySelector("[data-transaction]")?.id).toBe("nota-refund");
-  await click(button("Ada pengembalian dana?"));
-  expect(container.querySelector("[data-transaction]")).toBeNull();
-  expect(ask).not.toHaveBeenCalled();
-});
-
-test("quick questions keep their place, preserve a draft, and expand one local answer at a time", async () => {
-  const ask = vi.fn();
-  await mount(liveData({ ask: { mode: "supervised", send: ask } }), "/?section=ask");
-  const field = container.querySelector("textarea")!;
-  await enter("textarea", "Kopi Lantern");
-  const first = button("Bulan ini lebih boros?");
-  const next = button("Kemarin habis berapa?");
-  await click(first);
-  expect(first.getAttribute("aria-expanded")).toBe("true");
-  expect(document.getElementById(first.getAttribute("aria-controls")!)?.textContent).toContain(
-    "Rp",
-  );
-  expect(button("Kemarin habis berapa?")).toBe(next);
-  await click(next);
-  expect(first.getAttribute("aria-expanded")).toBe("false");
-  expect(next.getAttribute("aria-expanded")).toBe("true");
-  const panel = (id: string) => document.getElementById(id)!;
-  expect(
-    panel(next.getAttribute("aria-controls")!).querySelectorAll('[role="status"]'),
-  ).toHaveLength(1);
-  expect(panel(first.getAttribute("aria-controls")!).querySelector('[role="status"]')).toBeNull();
-  expect(field.value).toBe("Kopi Lantern");
-  await click(next);
-  expect(panel(next.getAttribute("aria-controls")!).querySelector('[role="status"]')).toBeNull();
-  expect(field.value).toBe("Kopi Lantern");
-  expect(ask).not.toHaveBeenCalled();
-});
-
-test("home opens questions in place without losing the timeline or duplicating transaction anchors", async () => {
-  const live = liveData();
-  await mount(live, "/");
-  const timeline = container.querySelector('[aria-label="Transaksi"]')!;
-  const trigger = button("Contoh pertanyaan");
-  await click(trigger);
-  const prompt = button("Hari termahal?");
-  await click(prompt);
-  expect(window.location.search).toBe("");
-  expect(timeline.isConnected).toBe(true);
-  const ids = [...container.querySelectorAll("[id]")].map((el) => el.id);
-  expect(new Set(ids).size).toBe(ids.length);
-  await act(() =>
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
-  );
-  expect(document.activeElement).toBe(prompt);
-  await act(() =>
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
-  );
-  expect(document.activeElement).toBe(trigger);
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  expect(timeline.isConnected).toBe(true);
-});
-
-test("a merchant suggestion requires explicit sharing and a separate save", async () => {
-  const suggestCategory = vi.fn().mockResolvedValue("transport");
-  const live = liveData({ suggestCategory });
-  await mount(live, "/payee?name=GRAB&month=2026-10");
-  await choose();
-  expect(suggestCategory).not.toHaveBeenCalled();
-  expect(text(container)).toContain("nama “GRAB”");
-  await click(button("Minta saran JeV"));
-  expect(suggestCategory).toHaveBeenCalledExactlyOnceWith("GRAB");
-  expect(text(container)).toContain("sebagai Transportasi");
-  expect(container.querySelector("[aria-pressed='true']")?.textContent).toBe("Transportasi");
-  expect(live.setPayeeGroup).not.toHaveBeenCalled();
-  await click(button("Simpan"));
-  expect(live.setPayeeGroup).toHaveBeenCalledExactlyOnceWith(payeeData().counterparty, "transport");
-});
-
-test("merchant recognition discloses the automatic scope and requires a versioned opt-in", async () => {
-  const merchants = { available: true, enabled: false, generation: 0 };
-  const writes: unknown[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(async (input, init) => {
-      if (String(input).endsWith("/ai/merchants")) {
-        writes.push(JSON.parse(String(init?.body)));
-        merchants.enabled = !merchants.enabled;
-        merchants.generation++;
-        return Response.json({ saved: true });
-      }
-      return Response.json({ merchants, mcpUrl: null, grants: [], batches: [] });
-    }),
-  );
-  await act(async () => root.render(createElement(AiControl, {})));
-  expect(text(container)).toContain("JeV melalui Sumopod");
-  expect(text(container)).toContain("100 pembayaran");
-  const toggle = container.querySelector<HTMLInputElement>(
-    '[aria-describedby="merchant-sharing"]',
-  )!;
-  expect(toggle.checked).toBe(false);
-  expect(writes).toHaveLength(0);
-  await click(toggle);
-  expect(toggle.checked).toBe(true);
-  await click(toggle);
-  expect(writes).toEqual([
-    { generation: 0, sharePublicBrands: true },
-    { generation: 1, sharePublicBrands: false },
-  ]);
-});
-test("Tanya Fud asks once for DeepSeek and a mode, each with its consequence", async () => {
-  const ask = { available: true, mode: "off", generation: 0 };
-  const writes: unknown[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(async (input, init) => {
-      if (String(input).endsWith("/ai/ask-access")) {
-        const body = JSON.parse(String(init?.body));
-        writes.push(body);
-        ask.mode = body.mode;
-        ask.generation++;
-        return Response.json({ saved: true });
-      }
-      return Response.json({ ask, mcpUrl: null, grants: [], batches: [] });
-    }),
-  );
-  const onUndo = vi.fn();
-  await act(async () => root.render(createElement(AiControl, { onUndo })));
-  expect(text(container)).toContain(
-    "DeepSeek melalui Sumopod menerima pertanyaanmu dan hasil query: nama penerima, kategori, tanggal, dan nominal transaksi.",
-  );
-  expect(container.querySelector('input[type="radio"]')).toBeNull();
-  const toggle = container.querySelector<HTMLInputElement>('[aria-describedby="ask-sharing"]')!;
-  expect(toggle.checked).toBe(false);
-  expect(writes).toHaveLength(0);
-  await click(toggle);
-  expect(writes).toEqual([{ generation: 0, mode: "supervised" }]);
-  expect(onUndo).toHaveBeenCalledOnce();
-  const modes = [...container.querySelectorAll<HTMLInputElement>('input[name="ask-mode"]')];
-  expect(modes.map((mode) => [mode.value, mode.checked])).toEqual([
-    ["supervised", true],
-    ["full", false],
-  ]);
-  expect(text(container)).toContain(
-    "Fud mengusulkan kategori baru. Kamu menyetujui tiap perubahan.",
-  );
-  expect(text(container)).toContain(
-    "Fud langsung menyimpan perubahan kategori. Kamu bisa membatalkannya.",
-  );
-  await click(modes[1]);
-  expect(writes.at(-1)).toEqual({ generation: 1, mode: "full" });
-  await click(container.querySelector<HTMLInputElement>('[aria-describedby="ask-sharing"]')!);
-  expect(writes.at(-1)).toEqual({ generation: 2, mode: "off" });
-  ask.available = false;
-  await click(button("Muat ulang akses AI"));
-  expect(container.querySelector('[aria-describedby="ask-sharing"]')).toBeNull();
 });
 test("personal rules can be restored without any active AI connection", async () => {
   const defaults = {
@@ -1422,7 +1017,6 @@ test("an incoming transfer has a positive amount and never offers to classify a 
       counterparty: row.counterparty,
       count: 1,
     }),
-    suggestCategory: vi.fn(),
   });
   await mount(live, "/");
   const item = container.querySelector("[data-transaction]")!;
@@ -1432,51 +1026,4 @@ test("an incoming transfer has a positive amount and never offers to classify a 
   const panel = container.querySelector('[role="dialog"]')!;
   expect(text(panel)).toContain("Masuk di Oktober Rp 50.000");
   expect(text(panel)).not.toMatch(/Ubah|Rata-rata pembayaran|Pengeluaran tiap bulan/);
-});
-
-test("chat history opens, paginates and deletes without sending questions to the model", async () => {
-  const send = vi.fn();
-  const last = completed("Kopi", askResult, 21).turn;
-  const first = completed("Belanja", askResult, 1).turn;
-  const page = vi
-    .fn()
-    .mockResolvedValueOnce({ turns: [last], more: true })
-    .mockResolvedValueOnce({ turns: [first], more: false });
-  const list = vi
-    .fn()
-    .mockResolvedValueOnce({
-      days: 365,
-      threads: [
-        {
-          title: "Belanja",
-          thread: "alpha",
-          updatedAt: last.createdAt,
-          last: last.id,
-          titleExpiresAt: first.expiresAt,
-        },
-      ],
-      more: false,
-    })
-    .mockResolvedValue({ days: 365, threads: [], more: false });
-  const remove = vi.fn().mockResolvedValue({ deleted: true });
-  await mount(
-    liveData({ ask: { mode: "supervised", send, conversations: { list, page, remove } } }),
-    "/?section=ask",
-  );
-  expect(text(container)).toContain("1 tahun");
-  await click(button(/^Belanja/, container.querySelector("aside")!));
-  expect(page).toHaveBeenCalledWith("alpha", undefined);
-  await click(button("Pesan sebelumnya"));
-  expect(page).toHaveBeenCalledWith("alpha", 21);
-  expect([...container.querySelectorAll('[data-role="user"]')].map(text)).toEqual([
-    "Belanja",
-    "Kopi",
-  ]);
-  await click(button("Hapus obrolan"));
-  expect(remove).not.toHaveBeenCalled();
-  await click(button("Hapus"));
-  expect(remove).toHaveBeenCalledWith("alpha");
-  expect(text(container)).toContain("Belum ada obrolan.");
-  expect(container.querySelector(".md")).toBeNull();
-  expect(send).not.toHaveBeenCalled();
 });

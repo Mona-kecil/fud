@@ -1,10 +1,8 @@
-import type { ChatEvent, ChatStep, ChatList, ChatPage } from "../domain/ask";
 import type { GmailSettings, GmailDisconnectResult } from "../domain/gmail";
 import type { OwnerPreferences, PreferencesInput } from "../domain/preferences";
 import type { GroupId, RepeatingPaymentEnd } from "./month";
 import type { PushSettings } from "../src/lib/record-types";
 
-export class CallLimitError extends Error {}
 export class ReadTransportError extends Error {}
 export class ReadAuthError extends Error {}
 export class ReadServerError extends Error {}
@@ -27,7 +25,6 @@ async function write<T = unknown>(path: string, body: unknown): Promise<T | unde
     body: JSON.stringify(body),
     cache: "no-store",
   });
-  if (response.status === 429) throw new CallLimitError();
   if (!response.ok) throw new Error("Couldn’t complete the request. Try again.");
   return response.status === 204 ? undefined : response.json();
 }
@@ -51,8 +48,6 @@ export const connectGmail = async (settings: GmailSettings) => {
   if (!result) throw new Error("Couldn’t connect Gmail.");
   return result;
 };
-export const setReceiptAi = (revision: string, shareMaskedLayout: boolean) =>
-  write("gmail/receipt-ai", { revision, shareMaskedLayout });
 export const syncGmail = () => write<{ queued: boolean }>("gmail/sync", {});
 export const importGmail = () => write("gmail/import", {});
 export const disconnectGmail = async () => {
@@ -66,65 +61,3 @@ export const savePreferences = async (input: PreferencesInput) => {
   if (!result) throw new Error("Pengaturan belum tersimpan. Coba lagi.");
   return result;
 };
-
-export class ChatError extends Error {
-  constructor(public status: number) {
-    super("Chat unavailable.");
-  }
-}
-
-export const conversations = {
-  list: (before?: number) => read<ChatList>("ai/chats" + (before ? "?before=" + before : "")),
-  page: (thread: string, before?: number) =>
-    read<ChatPage>(
-      "ai/chats?thread=" + encodeURIComponent(thread) + (before ? "&before=" + before : ""),
-    ),
-  remove: (thread: string) => write("ai/chat-delete", { thread }),
-};
-
-export async function ask(
-  question: string,
-  thread: string | null,
-  progress: (step: ChatStep) => void,
-) {
-  const response = await fetch("/api/fud/ai/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, thread }),
-    cache: "no-store",
-  });
-  if (response.status === 429) throw new CallLimitError();
-  if (!response.ok || !response.body) throw new ChatError(response.status);
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) throw new ChatError(502);
-      buffer += decoder.decode(chunk.value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop()!;
-      for (const line of lines) {
-        const event = JSON.parse(line) as ChatEvent;
-        if (event.type === "done") return event;
-        if (event.type === "error") {
-          if (event.status === 429) throw new CallLimitError();
-          throw new ChatError(event.status);
-        }
-        progress(event.step);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-export async function suggestCategory(payeeKey: string) {
-  const result = await write<{ groupId: GroupId | null }>("ai/suggest", {
-    payeeKey,
-    shareBusinessName: true,
-  });
-  if (!result) throw new Error("Saran belum tersedia.");
-  return result.groupId;
-}

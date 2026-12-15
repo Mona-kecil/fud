@@ -1,6 +1,5 @@
 import { spendingPolicy } from "./spendingPolicy";
 import { z } from "zod";
-import { askModes } from "./ask";
 import { groups } from "./groups";
 
 export const groupId = z.enum(groups.map(({ id }) => id));
@@ -37,16 +36,6 @@ export const groupBatch = z.object({
 });
 
 export const aiSettings = z.object({
-  ask: z
-    .object({
-      mode: z.enum(askModes),
-      available: z.boolean(),
-      generation: z.int().nonnegative(),
-    })
-    .optional(),
-  merchants: z
-    .object({ enabled: z.boolean(), available: z.boolean(), generation: z.int().nonnegative() })
-    .optional(),
   grants: z.array(aiGrant),
   policy: z.object({ revision: z.int().nonnegative(), rules: spendingPolicy }).optional(),
   policyHistory: z

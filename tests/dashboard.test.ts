@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Component } from "svelte";
 import { renderSvelte } from "./fixtures/render-svelte";
 import Dashboard from "./fixtures/DashboardHarness.svelte";
@@ -36,9 +36,6 @@ vi.mock("$app/navigation", async () => ({
 }));
 
 let owner = "fixture-owner";
-beforeAll(async () => {
-  await import("../src/lib/nota/AskFud.svelte");
-}, 30000);
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
@@ -1141,49 +1138,7 @@ test("an existing Gmail grant only expands when the Owner requests a new Google 
   expect(assign).toHaveBeenCalledOnce();
 });
 
-test("masked receipt assistance has its own disclosure and explicit reversible consent", async () => {
-  let enabled = false;
-  const fetch = vi.fn(async (path: string, options?: RequestInit) => {
-    if (path === "/api/fud/gmail")
-      return Response.json({
-        configured: true,
-        connection: {
-          emailAddress: "sample@example.com",
-          sources: ["receipts"],
-          days: 30,
-          lastImportedAt: 1,
-          status: "idle",
-          error: null,
-          receiptAi: { enabled, available: true, revision: enabled ? "on" : "off" },
-        },
-      });
-    if (path === "/api/fud/gmail/receipt-ai") {
-      enabled = JSON.parse(String(options?.body)).shareMaskedLayout;
-      return Response.json({ saved: true });
-    }
-    return Response.json(record());
-  });
-  vi.stubGlobal("fetch", fetch);
-  await mount(Dashboard, "/settings");
-  const panel = button("Izinkan dan periksa ulang").closest("details")!;
-  expect(panel.open).toBe(false);
-  await click(panel.querySelector("summary")!);
-  expect(panel.textContent?.replace(/\s+/g, " ")).toContain("DeepSeek melalui Sumopod");
-  expect(enabled).toBe(false);
-  await click(button("Izinkan dan periksa ulang"));
-  expect(fetch).toHaveBeenCalledWith(
-    "/api/fud/gmail/receipt-ai",
-    expect.objectContaining({ body: JSON.stringify({ revision: "off", shareMaskedLayout: true }) }),
-  );
-  await click(button("Matikan AI untuk struk"));
-  expect(fetch).toHaveBeenCalledWith(
-    "/api/fud/gmail/receipt-ai",
-    expect.objectContaining({ body: JSON.stringify({ revision: "on", shareMaskedLayout: false }) }),
-  );
-  expect(enabled).toBe(false);
-});
-
-test("projected Home keeps the exact headline, searches beyond visible rows and retains the draft at the AI cap", async () => {
+test("projected Home keeps the exact headline without extra fetches", async () => {
   window.history.replaceState(null, "", "/");
   const row = {
     ...record().data.transactions[0],
@@ -1205,8 +1160,6 @@ test("projected Home keeps the exact headline, searches beyond visible rows and 
       data: {
         today: "2026-10-09",
         revision: "abc",
-        agentAvailable: true,
-        askMode: "supervised",
         publicKey: null,
         preferences: { onboarded: true },
         data: {
@@ -1218,47 +1171,9 @@ test("projected Home keeps the exact headline, searches beyond visible rows and 
       },
     },
   };
-  const ready = Promise.withResolvers<void>();
-  const fetch = vi.fn(async (path: string) => {
-    if (path.endsWith("ai/chats")) return Response.json({ days: 3, threads: [], more: false });
-    if (path.includes("history?")) {
-      await ready.promise;
-      return Response.json([row, { ...row, _id: "hidden", counterparty: "Melati" }]);
-    }
-    return new Response(null, { status: 429 });
-  });
+  const fetch = vi.fn(async () => Response.json(record()));
   vi.stubGlobal("fetch", fetch);
   await act(async () => root.render(createElement(ShellRoot, { bootstrap })));
   expect(container.querySelector("strong")?.textContent?.replace(/\s/g, "")).toBe("Rp81.230");
-  expect(container.textContent).not.toContain("Melati");
   expect(fetch).not.toHaveBeenCalled();
-  const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
-  await act(() => {
-    input.value = "Melati";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(() =>
-    input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
-  );
-  expect(fetch).toHaveBeenCalledOnce();
-  await act(() => {
-    input.value = "Mela";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    ready.resolve();
-  });
-  await vi.waitFor(() => expect(container.textContent).toContain("Melati"));
-  await act(() => {
-    input.value = "Melati";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  expect(fetch).toHaveBeenCalledOnce();
-  await click(button("Tanya AI"));
-  await vi.waitFor(() => expect(container.textContent).toContain("Batas AI tercapai"), {
-    timeout: 15000,
-  });
-  expect(container.querySelector("textarea")?.value).toBe("Melati");
-  const calls = fetch.mock.calls.filter(([path]) => path.endsWith("ai/chat"));
-  expect(calls).toHaveLength(1);
-  const [, init] = calls[0] as unknown as [string, RequestInit];
-  expect(JSON.parse(String(init.body))).toEqual({ question: "Melati", thread: null });
 });

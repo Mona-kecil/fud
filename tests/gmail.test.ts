@@ -37,8 +37,6 @@ let messages: Record<
 let nextPage: string | undefined;
 let pageIds: Record<string, string[]> = {};
 let beforeBody: (() => Promise<void>) | undefined;
-let beforeReply: (() => Promise<void>) | undefined;
-let modelReply: string | null;
 let tokenExpired = false;
 let quotaLimited = false;
 let revokeFails = false;
@@ -90,10 +88,6 @@ beforeAll(async () => {
     queueProducers: { JOBS: "gmail" },
     queueConsumers: { gmail: { maxBatchSize: 1, maxBatchTimeout: 0 } },
     bindings: {
-      SUMOPOD_API_KEY: "fictional-key",
-      SUMOPOD_MODEL: "deepseek-fixture",
-      FUD_AGENT_OWNER_ID: "alice",
-      FUD_RECEIPT_AI: "masked-v1",
       WORKOS_CLIENT_ID: "client_fixture",
       WORKOS_ISSUER: "https://api.workos.com",
       APP_ORIGIN: "https://fud.fixture",
@@ -109,11 +103,6 @@ beforeAll(async () => {
       const url = new URL(request.url);
       const body = await request.text();
       requests.push({ url, headers: new Headers(request.headers), body });
-      if (url.hostname === "ai.sumopod.com") {
-        if (beforeReply) await beforeReply();
-        if (modelReply === null) return json({ error: "private provider error" }, 503);
-        return json({ choices: [{ finish_reason: "stop", message: { content: modelReply } }] });
-      }
       if (url.hostname === "jobs.fixture") {
         jobs.push(JSON.parse(body));
         return json({});
@@ -203,8 +192,6 @@ afterAll(async () => runtime?.dispose());
 beforeEach(async () => {
   await db.batch(
     [
-      "aiUsage",
-      "apiMetrics",
       "groupChangeBatches",
       "mcpGrants",
       "ownerGroupVersions",
@@ -227,8 +214,6 @@ beforeEach(async () => {
   nextPage = undefined;
   pageIds = {};
   beforeBody = undefined;
-  beforeReply = undefined;
-  modelReply = JSON.stringify({ amount: 1, party: 0, kind: "payment" });
   tokenExpired = false;
   quotaLimited = false;
   revokeFails = false;
@@ -1023,210 +1008,6 @@ test("a receipt copy deduplicates by sender and reference, a refund and incoming
   await call("/gmail/import", "alice", {});
   await run(job);
   expect(bodyRequests()).toEqual([]);
-});
-
-function unusualReceipt(id = 1) {
-  return otherReceipt({
-    subject: "QRIS payment confirmed - private order",
-    html: `<div>PRIVATE NAME 081234567890</div><p>Outlet • Fiksi ${id}</p>
-      <p>Service fee | Rp500</p><p>Net charged • Rp${id}2.345</p>
-      <p>Available balance | Rp777.000</p>
-      <p>Payment ID: SAMPLE-100${id}</p><p>Transaction date: 18 October 2026</p>
-      <p>alice@example.com</p>`,
-  });
-}
-const modelCalls = () => requests.filter(({ url }) => url.hostname === "ai.sumopod.com");
-async function permission() {
-  const result = (await (await call("/gmail")).json()) as {
-    connection: { receiptAi: { revision: string; enabled: boolean } };
-  };
-  return result.connection.receiptAi;
-}
-async function changePermission(shareMaskedLayout: boolean, revision?: string, user = "alice") {
-  return call("/gmail/receipt-ai", user, {
-    shareMaskedLayout,
-    revision: revision ?? (await permission()).revision,
-  });
-}
-test("AI permission binds to this Owner and connection, starts off and never substitutes for Gmail scope", async () => {
-  const restricted = await connect("alice", ["bca"]);
-  expect((await changePermission(true, restricted.connectionId)).status).toBe(409);
-  const job = await connect("alice", ["receipts"]);
-  messages = { unusual: unusualReceipt() };
-  await run(job);
-  expect(modelCalls()).toHaveLength(0);
-  expect(await db.prepare("SELECT * FROM transactions").first()).toBeNull();
-  const off = await permission();
-  expect(off.enabled).toBe(false);
-  expect((await changePermission(true, off.revision, "bob")).status).toBe(503);
-  expect(
-    (await call("/gmail/receipt-ai", "alice", { revision: off.revision, shareMaskedLayout: "yes" }))
-      .status,
-  ).toBe(400);
-  expect((await changePermission(true, off.revision)).status).toBe(200);
-  expect((await changePermission(true, off.revision)).status).toBe(409);
-  const on = await permission();
-  expect(on.enabled).toBe(true);
-  await connect("alice", ["receipts"]);
-  expect((await permission()).enabled).toBe(false);
-  expect((await changePermission(true, on.revision)).status).toBe(409);
-});
-test("private values stay local and two matching committed examples teach a layout", async () => {
-  const job = await connect("alice", ["receipts"]);
-  messages = {
-    known: otherReceipt(),
-    one: unusualReceipt(1),
-    two: unusualReceipt(2),
-    three: unusualReceipt(3),
-    copy: unusualReceipt(1),
-  };
-  expect((await changePermission(true)).status).toBe(200);
-  await run(job);
-  expect(modelCalls()).toHaveLength(2);
-  const { body, headers, url } = modelCalls()[0];
-  expect(url.pathname).toBe("/v1/chat/completions");
-  expect(headers.get("authorization")).toBe("Bearer fictional-key");
-  expect(JSON.parse(body)).not.toHaveProperty("tools");
-  expect(JSON.parse(JSON.parse(body).messages[1].content)).toEqual({
-    heading: "qris payment confirmed",
-    rows: [
-      "outlet party#0",
-      "service fee amount#0",
-      "net charged amount#1",
-      "available balance amount#2",
-      "reference",
-      "date",
-    ],
-  });
-  expect(body).not.toMatch(
-    /alice|dompet|private order|fiksi|081234|345|777|SAMPLE-|2026|fixture-key/i,
-  );
-  expect(
-    (
-      await db
-        .prepare(
-          "SELECT amountMinor,counterparty,reference FROM transactions WHERE parserId='receipt-layout' ORDER BY amountMinor",
-        )
-        .all()
-    ).results,
-  ).toEqual(
-    [1, 2, 3].map((id) => ({
-      amountMinor: Number(id + "234500"),
-      counterparty: "Fiksi " + id,
-      reference: "receipt:receipts@dompet.example:payment:SAMPLE-100" + id,
-    })),
-  );
-  expect(
-    await db
-      .prepare("SELECT count(*) AS n FROM inboundEmails WHERE subject!='Transaction receipt'")
-      .first("n"),
-  ).toBe(0);
-  expect(
-    JSON.stringify((await db.prepare("SELECT * FROM receiptAttempts").all()).results),
-  ).not.toMatch(/fiksi|dompet|SAMPLE-|private order|alice@/i);
-  await call("/gmail/import", "alice", {});
-  await run(job);
-  expect(modelCalls()).toHaveLength(2);
-  expect((await changePermission(false)).status).toBe(200);
-  expect(await db.prepare("SELECT * FROM receiptAttempts").first()).toBeNull();
-  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(4);
-});
-test("revocation before the provider call or during generation invalidates that import", async () => {
-  const job = await connect("alice", ["receipts"]);
-  messages = { one: unusualReceipt() };
-  await changePermission(true);
-  beforeBody = async () => {
-    await changePermission(false);
-  };
-  await run(job);
-  expect(modelCalls()).toHaveLength(0);
-  await changePermission(true);
-  beforeReply = async () => {
-    await changePermission(false);
-  };
-  await run(job);
-  expect(modelCalls()).toHaveLength(1);
-  expect((await permission()).enabled).toBe(false);
-  expect(await db.prepare("SELECT * FROM inboundEmails").first()).toBeNull();
-  expect(await db.prepare("SELECT * FROM receiptAttempts").first()).toBeNull();
-  expect(await db.prepare("SELECT * FROM transactions").first()).toBeNull();
-});
-test.each([
-  null,
-  "null",
-  "broken",
-  '{"amount":0,"party":0,"kind":"payment"}',
-  '{"amount":1,"party":0,"kind":"refund"}',
-  '{"amount":1,"party":0,"kind":"payment","counterparty":"fake"}',
-])(
-  "bad or unavailable model output %s never blocks local receipts or repeats on overlap",
-  async (reply) => {
-    const job = await connect("alice", ["receipts"]);
-    await changePermission(true);
-    modelReply = reply;
-    messages = { one: unusualReceipt(), known: otherReceipt() };
-    await run(job);
-    await call("/gmail/import", "alice", {});
-    await run(job);
-    expect(modelCalls()).toHaveLength(1);
-    expect((await db.prepare("SELECT parserId FROM transactions").all()).results).toEqual([
-      { parserId: "transaction-receipt" },
-    ]);
-    expect((await db.prepare("SELECT gmailMessageId FROM inboundEmails").all()).results).toEqual([
-      { gmailMessageId: "known" },
-    ]);
-  },
-);
-
-test("the daily AI budget never stalls ordinary imports and disconnect deletes attempt records", async () => {
-  const job = await connect("alice", ["receipts"]);
-  await changePermission(true);
-  await db.batch(
-    Array.from({ length: 40 }, (_, index) =>
-      db
-        .prepare(
-          "INSERT INTO receiptAttempts(userId,messageHash,attemptedAt,layoutHash) VALUES('alice',?,?,?)",
-        )
-        .bind(String(index), Date.now(), "fixture"),
-    ),
-  );
-  messages = { one: unusualReceipt(), known: otherReceipt() };
-  await run(job);
-  expect(modelCalls()).toHaveLength(0);
-  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(1);
-  await db.prepare("UPDATE receiptAttempts SET attemptedAt=0 WHERE userId='alice'").run();
-  await call("/gmail/import", "alice", {});
-  await run(job);
-  expect(modelCalls()).toHaveLength(1);
-  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(2);
-  await call("/gmail/disconnect", "alice", {});
-  expect(await db.prepare("SELECT * FROM receiptAttempts").first()).toBeNull();
-});
-test("a duplicate reference cannot train a pattern and learning is specific to a sender", async () => {
-  const job = await connect("alice", ["receipts"]);
-  await changePermission(true);
-  messages = {
-    one: unusualReceipt(),
-    copy: unusualReceipt(),
-    two: unusualReceipt(2),
-    three: unusualReceipt(3),
-    other: { ...unusualReceipt(4), from: "other@dompet.example" },
-  };
-  await run(job);
-  expect(modelCalls()).toHaveLength(4);
-  expect(await db.prepare("SELECT COUNT(selection) AS n FROM receiptAttempts").first("n")).toBe(3);
-  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(4);
-});
-
-test("a connection rotated by an older Worker cannot inherit an AI grant or accept its stale revision", async () => {
-  await connect("alice", ["receipts"]);
-  await changePermission(true);
-  const on = await permission();
-  const next = crypto.randomUUID();
-  await db.prepare("UPDATE gmailConnections SET id=? WHERE userId='alice'").bind(next).run();
-  expect(await permission()).toMatchObject({ enabled: false, revision: next });
-  expect((await changePermission(true, on.revision)).status).toBe(409);
-  expect((await changePermission(true, next)).status).toBe(200);
 });
 
 test("opening two stale tabs claims one incremental sync while idle Cron waits an hour", async () => {
