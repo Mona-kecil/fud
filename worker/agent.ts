@@ -7,12 +7,11 @@ import { readAskMode } from "./ask-access";
 import { HttpError } from "./errors";
 import {
   categoryChoices,
-  loadCategoryResolver,
+  createQuerySession,
   runQuery,
   UNGROUPED,
   MEASURES,
   DIMENSIONS,
-  type CategoryResolver,
   type QueryResult,
 } from "./query";
 import { setCategory } from "./set-category";
@@ -179,12 +178,7 @@ export async function askAgent(
   const proposals: Proposal[] = [];
   const changes: Change[] = [];
   let writes = 0;
-  let categories: Promise<CategoryResolver> | undefined;
-  const loadCategories = () =>
-    (categories ??= loadCategoryResolver(db, owner).catch((err) => {
-      categories = undefined;
-      throw err;
-    }));
+  const session = createQuerySession(db, owner);
 
   async function checkPermission() {
     if (
@@ -199,7 +193,7 @@ export async function askAgent(
   async function run(name: string, args: unknown): Promise<unknown> {
     if (name === "query") {
       chat?.progress({ kind: "query" });
-      const result = await runQuery(db, owner, today, args, loadCategories);
+      const result = await runQuery(db, owner, today, args, session);
       if (!("error" in result)) {
         evidence.push(queryEvidence(result));
         chat?.progress({
@@ -237,7 +231,7 @@ export async function askAgent(
         const { status, ...rest } = result;
         if (status === "proposal") proposals.push(rest as Proposal);
         else {
-          categories = undefined;
+          session.invalidateCategories();
           changes.push(rest as Change);
         }
       }

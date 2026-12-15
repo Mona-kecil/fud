@@ -61,7 +61,105 @@ const DIRECTION_WHERE: Record<Direction, string> = {
 type Param = string | number;
 type Statement = { sql: string; params: Param[] };
 type Raw = Record<string, number | string | null>;
+type Interval = { from: number; to: number };
 export type CategoryResolver = (payeeKey: string) => GroupId | null;
+
+const WINDOW_SCAN_SQL =
+  "SELECT t.payeeKey AS payee_key, t.occurredAt AS occurred_at, t.direction AS direction, t.incoming AS incoming, t.amountMinor AS amount_minor FROM transactions t WHERE t.userId = ? AND t.occurredAt >= ? AND t.occurredAt < ? AND t.currency = 'IDR'";
+
+function normalizeIntervals(intervals: readonly Interval[]): Interval[] {
+  const sorted = intervals
+    .filter((i) => i.from < i.to)
+    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged: Interval[] = [];
+  for (const cur of sorted) {
+    const prev = merged.at(-1);
+    if (prev && cur.from <= prev.to) prev.to = Math.max(prev.to, cur.to);
+    else merged.push({ from: cur.from, to: cur.to });
+  }
+  return merged;
+}
+
+function subtractIntervals(target: Interval, covered: readonly Interval[]): Interval[] {
+  if (target.from >= target.to) return [];
+  let cursor = target.from;
+  const gaps: Interval[] = [];
+  for (const c of covered) {
+    if (c.to <= cursor) continue;
+    if (c.from >= target.to) break;
+    if (c.from > cursor) gaps.push({ from: cursor, to: c.from });
+    cursor = Math.max(cursor, c.to);
+    if (cursor >= target.to) break;
+  }
+  if (cursor < target.to) gaps.push({ from: cursor, to: target.to });
+  return gaps;
+}
+
+export type QuerySession = {
+  readonly owner: string;
+  categories: () => Promise<CategoryResolver>;
+  invalidateCategories: () => void;
+  readWindow: (from: number, to: number) => Promise<Raw[]>;
+  readWindows: (windows: readonly Interval[]) => Promise<Raw[][]>;
+};
+
+/** Request-local read cache for one verified Owner. Never store across requests. */
+export function createQuerySession(db: D1Database, owner: string): QuerySession {
+  let categories: Promise<CategoryResolver> | undefined;
+  let covered: Interval[] = [];
+  const rows: Raw[] = [];
+  let pending: Promise<void> = Promise.resolve();
+
+  const loadCategories = (): Promise<CategoryResolver> => {
+    if (!categories) {
+      const next = loadCategoryResolver(db, owner).catch((err) => {
+        if (categories === next) categories = undefined;
+        throw err;
+      });
+      categories = next;
+    }
+    return categories;
+  };
+
+  async function ensureCovered(windows: readonly Interval[]): Promise<void> {
+    const work = pending.then(async () => {
+      const gaps = normalizeIntervals(windows.flatMap((w) => subtractIntervals(w, covered)));
+      if (gaps.length === 0) return;
+      const batches = await db.batch<Raw>(
+        gaps.map((g) => db.prepare(WINDOW_SCAN_SQL).bind(owner, g.from, g.to)),
+      );
+      for (const { results } of batches) rows.push(...results);
+      covered = normalizeIntervals([...covered, ...gaps]);
+    });
+    pending = work.catch(() => {});
+    return work;
+  }
+
+  async function readWindows(windows: readonly Interval[]): Promise<Raw[][]> {
+    await ensureCovered(windows);
+    return windows.map((w) =>
+      rows.filter((r) => {
+        const t = Number(r.occurred_at);
+        return t >= w.from && t < w.to;
+      }),
+    );
+  }
+
+  async function readWindow(from: number, to: number): Promise<Raw[]> {
+    const [matched] = await readWindows([{ from, to }]);
+    return matched;
+  }
+
+  return {
+    owner,
+    categories: loadCategories,
+    invalidateCategories: () => {
+      categories = undefined;
+    },
+    readWindow,
+    readWindows,
+  };
+}
 
 export async function loadCategoryResolver(
   db: D1Database,
@@ -441,6 +539,34 @@ function scan(p: Parsed, w: Window): Statement {
   };
 }
 
+const windowInterval = (w: Window): Interval => ({
+  from: startMs(w.from),
+  to: startMs(addDays(w.to, 1)),
+});
+
+function matchesDirection(direction: Direction, r: Raw): boolean {
+  switch (direction) {
+    case "debit":
+      return Number(r.incoming) === 0 && String(r.direction) === "debit";
+    case "credit":
+      return Number(r.incoming) === 0 && String(r.direction) === "credit";
+    case "incoming":
+      return Number(r.incoming) === 1;
+    default: {
+      const _exhaustive: never = direction;
+      return _exhaustive;
+    }
+  }
+}
+
+function matchesFilter(p: Parsed, r: Raw): boolean {
+  if (p.direction && !matchesDirection(p.direction, r)) return false;
+  if (p.merchant !== undefined && !String(r.payee_key).includes(p.merchant)) return false;
+  if (p.minMinor !== undefined && Number(r.amount_minor) < p.minMinor) return false;
+  if (p.maxMinor !== undefined && Number(r.amount_minor) > p.maxMinor) return false;
+  return true;
+}
+
 // Matches SQLite's occurredAt/1000 + 25200 integer division for Asia/Jakarta wall time.
 function jakartaTime(occurredAt: number) {
   const d = new Date((Math.trunc(occurredAt / 1000) + JAKARTA_OFFSET_SEC) * 1000);
@@ -559,6 +685,8 @@ const medianOf = (xs: number[]) => {
 
 type Plan = {
   statements: Statement[];
+  windows: Interval[];
+  filterRow: (row: Raw) => boolean;
   finish: (results: Raw[][], categoryOf: CategoryResolver) => QueryResult;
 };
 
@@ -566,6 +694,7 @@ type Plan = {
 export function planQuery(raw: unknown, today: string): Plan | Failure {
   try {
     const p = validate(raw, today);
+    const filterRow = (row: Raw) => matchesFilter(p, row);
     const period = {
       from: p.period.from,
       to: p.period.to,
@@ -600,6 +729,8 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
     if (p.dimensions[0] === "transaction") {
       return {
         statements: [scan(p, p.period)],
+        windows: [windowInterval(p.period)],
+        filterRow,
         finish: ([rawRows], categoryOf) => {
           const total = emptyAcc();
           const candidates: {
@@ -669,7 +800,11 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
 
     const previous = p.compare ? p.period.previous(p.compare) : undefined;
     const statements = [scan(p, p.period)];
-    if (previous) statements.push(scan(p, previous));
+    const windows = [windowInterval(p.period)];
+    if (previous) {
+      statements.push(scan(p, previous));
+      windows.push(windowInterval(previous));
+    }
     const needsTime = p.dimensions.some((d) => TIME_DIMENSIONS.has(d));
     const rollup = (rawRows: Raw[], categoryOf: CategoryResolver) => {
       const total = emptyAcc();
@@ -708,6 +843,8 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
     };
     return {
       statements,
+      windows,
+      filterRow,
       finish: (results, categoryOf) => {
         const cur = rollup(results[0], categoryOf);
         const prev = previous
@@ -799,12 +936,23 @@ export async function runQuery(
   owner: string,
   today: string,
   raw: unknown,
-  loadCategories?: () => Promise<CategoryResolver>,
+  session?: QuerySession,
 ): Promise<QueryResult | Failure> {
   const plan = planQuery(raw, today);
   if ("error" in plan) return plan;
   try {
-    const categoryOf = await (loadCategories ? loadCategories() : loadCategoryResolver(db, owner));
+    if (session) {
+      if (session.owner !== owner) return { error: "Query failed." };
+      const [windows, categoryOf] = await Promise.all([
+        session.readWindows(plan.windows),
+        session.categories(),
+      ]);
+      return plan.finish(
+        windows.map((rows) => rows.filter(plan.filterRow)),
+        categoryOf,
+      );
+    }
+    const categoryOf = await loadCategoryResolver(db, owner);
     const results = await db.batch<Raw>(
       plan.statements.map((s) => db.prepare(s.sql).bind(...scopedParams(s, owner))),
     );
