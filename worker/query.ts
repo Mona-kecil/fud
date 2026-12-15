@@ -51,7 +51,7 @@ export const UNGROUPED = categoryLabel(null);
 const WEEKDAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 
 const TIME_DIMENSIONS = new Set<Dimension>(["day", "weekday", "week", "month", "hour"]);
-const JAKARTA_OFFSET_SEC = 25200;
+const JAKARTA_OFFSET_MS = 25_200_000;
 const DIRECTION_WHERE: Record<Direction, string> = {
   debit: "t.incoming = 0 AND t.direction = 'debit'",
   credit: "t.incoming = 0 AND t.direction = 'credit'",
@@ -62,7 +62,7 @@ type Param = string | number;
 type Statement = { sql: string; params: Param[] };
 type Raw = Record<string, number | string | null>;
 type Interval = { from: number; to: number };
-export type CategoryResolver = (payeeKey: string) => GroupId | null;
+type CategoryResolver = (payeeKey: string) => GroupId | null;
 
 const WINDOW_SCAN_SQL =
   "SELECT t.payeeKey AS payee_key, t.occurredAt AS occurred_at, t.direction AS direction, t.incoming AS incoming, t.amountMinor AS amount_minor FROM transactions t WHERE t.userId = ? AND t.occurredAt >= ? AND t.occurredAt < ? AND t.currency = 'IDR'";
@@ -189,7 +189,7 @@ async function loadOwnResolver(db: D1Database, owner: string): Promise<CategoryR
   return (key) => (own.has(key) ? "own" : null);
 }
 
-export async function loadCategoryResolver(
+async function loadCategoryResolver(
   db: D1Database,
   owner: string,
 ): Promise<CategoryResolver> {
@@ -217,9 +217,6 @@ function createCategoryResolver(
   };
 }
 
-/** The only place that binds the Owner ahead of a statement's own parameters. */
-const scopedParams = (statement: Statement, owner: string): Param[] => [owner, ...statement.params];
-
 class BadQuery extends Error {}
 const bad = (message: string): never => {
   throw new BadQuery(message);
@@ -240,7 +237,8 @@ const shiftMonth = (month: string, n: number) => {
 };
 const lastOf = (month: string) => addDays(firstOf(shiftMonth(month, 1)), -1);
 const dayCount = (a: string, b: string) => (parse(b) - parse(a)) / DAY_MS + 1;
-const mondayOf = (s: string) => addDays(s, -((new Date(parse(s)).getUTCDay() + 6) % 7));
+const mondayWeekday = (d: Date) => (d.getUTCDay() + 6) % 7;
+const mondayOf = (s: string) => addDays(s, -mondayWeekday(new Date(parse(s))));
 const realDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && fmt(parse(s)) === s;
 const clampMonthDay = (month: string, dom: number) =>
   addDays(firstOf(month), Math.min(dom, Number(lastOf(month).slice(8))) - 1);
@@ -536,9 +534,9 @@ const shownMeasures = (p: Parsed) =>
   p.measures.filter((m): m is Exclude<Measure, "median"> => m !== "median");
 const wantsMedian = (p: Parsed) => p.measures.includes("median");
 
-// The window and filters shared by aggregation and the transaction listing.
-// Categories are resolved and filtered in TypeScript after SQL runs so SQLite does not join a JSON table.
-function buildWhere(p: Parsed, w: Window): { where: string[]; params: Param[] } {
+type SqlFilter = Pick<Parsed, "direction" | "merchant" | "minMinor" | "maxMinor">;
+
+function buildSqlWhere(p: SqlFilter, w: Window): { where: string[]; params: Param[] } {
   const params: Param[] = [startMs(w.from), startMs(addDays(w.to, 1))];
   const where = ["t.userId = ?", "t.occurredAt >= ?", "t.occurredAt < ?", "t.currency = 'IDR'"];
   if (p.direction) where.push(`(${DIRECTION_WHERE[p.direction]})`);
@@ -557,10 +555,9 @@ function buildWhere(p: Parsed, w: Window): { where: string[]; params: Param[] } 
   return { where, params };
 }
 
-// Single raw scan shared by aggregation and the transaction listing.
 // Grouping, sorting, and category filtering run in TypeScript so SQLite avoids temp B-tree scans that double D1 rows_read.
-function scan(p: Parsed, w: Window): Statement {
-  const { where, params } = buildWhere(p, w);
+function scan(p: SqlFilter, w: Window): Statement {
+  const { where, params } = buildSqlWhere(p, w);
   return {
     sql: `SELECT t.payeeKey AS payee_key, t.occurredAt AS occurred_at, t.direction AS direction, t.incoming AS incoming, t.amountMinor AS amount_minor FROM transactions t WHERE ${where.join(" AND ")}`,
     params,
@@ -595,9 +592,8 @@ function matchesFilter(p: Parsed, r: Raw): boolean {
   return true;
 }
 
-// Matches SQLite's occurredAt/1000 + 25200 integer division for Asia/Jakarta wall time.
 function jakartaTime(occurredAt: number) {
-  const d = new Date((Math.trunc(occurredAt / 1000) + JAKARTA_OFFSET_SEC) * 1000);
+  const d = new Date(occurredAt + JAKARTA_OFFSET_MS);
   const iso = d.toISOString();
   const day = iso.slice(0, 10);
   return {
@@ -605,7 +601,7 @@ function jakartaTime(occurredAt: number) {
     time: iso.slice(11, 16),
     month: day.slice(0, 7),
     hour: d.getUTCHours(),
-    weekday: (d.getUTCDay() + 6) % 7, // Monday = 0
+    weekday: mondayWeekday(d),
   };
 }
 
@@ -811,12 +807,7 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
               merchant: c.payee,
               category: label("category", c.grp ?? ""),
               amount: Math.round(c.amountMinor / 100),
-              kind:
-                c.incoming === 1
-                  ? "incoming"
-                  : c.direction === "credit"
-                    ? "refund"
-                    : "payment",
+              kind: c.incoming === 1 ? "incoming" : c.direction === "credit" ? "refund" : "payment",
             };
           });
           const out: QueryResult = {
@@ -991,7 +982,7 @@ export async function runQuery(
       ? loadCategoryResolver(db, owner)
       : loadOwnResolver(db, owner));
     const results = await db.batch<Raw>(
-      plan.statements.map((s) => db.prepare(s.sql).bind(...scopedParams(s, owner))),
+      plan.statements.map((s) => db.prepare(s.sql).bind(owner, ...s.params)),
     );
     return plan.finish(
       results.map(({ results: rows }) => rows),

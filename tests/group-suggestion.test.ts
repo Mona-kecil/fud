@@ -124,3 +124,21 @@ test("inferred categories never vote, leak between Owners or depend on transacti
   );
   expect(first.effective.has("SUNRISE")).toBe(false);
 });
+
+test("automatic guesses never assign My accounts even with matching words or hints", () => {
+  const saved = new Map<string, GroupId>([
+    ["VAULT SAVINGS ONE", "own"],
+    ["VAULT SAVINGS TWO", "own"],
+  ]);
+  const hints = {
+    confirmed: new Set(saved.keys()),
+    automatic: new Map<string, GroupId>([["VAULT SAVINGS THREE", "own"]]),
+  };
+  const { effective, suggestions } = resolveCategories(
+    [{ counterparty: "VAULT SAVINGS THREE" }],
+    saved,
+    hints,
+  );
+  expect(effective.has("VAULT SAVINGS THREE")).toBe(false);
+  expect(suggestions.has("VAULT SAVINGS THREE")).toBe(false);
+});

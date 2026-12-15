@@ -141,7 +141,15 @@ async function seedOwner(db, userId, txCount, catalog, rng, payeeKey) {
       `INSERT INTO inboundEmails (userId,_id,_creationTime,gmailMessageId,mailbox,"from",subject,receivedAt,parse)
        VALUES (?,?,0,?,?,?,?,?,'{"status":"unrecognized"}')`,
     )
-    .bind(userId, emailId, `${userId}-msg-0`, `${userId}@example.invalid`, "bank@example.invalid", "Receipt", startMs)
+    .bind(
+      userId,
+      emailId,
+      `${userId}-msg-0`,
+      `${userId}@example.invalid`,
+      "bank@example.invalid",
+      "Receipt",
+      startMs,
+    )
     .run();
 
   const payeeRows = [
@@ -150,15 +158,20 @@ async function seedOwner(db, userId, txCount, catalog, rng, payeeKey) {
   ];
   for (let i = 0; i < payeeRows.length; i += 80) {
     await db.batch(
-      payeeRows.slice(i, i + 80).map(([name, group]) =>
-        db
-          .prepare('INSERT INTO payees (userId, name, "group", ownerConfirmed) VALUES (?, ?, ?, 1)')
-          .bind(userId, name, group),
-      ),
+      payeeRows
+        .slice(i, i + 80)
+        .map(([name, group]) =>
+          db
+            .prepare(
+              'INSERT INTO payees (userId, name, "group", ownerConfirmed) VALUES (?, ?, ?, 1)',
+            )
+            .bind(userId, name, group),
+        ),
     );
   }
 
-  // Ensure every merchant appears at least once so distinctPayees matches production (~466).
+  const todayTxCount = 8;
+  const todayStartMs = Date.parse(`${TODAY}T08:00:00+07:00`);
   const statements = [];
   for (let i = 0; i < txCount; i++) {
     const name =
@@ -166,10 +179,9 @@ async function seedOwner(db, userId, txCount, catalog, rng, payeeKey) {
         ? catalog.allNames[i]
         : catalog.allNames[Math.floor(rng() * catalog.allNames.length)];
     const key = payeeKey(name);
-    // Keep last 8 transactions on TODAY so "today" and "this_week" are always non-empty.
     const occurredAt =
-      i >= txCount - 8
-        ? Date.parse("2026-10-24T08:00:00+07:00") + (i - (txCount - 8)) * 3600_000
+      i >= txCount - todayTxCount
+        ? todayStartMs + (i - (txCount - todayTxCount)) * 3600_000
         : startMs + Math.floor(rng() * span);
     const roll = rng();
     const isUsd = roll < 0.01;
@@ -237,7 +249,11 @@ const TURNS = [
     name: "t2_yearly_trends",
     rounds: [
       [
-        { measures: ["spent", "count"], dimensions: ["month"], filter: { period: "last_12_months" } },
+        {
+          measures: ["spent", "count"],
+          dimensions: ["month"],
+          filter: { period: "last_12_months" },
+        },
         {
           measures: ["spent"],
           dimensions: ["category"],
@@ -372,7 +388,6 @@ async function runTurn(mod, rawDb, turn) {
 }
 
 async function runOnce(mod, rawDb) {
-  // Easy contrast: single "today" query
   const contrastMeter = mod.meter(rawDb);
   const contrastStart = performance.now();
   const contrastOut = await mod.runQuery(contrastMeter.database, OWNER_A, TODAY, {
@@ -381,7 +396,6 @@ async function runOnce(mod, rawDb) {
   });
   const contrastMs = performance.now() - contrastStart;
 
-  // Primary workload: 6 multi-round chat turns
   const perTurn = [];
   let chatRowsRead = 0;
   let chatQueries = 0;
@@ -408,7 +422,6 @@ async function runOnce(mod, rawDb) {
     });
   }
 
-  // Secondary endpoints
   const homeMeter = mod.meter(rawDb);
   const homeData = await mod.readHome(homeMeter.database, OWNER_A, TODAY);
   const dashMeter = mod.meter(rawDb);
@@ -494,7 +507,12 @@ async function main() {
     await seedOwner(rawDb, OWNER_A, 2800, catalog, rng, mod.payeeKey);
     await seedOwner(rawDb, OWNER_B, 400, catalog, rng, mod.payeeKey);
     await mod.setAskAccess(
-      { DB: rawDb, SUMOPOD_API_KEY: "bench-key", SUMOPOD_MODEL: "deepseek-bench", FUD_AGENT_OWNER_ID: OWNER_A },
+      {
+        DB: rawDb,
+        SUMOPOD_API_KEY: "bench-key",
+        SUMOPOD_MODEL: "deepseek-bench",
+        FUD_AGENT_OWNER_ID: OWNER_A,
+      },
       OWNER_A,
       { generation: 0, mode: "supervised" },
     );
