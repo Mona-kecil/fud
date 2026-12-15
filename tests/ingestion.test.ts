@@ -19,7 +19,7 @@ beforeAll(async () => {
     d1Databases: ["DB"],
   });
   db = await runtime.getD1Database("DB");
-  const cut = migrations.indexOf("0014_multi_source.sql");
+  const cut = migrations.indexOf("0015_multi_source.sql");
   await applyMigrations(db, migrations.slice(0, cut));
   await db.batch([
     db.prepare(

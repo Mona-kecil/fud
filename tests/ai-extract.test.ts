@@ -111,12 +111,20 @@ test("extractWithGemini falls back to jakartaToday for invalid dates and rejects
 
 test("resolveGroupSuggestion prefers deterministic match and falls back to Clef with confidence gating", async () => {
   let clefCalls = 0;
+  let capturedInput: Record<string, unknown> | undefined;
   const mockAi = {
-    run: async (_model: string, _input: Record<string, unknown>) => {
+    run: async (_model: string, input: Record<string, unknown>) => {
       clefCalls++;
+      capturedInput = input;
       return {
-        response: {
-          group: { choice: "food: Food & drink", confidence: 0.84 },
+        model: "clef-flash",
+        answers: {
+          group: {
+            type: "choice",
+            choice: "food",
+            probabilities: { food: 0.78, groceries: 0.1, unknown: 0.12 },
+            confidence: 0.44,
+          },
         },
       };
     },
@@ -141,17 +149,40 @@ test("resolveGroupSuggestion prefers deterministic match and falls back to Clef 
     payeeKey: "BAKMI GM PLAZA",
     groupId: "food",
     source: "clef",
-    confidence: 0.84,
+    confidence: 0.78,
   });
   expect(clefCalls).toBe(1);
+  expect(capturedInput).toMatchObject({
+    model: "clef-flash",
+    state: { counterparty: "Bakmi GM Plaza" },
+    questions: {
+      group: {
+        type: "choice",
+        criteria: expect.objectContaining({
+          food: expect.any(String),
+          unknown: expect.any(String),
+        }),
+      },
+    },
+  });
+  expect(
+    (capturedInput?.questions as { group: { criteria: Record<string, unknown> } }).group.criteria,
+  ).not.toHaveProperty("own");
 
   expect(
     parseClefGroupResponse({
-      response: { group: { choice: "own: My accounts", confidence: 0.99 } },
+      answers: { group: { type: "choice", choice: "own", probabilities: { own: 0.99 } } },
     }),
   ).toBeNull();
   expect(
-    parseClefGroupResponse({ response: { group: { choice: "food", confidence: 0.31 } } }),
+    parseClefGroupResponse({
+      answers: { group: { type: "choice", choice: "unknown", probabilities: { unknown: 0.77 } } },
+    }),
+  ).toBeNull();
+  expect(
+    parseClefGroupResponse({
+      answers: { group: { type: "choice", choice: "food", probabilities: { food: 0.31 } } },
+    }),
   ).toBeNull();
   expect(await suggestGroupWithClef({ AI: undefined }, "Unknown Merchant")).toBeNull();
 });
