@@ -42,7 +42,7 @@ export const receiptTerms = [
   "qris",
 ];
 const candidate = new RegExp(`\\b(?:${receiptTerms.join("|")})\\b`, "i");
-export const rejectedReceipt =
+const rejectedReceipt =
   /\b(?:not (?:yet )?(?:successful|completed|paid|processed|a receipt)|unsuccessful payment|payment required|scheduled payment|scheduled transfer|payment reminder|pembayaran terjadwal|transfer terjadwal|transaksi dibatalkan|tidak berhasil|tidak sukses|failed|unsuccessful|declined|rejected|cancelled|canceled|pending|unpaid|overdue|awaiting payment|payment due|reminder|verification code|otp|one[- ]time password|gagal|dibatalkan|ditolak|tertunda|belum (?:berhasil|lunas|dibayar)|menunggu pembayaran|jatuh tempo|kode verifikasi|pengingat)\b/i;
 export function receiptSubject(subject: string) {
   return (
@@ -69,7 +69,7 @@ const entity: Record<string, string> = {
   pound: "£",
   rsquo: "’",
 };
-export function linesOf(body: string, html: boolean) {
+function linesOf(body: string, html: boolean) {
   const text = html
     ? slimHtml(body)
         .replace(/<\/?(?:p|div|br|td|th|tr|li|h[1-6]|table|section)\b[^>]*>/gi, "\n")
@@ -87,10 +87,10 @@ export function linesOf(body: string, html: boolean) {
     .filter((s) => s && s !== ":");
 }
 
-export const currencyUnit =
+const currencyUnit =
   /Rp\.?|IDR|USD|US\$|EUR|€|GBP|£|SGD|S\$|MYR|RM|AUD|CAD|JPY|CNY|HKD|THB|PHP|INR|KRW|VND|CHF|NZD|TWD/i;
 const currencies = new RegExp(`^(${currencyUnit.source})\\s*([\\d.,]+)$`, "i");
-export function money(raw: string) {
+function money(raw: string) {
   const normal = raw
     .trim()
     .replace(/,-$/, "")
@@ -122,7 +122,7 @@ export function money(raw: string) {
 }
 
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-export function timestamp(value: string, receivedAt: number) {
+function timestamp(value: string, receivedAt: number) {
   const normalized = value
     .replace(/^([a-z]+) (\d{1,2}),? (\d{4})/i, "$2 $1 $3")
     .replace(/ (?:at|pukul) /i, " ");
@@ -195,11 +195,7 @@ function conflictingStatus(lines: string[]) {
   );
 }
 
-export function receiptReference(
-  from: string,
-  kind: "incoming" | "payment" | "refund",
-  id: string,
-) {
+function receiptReference(from: string, kind: "incoming" | "payment" | "refund", id: string) {
   return `receipt:${from.toLowerCase()}:${kind}:${id}`;
 }
 

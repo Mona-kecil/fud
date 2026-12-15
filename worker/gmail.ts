@@ -16,7 +16,6 @@ import {
   receiptPage,
   revokeGoogleToken,
 } from "./google";
-import { recognizeReceipt, receiptConfig } from "./receipt-reader";
 import { Ledger } from "./ledger";
 import { maybeAlert } from "./push";
 
@@ -37,9 +36,6 @@ type Connection = {
   pageToken: string | null;
   leaseToken: string | null;
   leaseUntil: number;
-  receiptRevision: string | null;
-  receiptConnection: string | null;
-  receiptEnabled: number;
 };
 type State = {
   stateHash: string;
@@ -136,25 +132,13 @@ export async function gmailStatus(env: Env, owner: Owner): Promise<GmailStatus> 
   const row = await env.DB.prepare("SELECT * FROM gmailConnections WHERE userId = ?")
     .bind(owner.userId)
     .first<Connection>();
-  const available = !!receiptConfig(env, owner.userId);
   if (!row) return { configured, connection: null };
   const filter = settings(row);
-  const current = row.receiptConnection === row.id;
-  const enabled = current && row.receiptEnabled === 1;
   return {
     configured,
     connection: {
       emailAddress: row.emailAddress,
       ...filter,
-      ...(filter.sources.includes("receipts") && (enabled || available)
-        ? {
-            receiptAi: {
-              revision: current ? (row.receiptRevision ?? row.id) : row.id,
-              enabled,
-              available,
-            },
-          }
-        : {}),
       lastImportedAt: row.lastImportedAt,
       status: row.lastError
         ? "error"
@@ -248,15 +232,15 @@ export async function finishGmail(
     );
     const consentFrom = Date.now() - intent.days * 86_400_000;
     // Keep the claimed intent until commit so Disconnect also cancels an in-flight callback.
-    const [result] = await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO gmailConnections
+    const result = await env.DB.prepare(
+      `INSERT INTO gmailConnections
       (userId,id,emailAddress,sources,days,consentFrom,tokens,syncedThrough)
       SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM gmailStates WHERE stateHash = ? AND userId = ? AND consumedAt = ?)
       ON CONFLICT(userId) DO UPDATE SET id=excluded.id,emailAddress=excluded.emailAddress,sources=excluded.sources,days=excluded.days,
-      receiptConnection=NULL,receiptRevision=NULL,receiptEnabled=0,consentFrom=excluded.consentFrom,tokens=excluded.tokens,syncedThrough=excluded.syncedThrough,lastImportedAt=NULL,lastError=NULL,
+      consentFrom=excluded.consentFrom,tokens=excluded.tokens,syncedThrough=excluded.syncedThrough,lastImportedAt=NULL,lastError=NULL,
       runId=NULL,runFrom=NULL,runThrough=NULL,pageToken=NULL,leaseToken=NULL,leaseUntil=0`,
-      ).bind(
+    )
+      .bind(
         owner.userId,
         id,
         emailAddress,
@@ -268,11 +252,8 @@ export async function finishGmail(
         stateHash,
         owner.userId,
         intent.consumedAt,
-      ),
-      env.DB.prepare(
-        "DELETE FROM receiptAttempts WHERE userId=? AND EXISTS (SELECT 1 FROM gmailConnections WHERE userId=? AND id=?)",
-      ).bind(owner.userId, owner.userId, id),
-    ]);
+      )
+      .run();
     if (!result.meta.changes) throw new HttpError(400, "Gmail connection was cancelled.");
     activated = true;
     // Cron recovers the committed connection if this enqueue fails.
@@ -315,48 +296,6 @@ export async function disconnectGmail(env: Env, owner: Owner): Promise<GmailDisc
     return { disconnected: true, revoked: false };
   }
   return { disconnected: true, revoked: true };
-}
-
-export async function setReceiptAi(env: Env, owner: Owner, revision: string, enabled: boolean) {
-  if (enabled && !receiptConfig(env, owner.userId))
-    throw new HttpError(503, "Receipt assistance is unavailable.");
-  const next = crypto.randomUUID();
-  // Restart the consented search on opt-in, including an initial import already in progress.
-  const restart = enabled
-    ? `,runId=?,runFrom=consentFrom,runThrough=?,pageToken=NULL,
-    leaseToken=NULL,leaseUntil=0,lastError=NULL`
-    : "";
-  const [updated] = await env.DB.batch<{ id: string }>([
-    env.DB.prepare(
-      `UPDATE gmailConnections SET receiptConnection=id,receiptRevision=?,receiptEnabled=? ${restart}
-    WHERE userId=? AND (CASE WHEN receiptConnection=id THEN receiptRevision ELSE id END)=?
-    AND (receiptConnection IS id AND receiptEnabled=1)<>?
-    AND EXISTS (SELECT 1 FROM json_each(sources) WHERE value='receipts')
-    AND (?=0 OR lastError IS NOT 'reconnect') RETURNING id`,
-    ).bind(
-      next,
-      Number(enabled),
-      ...(enabled ? [crypto.randomUUID(), Date.now()] : []),
-      owner.userId,
-      revision,
-      Number(enabled),
-      Number(enabled),
-    ),
-    env.DB.prepare(
-      `DELETE FROM receiptAttempts WHERE userId=? AND EXISTS (
-      SELECT 1 FROM gmailConnections WHERE userId=? AND receiptRevision=?)`,
-    ).bind(owner.userId, owner.userId, next),
-  ]);
-  const row = updated.results[0];
-  if (!row) throw new HttpError(409, "Refresh the current Gmail connection.");
-  if (enabled) {
-    try {
-      await env.JOBS.send({ kind: "gmail", userId: owner.userId, connectionId: row.id });
-    } catch {
-      /* Cron resumes the durable import. */
-    }
-  }
-  return { saved: true };
 }
 
 export async function requestGmailSync(env: Env, owner: Owner) {
@@ -467,10 +406,7 @@ export async function importGmailPage(env: Env, userId: string, connectionId: st
       if (await ledger.isParsed(id, row.emailAddress)) continue;
       const email = await readReceipt(token, id, filter);
       if (!email) continue;
-      const session = row;
-      const { inserted, newTransaction } = await ledger.receive(email, connectionId, () =>
-        recognizeReceipt(env, session, email),
-      );
+      const { inserted, newTransaction } = await ledger.receive(email, connectionId);
       if (inserted && newTransaction) await maybeAlert(env, userId);
     }
     // Page progress follows all receipt commits. Replaying an unfinished page cannot duplicate money.
@@ -508,9 +444,6 @@ export async function importGmailPage(env: Env, userId: string, connectionId: st
 }
 
 export async function resumeGmail(env: Env) {
-  await env.DB.prepare("DELETE FROM receiptAttempts WHERE attemptedAt <= ?")
-    .bind(Date.now() - 30 * 86400000)
-    .run();
   await env.DB.prepare("DELETE FROM gmailStates WHERE expiresAt <= ?").bind(Date.now()).run();
   const rows = await env.DB.prepare(
     `SELECT userId,id FROM gmailConnections WHERE leaseUntil<=? AND (lastError IS NULL OR lastError!='reconnect')

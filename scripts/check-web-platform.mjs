@@ -76,7 +76,6 @@ function record(id) {
     today: new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10),
     revision: "1",
     failedToday: 0,
-    agentAvailable: false,
     preferences: { groups: ["food"], onboarded: true },
     data: {
       spentMinor: 10000,
@@ -137,55 +136,6 @@ remote
     };
   })
   .persist();
-
-const operationsReport = (hours = 24) => {
-  const now = Date.now();
-  const hour = Math.floor(now / 3600000) * 3600000;
-  return {
-    now,
-    since: hour - (hours - 1) * 3600000,
-    day: new Date(now + 7 * 3600000).toISOString().slice(0, 10),
-    every: 10,
-    routes: [
-      {
-        endpoint: "home",
-        samples: 24,
-        errors: 1,
-        limited: 0,
-        p50: 50,
-        p95: 99,
-        bytes95: 1024,
-        rowsRead: 500,
-        rowsWritten: 0,
-        queries: 20,
-        hours: [{ at: hour, samples: 24, errors: 1, limited: 0, p95: 99 }],
-      },
-    ],
-    integrity: { checks: 10, repairs: 0 },
-    usage: [],
-    background: [{ job: "gmail", completed: 10, failed: 1, lastFailure: hour }],
-    gmail: {
-      connections: 2,
-      errors: 0,
-      running: 0,
-      late: 0,
-      oldest: now,
-      latest: now,
-      reconnect: 0,
-    },
-    limits: { daily: 60, monthly: 600, receiptDaily: 12, receiptMonthly: 240 },
-    secret: "internal-only-operations",
-  };
-};
-remote
-  .get("https://worker.example")
-  .intercept({
-    path: "/operations",
-    headers: { authorization: `Bearer ${sessions.get("alice").accessToken}` },
-  })
-  .reply(200, operationsReport())
-  .persist();
-remote.get("https://worker.example").intercept({ path: "/operations" }).reply(404, {}).persist();
 const freshSession = sessions.get("alice");
 let codeOwner = "alice";
 let authentications = 0;
@@ -310,19 +260,6 @@ try {
     !html[0].includes("SSR FIXTURE BOB CAFE") && !html[1].includes("SSR FIXTURE ALICE CAFE"),
     "Concurrent Owners must stay isolated",
   );
-  const operations = await runtime.dispatchFetch("https://fud.example/operations", {
-    headers: { Cookie: sessions.get("alice").cookie },
-  });
-  assert.equal(operations.status, 200);
-  assert.equal(operations.headers.get("cache-control"), "private, no-store");
-  const operatorHtml = await operations.text();
-  assert(operatorHtml.includes("Fud Operations") && operatorHtml.includes("99 ms"));
-  assert(!operatorHtml.includes("internal-only-operations"));
-  for (const headers of [{}, { Cookie: sessions.get("bob").cookie }]) {
-    const denied = await runtime.dispatchFetch("https://fud.example/operations", { headers });
-    assert.equal(denied.status, 404);
-    assert(!(await denied.text()).includes("99 ms"));
-  }
   const reads = privateReads;
   await (
     await runtime.dispatchFetch("https://fud.example/demo", {
@@ -489,10 +426,6 @@ try {
           url.pathname,
           request.headers.get("authorization") === "Bearer " + sessions.get("alice").accessToken,
         ]);
-        if (url.pathname === "/operations") {
-          assert.equal(url.searchParams.get("hours"), "168");
-          return Response.json(operationsReport(168));
-        }
         if (url.pathname === "/gmail") return Response.json({ configured: true, connection: null });
         if (url.pathname === "/gmail/sync") return Response.json({ success: true });
         return Response.json(record("alice"));
@@ -503,7 +436,7 @@ try {
   try {
     const headers = { Cookie: await stageCookie("alice") };
     const deniedHeaders = { Cookie: await stageCookie("bob") };
-    for (const path of ["/", "/api/fud/gmail", "/operations"]) {
+    for (const path of ["/", "/api/fud/gmail"]) {
       assert.equal(
         (await staging.dispatchFetch(origin + path, { headers: deniedHeaders })).status,
         403,
@@ -523,18 +456,11 @@ try {
     const dashboard = await staging.dispatchFetch(origin + "/", { headers });
     assert.equal(dashboard.status, 200);
     assert((await dashboard.text()).includes("SSR FIXTURE ALICE CAFE"));
-    const report = await staging.dispatchFetch(origin + "/operations?hours=168", { headers });
-    assert.equal(report.status, 200);
-    const html = await report.text();
-    assert(html.includes('lang="en"') && html.includes("Staging") && html.includes("Hourly data"));
-    assert(html.includes("Sync and background jobs") && html.includes("AI usage and cost"));
-    assert(!html.includes("internal-only-operations"));
     assert.equal((await write(headers)).status, 200);
     assert.deepEqual(stageRequests.sort(), [
       ["/gmail", true],
       ["/gmail/sync", true],
       ["/home", true],
-      ["/operations", true],
     ]);
   } finally {
     await staging.dispose();

@@ -203,16 +203,6 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
       if (!disposed) await refresh();
       return preferences;
     },
-    get suggestCategory() {
-      return !denied && record.data?.merchantAvailable && !record.snapshot
-        ? api.suggestCategory
-        : undefined;
-    },
-    get ask() {
-      return !denied && record.data?.agentAvailable && !record.snapshot
-        ? { mode: record.data.askMode ?? "off", send: api.ask, conversations: api.conversations }
-        : undefined;
-    },
     alerts: {
       get publicKey() {
         return record.data?.publicKey;
@@ -327,14 +317,6 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
         return denied ? null : gmail.data;
       },
       connect: api.connectGmail,
-      setReceiptAi: async (revision, enabled) => {
-        await api.setReceiptAi(revision, enabled);
-        if (!disposed) {
-          await refresh();
-          if (gmail.failed || gmail.data?.connection?.receiptAi?.enabled !== enabled)
-            throw new Error("Refresh Gmail.");
-        }
-      },
       import: async () => {
         await api.importGmail();
         if (!disposed) await refresh();

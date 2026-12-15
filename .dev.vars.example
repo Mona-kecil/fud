@@ -10,31 +10,10 @@ GMAIL_CLIENT_SECRET=replace_with_google_oauth_client_secret
 GMAIL_REDIRECT_URI=http://localhost:3100/api/fud/gmail/callback
 # 32 random bytes, encoded as base64url. Generate locally; do not reuse this placeholder.
 TOKEN_ENCRYPTION_KEY=replace_with_32_random_bytes_in_base64url
-# Optional Tanya Fud agent. Set all three only on the API Worker. The Owner also turns it on in Settings.
-# SUMOPOD_API_KEY=
-# SUMOPOD_MODEL=
-# FUD_AGENT_OWNER_ID=
-# Optional comma-separated WorkOS subjects with 365-day chat history. Defaults to 72 hours.
-# FUD_PAID_OWNER_IDS=
-# Optional JeV pilot. Background recognition also needs Owner permission.
-# FUD_MERCHANT_AI=jev-1.14.0
-# FUD_AI_CATEGORY_DAILY=12
-# FUD_AI_CATEGORY_MONTHLY=180
-# Separate opt-in after reviewing Google policy and provider retention.
-# FUD_RECEIPT_AI=masked-v1
-# API Worker only. Zero or invalid call caps disable the matching requests.
-# FUD_AI_DAILY_CALLS=60
-# FUD_AI_MONTHLY_CALLS=600
-# FUD_AI_RECEIPT_DAILY=12
-# FUD_AI_RECEIPT_MONTHLY=240
-# Comma-separated WorkOS user IDs. Leave unset to disable Operations and API sampling.
-# FUD_OPERATOR_IDS=
-# FUD_SAMPLE_EVERY=10
 # Optional per-device spending Alerts.
 # VAPID_PUBLIC_KEY=
 # VAPID_PRIVATE_KEY=
 # VAPID_SUBJECT=mailto:you@example.com
-
 # Optional multimodal voice note and receipt photo extraction via Gemini.
 # GEMINI_API_KEY=
 # GEMINI_MODEL=gemini-3.5-flash-lite

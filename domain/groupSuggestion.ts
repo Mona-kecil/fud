@@ -1,4 +1,3 @@
-import { publicBrand } from "./merchantTypes";
 import type { GroupId } from "./groups";
 import { payeeKey } from "./payee";
 
@@ -177,7 +176,7 @@ export function createGroupSuggester(payees: ReadonlyMap<string, GroupId>, hints
     const independent = new Set<string>();
     for (const voter of voters) {
       const group = payees.get(voter)!;
-      independent.add(publicBrand(voter) ?? voter);
+      independent.add(voter);
       votes.set(group, (votes.get(group) ?? 0) + 1);
     }
     const [first, second] = [...votes].sort((a, b) => b[1] - a[1]);

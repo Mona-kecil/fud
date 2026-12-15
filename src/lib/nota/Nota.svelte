@@ -9,8 +9,6 @@
   import { go, screenAt, screenHref, type Screen } from "./navigation";
   import AppHeader from "./AppHeader.svelte";
   import Reports from "./Reports.svelte";
-  import CommandBar from "./CommandBar.svelte";
-  import { createChat } from "./chat.svelte";
 
   import {
     inboxParams,
@@ -29,8 +27,6 @@
   import PayeePanel from "./PayeePanel.svelte";
   import styles from "../../../app/nota/nota.module.css";
   let { live }: { live: Live } = $props();
-  const chat = createChat(() => live);
-  onDestroy(chat.dispose);
   const media = useWide();
   const reduce = useReducedMotion();
   const wide = $derived(media.current);
@@ -40,11 +36,7 @@
   const base = $derived(live.demo ? "/demo" : "");
   const routePath = $derived(base ? url.pathname.slice(base.length) || "/" : url.pathname);
   const payee = $derived(routePath === "/payee" ? (params.get("name") ?? "") : null);
-  const screen = $derived.by(() => {
-    const requested = screenAt(routePath, params);
-    if (requested === "ask" && live.month !== live.currentMonth) return "reports";
-    return requested;
-  });
+  const screen = $derived(screenAt(routePath, params));
   let requiredOnboarding = $state(untrack(() => live.preferences?.onboarded === false));
   $effect(() => {
     if (live.preferences?.onboarded === false) requiredOnboarding = true;
@@ -53,7 +45,6 @@
   const selection = $derived(readInboxSelection(params));
   function href(id: Screen) {
     if (id === "daily") return base || "/";
-    if (id === "ask") return (base || "/") + "?section=ask";
     return screenHref(id, live.month, selection, base);
   }
   const initialHref = untrack(() => url.href);
@@ -247,54 +238,41 @@
     </main>
   {:else}
     <div class="workspace" inert={payee !== null} use:fitKeyboard>
-      {#if screen === "ask"}
-        <main class="chat" data-screen="ask">
-          {#await import("./AskFud.svelte")}
-            <p class={styles.lead} role="status">Membuka obrolan…</p>
-          {:then module}<module.default {chat} {back} />
-          {:catch}<button class={styles.chip} onclick={back}>Obrolan belum termuat. Kembali</button
-            >{/await}
+      <AppHeader {screen} {back} />
+      {#key screen}
+        <main
+          class="page"
+          class:list={screen === "inbox"}
+          data-screen={screen}
+          bind:this={monthScreen}
+        >
+          <div class="content">
+            {#if screen === "inbox"}
+              <h1 class={styles.srOnly}>Transaksi</h1>
+              <Inbox
+                {selection}
+                onChange={changeInbox}
+                bind:listRef={inboxList}
+                positions={inboxPositions}
+              />
+            {:else if screen === "settings"}
+              <Settings onStart={() => go(href("settings") + "&setup=1")} />
+            {:else if screen === "reports" || screen === "trends" || screen === "repeating"}
+              <Reports {screen} />
+            {:else if !live.data && !(screen === "daily" && live.home)}
+              <p class={styles.lead} role="status">
+                {live.data === null
+                  ? "Catatan belum dapat dimuat. Coba muat ulang."
+                  : "Memuat bulan ini…"}
+              </p>
+            {:else}
+              {#key live.month + live.today}
+                <Dashboard />
+              {/key}
+            {/if}
+          </div>
         </main>
-      {:else}
-        <AppHeader {screen} {back} />
-        {#key screen}
-          <main
-            class="page"
-            class:list={screen === "inbox"}
-            data-screen={screen}
-            bind:this={monthScreen}
-          >
-            <div class="content">
-              {#if screen === "inbox"}
-                <h1 class={styles.srOnly}>Transaksi</h1>
-                <Inbox
-                  {selection}
-                  onChange={changeInbox}
-                  bind:listRef={inboxList}
-                  positions={inboxPositions}
-                />
-              {:else if screen === "settings"}
-                <Settings onStart={() => go(href("settings") + "&setup=1")} />
-              {:else if screen === "reports" || screen === "trends" || screen === "repeating"}
-                <Reports {screen} />
-              {:else if !live.data && !(screen === "daily" && live.home)}
-                <p class={styles.lead} role="status">
-                  {live.data === null
-                    ? "Catatan belum dapat dimuat. Coba muat ulang."
-                    : "Memuat bulan ini…"}
-                </p>
-              {:else}
-                {#key live.month + live.today}
-                  <Dashboard />
-                {/key}
-              {/if}
-            </div>
-          </main>
-        {/key}
-        {#if screen === "daily" && live.month === live.currentMonth && (live.home || live.data)}
-          <CommandBar {chat} />
-        {/if}
-      {/if}
+      {/key}
     </div>
     {#if payee !== null}
       <PayeePanel {payee} {closePayee} />
@@ -326,10 +304,6 @@
     grid-template-columns: minmax(0, 1fr);
     height: 100%;
     padding-bottom: env(safe-area-inset-bottom);
-  }
-  .chat {
-    grid-row: 1/-1;
-    min-height: 0;
   }
   .page {
     min-width: 0;

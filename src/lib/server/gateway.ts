@@ -10,7 +10,6 @@ const reads: Record<string, readonly string[]> = {
   payee: ["name", "today"],
   gmail: [],
   ai: [],
-  "ai/chats": ["thread", "before"],
 };
 const writes = new Set([
   "preferences",
@@ -22,14 +21,7 @@ const writes = new Set([
   "gmail/connect",
   "gmail/import",
   "gmail/sync",
-  "gmail/receipt-ai",
   "gmail/disconnect",
-  "ai/ask",
-  "ai/chat",
-  "ai/chat-delete",
-  "ai/ask-access",
-  "ai/suggest",
-  "ai/merchants",
   "ai/access",
   "ai/undo",
   "ai/reset-rules",
@@ -139,17 +131,6 @@ export async function forward(event: GatewayEvent) {
     if (callback) return callbackResult(response.ok);
     if (response.status >= 300 && response.status < 400) return failure(502);
     if (!response.ok) return failure(response.status);
-    if (path === "ai/chat") {
-      if (response.headers.get("Content-Type") !== "application/x-ndjson" || !response.body)
-        return failure(502);
-      return new Response(response.body, {
-        headers: {
-          ...headers,
-          "Content-Type": "application/x-ndjson",
-          "Cache-Control": "private, no-store, no-transform",
-        },
-      });
-    }
     if (endpoint !== undefined) {
       if (
         path === "push/subscribe" ||

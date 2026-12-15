@@ -10,7 +10,6 @@ import { defaultPolicy, type SpendingPolicy } from "../domain/spendingPolicy";
 import { needsTransferCheck } from "../domain/spendingRules";
 import { appleFixtures } from "./fixtures/apple";
 import { jakartaDate } from "../domain/spendingRules";
-import { buildFictionalMerchants } from "../scripts/bench-home.mjs";
 import { GroupChanges } from "../worker/group-changes";
 import { homeQueries, readHome, readRevision, reconcileHome, type HomeData } from "../worker/home";
 import { Ledger } from "../worker/ledger";
@@ -930,11 +929,5 @@ describe("home projection triggers, bounded reads, and reconcile", () => {
     const home = await expectParityWithDashboard(db, "alice", txDate);
     expect(home.days[0]?.count).toBe(1);
     expect(home.spentMinor).toBe(fixture.transaction.amountMinor);
-  });
-
-  test("benchmark merchant generator produces deterministic fictional payees including own accounts", () => {
-    const merchants = buildFictionalMerchants(payeeKey);
-    expect(merchants.ownNames.length).toBeGreaterThan(0);
-    expect(merchants.savedPayees.some(([, group]) => group === "own")).toBe(true);
   });
 });

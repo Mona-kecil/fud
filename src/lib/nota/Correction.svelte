@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { publicBrand, safeBusinessName } from "../../../domain/merchantTypes";
-  import { CallLimitError } from "../../../app/data";
   import { groups, type GroupId } from "../../../domain/groups";
   import { displayName } from "../../../app/month";
   import { categoryLabel, getNota, groupLabel, type PayeeData } from "./context";
@@ -15,40 +13,12 @@
     nota.pendingGroups.has(payee.name) ||
       (nota.undo.pending && nota.undo.receipt?.name === payee.name),
   );
-  let loading = $state(false);
-  let failed = $state(false);
-  let limited = $state(false);
-  let suggestion = $state<GroupId | null>();
-  const business = $derived(publicBrand(payee.name) ?? payee.name);
-  const eligible = $derived(
-    payee.group === null &&
-      !payee.automaticGroup &&
-      payee.count > 0 &&
-      !payee.transactions.some((row) => row.bankTransfer || row.incoming) &&
-      safeBusinessName(business) &&
-      !!nota.live.suggestCategory,
-  );
   const shown = $derived(payee.group ?? payee.automaticGroup ?? null);
   const guessed = $derived(payee.group === null && !!payee.automaticGroup);
   const own = $derived(payee.group === "own");
   const name = $derived(displayName(payee.counterparty) || "penerima ini");
   const pressed = $derived(choice === undefined ? shown : choice);
 
-  async function suggest() {
-    const send = nota.live.suggestCategory;
-    if (!eligible || !send || loading) return;
-    loading = true;
-    failed = false;
-    try {
-      suggestion = await send(payee.name);
-      if (suggestion) choice = suggestion;
-    } catch (cause) {
-      if (cause instanceof CallLimitError) limited = true;
-      else failed = true;
-    } finally {
-      loading = false;
-    }
-  }
   function pick(group: GroupId | null) {
     choice = group === payee.group ? undefined : group;
   }
@@ -56,7 +26,6 @@
     if (choice === undefined || saving) return;
     nota.saveGroup({ name: payee.name, counterparty: payee.counterparty }, choice);
     choice = undefined;
-    suggestion = undefined;
     open = false;
   }
 </script>
@@ -78,40 +47,15 @@
 </button>
 {#if open && !saving}
   <div id="category-choices" class="choices">
-    {#if eligible}
-      {#if limited}
-        <p role="status">Batas AI tercapai. Kamu masih bisa memilih kategori.</p>
-      {:else if suggestion === null}
-        <p role="status">Belum ada kategori yang cocok.</p>
-      {:else if suggestion === undefined}
-        <p id="share-merchant">
-          JeV melalui Sumopod akan menerima nama “{business}” untuk mengenali jenis usaha.
-          Preferensi dan riwayatmu tetap di Fud.
-        </p>
-        <button
-          class={styles.chip}
-          aria-describedby="share-merchant"
-          disabled={loading}
-          onclick={suggest}>{loading ? "Mencari saran…" : "Minta saran JeV"}</button
-        >
-        {#if failed}<p role="alert">Saran belum tersedia. Coba lagi.</p>{/if}
-      {/if}
-    {/if}
     <div role="group" aria-label="Kategori" class="grid">
       {#each groups as { id } (id)}
-        <button
-          class="option"
-          aria-pressed={pressed === id}
-          disabled={loading}
-          onclick={() => pick(id)}>{groupLabel(id)}</button
+        <button class="option" aria-pressed={pressed === id} onclick={() => pick(id)}
+          >{groupLabel(id)}</button
         >
       {/each}
       {#if payee.group !== null}
-        <button
-          class="option"
-          aria-pressed={pressed === null}
-          disabled={loading}
-          onclick={() => pick(null)}>Tebakan Fud</button
+        <button class="option" aria-pressed={pressed === null} onclick={() => pick(null)}
+          >Tebakan Fud</button
         >
       {/if}
     </div>
@@ -216,9 +160,6 @@
     color: var(--on-yellow);
     font-weight: 650;
     box-shadow: none;
-  }
-  .option:disabled {
-    opacity: 0.4;
   }
   p {
     display: block;
