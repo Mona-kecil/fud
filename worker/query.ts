@@ -50,23 +50,8 @@ const CATEGORIES = Object.fromEntries(groups.map(({ id }) => [id, groupLabel(id)
 export const UNGROUPED = categoryLabel(null);
 const WEEKDAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 
-// SQL fragments keyed by whitelisted names. They read transactions t directly.
-const DAY = "date(t.occurredAt/1000 + 25200, 'unixepoch')";
-type TimeDimension = "day" | "weekday" | "week" | "month" | "hour";
-const TIME_DIM_SQL: Record<TimeDimension, string> = {
-  day: DAY,
-  weekday: `((CAST(strftime('%w', ${DAY}) AS INTEGER) + 6) % 7)`, // Monday = 0
-  week: `date(${DAY}, '-6 days', 'weekday 1')`, // the Monday that starts the week
-  month: `substr(${DAY}, 1, 7)`,
-  hour: "CAST(strftime('%H', t.occurredAt/1000 + 25200, 'unixepoch') AS INTEGER)",
-};
-const isTimeDimension = (d: Dimension): d is TimeDimension => d in TIME_DIM_SQL;
-const NAT: Record<"default" | Direction, string> = {
-  default: "t.incoming = 0 AND t.direction = 'debit'",
-  debit: "t.incoming = 0 AND t.direction = 'debit'",
-  credit: "t.incoming = 0 AND t.direction = 'credit'",
-  incoming: "t.incoming = 1",
-};
+const TIME_DIMENSIONS = new Set<Dimension>(["day", "weekday", "week", "month", "hour"]);
+const JAKARTA_OFFSET_SEC = 25200;
 const DIRECTION_WHERE: Record<Direction, string> = {
   debit: "t.incoming = 0 AND t.direction = 'debit'",
   credit: "t.incoming = 0 AND t.direction = 'credit'",
@@ -300,8 +285,6 @@ type Parsed = {
   limit: number;
 };
 
-const TX_ORDER = { date: "t.occurredAt", amount: "t.amountMinor" } as const; // the only SQL ordering the listing can reach
-
 function rupiahBound(v: unknown, name: string): number | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 1e12)
@@ -448,42 +431,54 @@ function buildWhere(p: Parsed, w: Window): { where: string[]; params: Param[] } 
   return { where, params };
 }
 
-function aggregate(p: Parsed, w: Window): Statement {
+// Single raw scan shared by aggregation and the transaction listing.
+// Grouping, sorting, and category filtering run in TypeScript so SQLite avoids temp B-tree scans that double D1 rows_read.
+function scan(p: Parsed, w: Window): Statement {
   const { where, params } = buildWhere(p, w);
-  const timeDims = p.dimensions.filter(isTimeDimension);
-  const nat = NAT[p.direction ?? "default"];
-  const select = [
-    "t.payeeKey AS payee_key",
-    ...timeDims.map((d) => `${TIME_DIM_SQL[d]} AS "d_${d}"`),
-    "COUNT(*) AS n_rows",
-    "COALESCE(SUM(CASE WHEN t.incoming = 0 THEN (CASE t.direction WHEN 'debit' THEN t.amountMinor ELSE -t.amountMinor END) ELSE 0 END), 0) AS spent_minor",
-    `COALESCE(SUM(CASE WHEN ${nat} THEN 1 ELSE 0 END), 0) AS nat_count`,
-    `COALESCE(SUM(CASE WHEN ${nat} THEN t.amountMinor ELSE 0 END), 0) AS nat_minor`,
-    "COALESCE(SUM(CASE WHEN t.incoming = 1 THEN t.amountMinor ELSE 0 END), 0) AS incoming_minor",
-    ...(wantsMedian(p)
-      ? [
-          `COALESCE(SUM(CASE WHEN t.incoming = ${p.direction === "incoming" ? 1 : 0} THEN 1 ELSE 0 END), 0) AS med_k`,
-        ]
-      : []),
-  ].join(", ");
-  const groupBy = ["t.payeeKey", ...timeDims.map((d) => `"d_${d}"`)].join(", ");
   return {
-    sql: `SELECT ${select} FROM transactions t WHERE ${where.join(" AND ")} GROUP BY ${groupBy}`,
+    sql: `SELECT t.payeeKey AS payee_key, t.occurredAt AS occurred_at, t.direction AS direction, t.incoming AS incoming, t.amountMinor AS amount_minor FROM transactions t WHERE ${where.join(" AND ")}`,
     params,
   };
 }
 
-/** dimension "transaction": single rows, same filters as aggregate(). */
-function listing(p: Parsed): Statement {
-  const { where, params } = buildWhere(p, p.period);
-  const order = TX_ORDER[(p.orderBy?.by ?? "date") as keyof typeof TX_ORDER];
-  const dir = (p.orderBy?.dir ?? "desc") === "asc" ? "ASC" : "DESC";
+// Matches SQLite's occurredAt/1000 + 25200 integer division for Asia/Jakarta wall time.
+function jakartaTime(occurredAt: number) {
+  const d = new Date((Math.trunc(occurredAt / 1000) + JAKARTA_OFFSET_SEC) * 1000);
+  const iso = d.toISOString();
+  const day = iso.slice(0, 10);
   return {
-    sql: `SELECT ${DAY} AS day, strftime('%H:%M', t.occurredAt/1000 + 25200, 'unixepoch') AS time,
-      t.payeeKey AS payee_key, t.direction AS direction, t.incoming AS incoming, t.amountMinor AS amount_minor
-      FROM transactions t WHERE ${where.join(" AND ")} ORDER BY ${order} ${dir}, t.occurredAt DESC`,
-    params,
+    day,
+    time: iso.slice(11, 16),
+    month: day.slice(0, 7),
+    hour: d.getUTCHours(),
+    weekday: (d.getUTCDay() + 6) % 7, // Monday = 0
   };
+}
+
+function dimValue(
+  d: Dimension,
+  grp: GroupId | null,
+  payee: string,
+  jt: ReturnType<typeof jakartaTime> | undefined,
+): string | number {
+  switch (d) {
+    case "category":
+      return grp ?? "";
+    case "merchant":
+      return payee;
+    case "day":
+      return jt ? jt.day : "";
+    case "weekday":
+      return jt ? jt.weekday : 0;
+    case "week":
+      return jt ? mondayOf(jt.day) : "";
+    case "month":
+      return jt ? jt.month : "";
+    case "hour":
+      return jt ? jt.hour : 0;
+    case "transaction":
+      return "";
+  }
 }
 
 // ---- Results -------------------------------------------------------------------------------
@@ -504,14 +499,33 @@ const emptyAcc = (): Acc => ({
   incoming_minor: 0,
   med_k: 0,
 });
-const addAcc = (dst: Acc, src: Acc) => {
-  dst.n_rows += src.n_rows;
-  dst.spent_minor += src.spent_minor;
-  dst.nat_count += src.nat_count;
-  dst.nat_minor += src.nat_minor;
-  dst.incoming_minor += src.incoming_minor;
-  dst.med_k += src.med_k;
+const addRow = (
+  dst: Acc,
+  incoming: number,
+  direction: string,
+  amountMinor: number,
+  isNat: boolean,
+  medK: number,
+) => {
+  dst.n_rows += 1;
+  if (incoming === 0) dst.spent_minor += direction === "debit" ? amountMinor : -amountMinor;
+  if (isNat) {
+    dst.nat_count += 1;
+    dst.nat_minor += amountMinor;
+  }
+  if (incoming === 1) dst.incoming_minor += amountMinor;
+  dst.med_k += medK;
 };
+const isNaturalRow = (
+  directionFilter: Direction | undefined,
+  incoming: number,
+  direction: string,
+) =>
+  directionFilter === "incoming"
+    ? incoming === 1
+    : directionFilter === "credit"
+      ? incoming === 0 && direction === "credit"
+      : incoming === 0 && direction === "debit";
 function matchesCategory(grp: GroupId | null, category: Parsed["category"]): boolean {
   if (grp === "own") return false;
   if (!category) return true;
@@ -585,10 +599,17 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
 
     if (p.dimensions[0] === "transaction") {
       return {
-        statements: [listing(p)],
+        statements: [scan(p, p.period)],
         finish: ([rawRows], categoryOf) => {
           const total = emptyAcc();
-          const found: { r: Raw; grp: GroupId | null }[] = [];
+          const candidates: {
+            occurredAt: number;
+            payee: string;
+            direction: string;
+            incoming: number;
+            amountMinor: number;
+            grp: GroupId | null;
+          }[] = [];
           for (const r of rawRows) {
             const payee = String(r.payee_key);
             const grp = categoryOf(payee);
@@ -596,39 +617,47 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
             const incoming = Number(r.incoming);
             const direction = String(r.direction);
             const amountMinor = Number(r.amount_minor);
-            const isNat =
-              p.direction === "incoming"
-                ? incoming === 1
-                : p.direction === "credit"
-                  ? incoming === 0 && direction === "credit"
-                  : incoming === 0 && direction === "debit";
-            total.n_rows += 1;
-            if (incoming === 0)
-              total.spent_minor += direction === "debit" ? amountMinor : -amountMinor;
-            if (isNat) {
-              total.nat_count += 1;
-              total.nat_minor += amountMinor;
+            const isNat = isNaturalRow(p.direction, incoming, direction);
+            addRow(total, incoming, direction, amountMinor, isNat, 0);
+            if (p.direction || incoming === 0) {
+              candidates.push({
+                occurredAt: Number(r.occurred_at),
+                payee,
+                direction,
+                incoming,
+                amountMinor,
+                grp,
+              });
             }
-            if (incoming === 1) total.incoming_minor += amountMinor;
-            if ((p.direction || incoming === 0) && found.length <= p.limit) found.push({ r, grp });
           }
-          const rows = found.slice(0, p.limit).map(({ r, grp }): Record<string, Cell> => ({
-            date: String(r.day),
-            time: String(r.time),
-            merchant: String(r.payee_key),
-            category: label("category", grp ?? ""),
-            amount: Math.round(Number(r.amount_minor) / 100),
-            kind:
-              Number(r.incoming) === 1
-                ? "incoming"
-                : r.direction === "credit"
-                  ? "refund"
-                  : "payment",
-          }));
+          const byAmount = p.orderBy?.by === "amount";
+          const sign = p.orderBy?.dir === "asc" ? 1 : -1;
+          candidates.sort((a, b) => {
+            const primary = byAmount
+              ? (a.amountMinor - b.amountMinor) * sign
+              : (a.occurredAt - b.occurredAt) * sign;
+            return primary !== 0 ? primary : b.occurredAt - a.occurredAt;
+          });
+          const rows = candidates.slice(0, p.limit).map((c): Record<string, Cell> => {
+            const { day, time } = jakartaTime(c.occurredAt);
+            return {
+              date: day,
+              time,
+              merchant: c.payee,
+              category: label("category", c.grp ?? ""),
+              amount: Math.round(c.amountMinor / 100),
+              kind:
+                c.incoming === 1
+                  ? "incoming"
+                  : c.direction === "credit"
+                    ? "refund"
+                    : "payment",
+            };
+          });
           const out: QueryResult = {
             period,
             rows,
-            truncated: found.length > p.limit,
+            truncated: candidates.length > p.limit,
             total: shape(total, undefined),
           };
           if (rows.length === 0)
@@ -639,30 +668,30 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
     }
 
     const previous = p.compare ? p.period.previous(p.compare) : undefined;
-    const statements = [aggregate(p, p.period)];
-    if (previous) statements.push(aggregate(p, previous));
+    const statements = [scan(p, p.period)];
+    if (previous) statements.push(scan(p, previous));
+    const needsTime = p.dimensions.some((d) => TIME_DIMENSIONS.has(d));
     const rollup = (rawRows: Raw[], categoryOf: CategoryResolver) => {
       const total = emptyAcc();
       const groups = new Map<string, { dims: Record<string, unknown>; acc: Acc }>();
       const med = wantsMedian(p);
+      const medIncoming = p.direction === "incoming" ? 1 : 0;
       for (const r of rawRows) {
         const payee = String(r.payee_key);
         const grp = categoryOf(payee);
         if (!matchesCategory(grp, p.category)) continue;
-        const delta: Acc = {
-          n_rows: Number(r.n_rows),
-          spent_minor: Number(r.spent_minor),
-          nat_count: Number(r.nat_count),
-          nat_minor: Number(r.nat_minor),
-          incoming_minor: Number(r.incoming_minor),
-          med_k: med ? Number(r.med_k) : 0,
-        };
-        addAcc(total, delta);
+        const incoming = Number(r.incoming);
+        const direction = String(r.direction);
+        const amountMinor = Number(r.amount_minor);
+        const isNat = isNaturalRow(p.direction, incoming, direction);
+        const medK = med && incoming === medIncoming ? 1 : 0;
+        addRow(total, incoming, direction, amountMinor, isNat, medK);
         if (p.dimensions.length) {
+          const jt = needsTime ? jakartaTime(Number(r.occurred_at)) : undefined;
           const dims: Record<string, unknown> = {};
           const parts: string[] = [];
           for (const d of p.dimensions) {
-            const v = d === "category" ? (grp ?? "") : d === "merchant" ? payee : r[`d_${d}`];
+            const v = dimValue(d, grp, payee, jt);
             dims[d] = v;
             parts.push(String(v));
           }
@@ -672,7 +701,7 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
             entry = { dims, acc: emptyAcc() };
             groups.set(key, entry);
           }
-          addAcc(entry.acc, delta);
+          addRow(entry.acc, incoming, direction, amountMinor, isNat, medK);
         }
       }
       return { total, groups };
