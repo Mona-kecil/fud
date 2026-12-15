@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, errors, jwtVerify } from "jose";
+import { stagingOrigin } from "../domain/staging";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
 
@@ -33,6 +34,11 @@ export async function requireOwner(request: Request, env: Env): Promise<Owner> {
       payload.sid.length === 0
     )
       throw new HttpError(401, "Sign in to open your record.");
+    if (
+      (env.APP_ORIGIN === stagingOrigin || env.FUD_STAGING_OWNER_ID) &&
+      env.FUD_STAGING_OWNER_ID !== payload.sub
+    )
+      throw new HttpError(403, "Staging access denied.");
     return { userId: payload.sub, sessionId: payload.sid };
   } catch (error) {
     if (error instanceof HttpError) throw error;

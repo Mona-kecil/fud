@@ -1,5 +1,8 @@
 // @vitest-environment node
-import { readFile } from "node:fs/promises";
+import { applyMigrations } from "../scripts/local-schema.mjs";
+import { checkHome } from "../worker/home-check";
+import { defaultPolicy } from "../domain/spendingPolicy";
+import { updatePolicy } from "../worker/spending-policy";
 import { builtinModules } from "node:module";
 import { build } from "esbuild";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -47,36 +50,53 @@ beforeAll(async () => {
       WORKOS_AUTHKIT_ORIGIN: issuer,
       MCP_RESOURCE_URL: `${origin}/mcp`,
       APP_ORIGIN: "https://fud.fixture",
+      GEMINI_API_KEY: "fixture-gemini-key",
     },
     outboundService: async (request: Request) => {
       calls.push(request.url);
+      if (request.url.includes("generativelanguage.googleapis.com")) {
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      amount: 45000,
+                      currency: "IDR",
+                      direction: "debit",
+                      counterparty: "Kopi Kenangan",
+                      occurredDate: "2026-09-10",
+                      suggestedGroupId: "food",
+                      paymentMethod: "QRIS",
+                      notes: "Es kopi susu",
+                      reference: null,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
       return Response.json({ keys: [jwk] });
     },
   });
   db = await runtime.getD1Database("DB");
-  for (const file of [
-    "0001.sql",
-    "0002_preferences.sql",
-    "0003_push_ownership.sql",
-    "0004_ai_access.sql",
-  ])
-    await db.batch(
-      (await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8"))
-        .split(";")
-        .filter((sql) => sql.trim())
-        .map((sql) => db.prepare(sql)),
-    );
+  await applyMigrations(db);
 }, 30_000);
 afterAll(async () => runtime?.dispose());
 beforeEach(async () => {
   for (const table of [
+    "transactions",
+    "ingestionSources",
     "groupChangeBatches",
     "mcpGrants",
     "ownerGroupVersions",
-    "transactions",
     "inboundEmails",
     "payees",
     "ownerPreferences",
+    "ownerSpendingRules",
   ])
     await db.prepare(`DELETE FROM ${table}`).run();
   await seed("alice", "Studio Ω", "tx-1", 10000, "2026-09-01");
@@ -126,11 +146,13 @@ async function token(
     expired?: boolean;
     client?: string;
     sid?: boolean;
+    scope?: string;
   } = {},
 ) {
   return new SignJWT({
     client_id: options.client ?? (options.app ? "client_fud" : "client_ai"),
     ...(options.sid === false ? {} : { sid: options.app ? "session" : `consent-${user}` }),
+    ...(options.scope ? { scope: options.scope } : {}),
   })
     .setProtectedHeader({ alg: "RS256", kid: "fixture" })
     .setSubject(user)
@@ -342,8 +364,6 @@ test("standard and legacy MCP reads isolate Owners, preserve Unicode cursors and
   ).toMatchObject({ items: [{ id: "tx-1" }], nextCursor: null });
   expect(data(await tool("get_month", { month: "2026-09" }, bearer))).toMatchObject({
     spentMinor: 9000,
-    everydayMinor: 9000,
-    bigMinor: 0,
   });
   expect(JSON.stringify([first, transactions])).not.toMatch(
     /private-|gmail-|emailId|reference|bob-tx|userId/,
@@ -482,4 +502,534 @@ test("revocation, access generations, expiration and database failure cannot par
   } finally {
     await db.prepare("DROP TRIGGER reject_fixture_group").run();
   }
+});
+
+const range = { from: "2026-09-01", before: "2026-09-04" };
+
+test("MCP daily totals use Jakarta days, skip transfers and foreign currencies, and never expose merchants", async () => {
+  const bearer = await token();
+  await seed("alice", "Kopi Untrusted", "tx-4", 2400, "2026-09-03");
+  await seed("alice", "Foreign", "tx-5", 111111, "2026-09-01");
+  await db
+    .prepare("UPDATE transactions SET currency = 'USD' WHERE userId = ? AND _id = ?")
+    .bind("alice", "tx-5")
+    .run();
+  await seed("alice", "Tomorrow", "tx-6", 3000, range.before);
+  const match = { payeeKey: "KOPI UNTRUSTED", groupId: null, effectiveGroupId: "food" };
+  for (const [method, args] of [
+    ["list_payees", {}],
+    ["list_transactions", range],
+  ] as const)
+    expect(data(await tool(method, args, bearer))).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining(match)]),
+    });
+  const result = data(await tool("get_spending_summary", range, bearer));
+  expect(result).toMatchObject({
+    ...range,
+    count: 3,
+    spentMinor: 11400,
+    refundsMinor: 1000,
+    paymentsMinor: 12400,
+    days: [
+      { date: "2026-09-01", spentMinor: 10000 },
+      { date: "2026-09-02", spentMinor: -1000 },
+      { date: "2026-09-03", spentMinor: 2400 },
+    ],
+    groups: [
+      { group: null, spentMinor: 9000 },
+      { group: "food", spentMinor: 2400 },
+    ],
+  });
+  expect(JSON.stringify(result)).not.toMatch(/studio|transfer|foreign|kopi|private-|bob|tx-/i);
+  expect(data(await tool("get_spending_summary", range, await token("bob")))).toMatchObject({
+    spentMinor: 888888,
+  });
+  for (const invalid of [
+    { ...range, userId: "bob" },
+    { ...range, from: "2026-02-30" },
+    { ...range, before: range.from },
+    { ...range, before: "2099-01-01" },
+  ])
+    expect(await tool("get_spending_summary", invalid, bearer)).toMatchObject({
+      result: { isError: true },
+    });
+});
+
+test("adjacent periods use the same Owner-scoped comparison", async () => {
+  const args = { through: "2026-09-02", days: 1 };
+  const bearer = await token();
+  const comparison = data(await tool("compare_spending", args, bearer));
+  expect(comparison).toMatchObject({
+    current: {
+      from: "2026-09-02",
+      before: "2026-09-03",
+      spentMinor: -1000,
+      refundsMinor: 1000,
+      count: 1,
+    },
+    previous: { from: "2026-09-01", before: "2026-09-02", spentMinor: 10000, count: 1 },
+    deltaMinor: -11000,
+    changes: [{ group: null, deltaMinor: -11000 }],
+  });
+  expect(JSON.stringify(comparison)).not.toMatch(/studio|transfer|alice|bob|private-|tx-/i);
+  expect(data(await tool("compare_spending", args, await token("bob")))).toMatchObject({
+    deltaMinor: null,
+    changes: [],
+  });
+  for (const bad of [
+    { ...args, days: 0 },
+    { ...args, days: 32 },
+    { ...args, days: 1.5 },
+    { ...args, owner: "bob" },
+    { ...args, through: "2099-01-01" },
+    { ...args, through: "2026-02-30" },
+  ]) {
+    expect(await tool("compare_spending", bad, bearer)).toMatchObject({
+      result: { isError: true },
+    });
+  }
+});
+
+test("comparison rules need a separate grant, stay private and reject stale writes", async () => {
+  const bearer = await enable();
+  const read = async (key = bearer) => data(await tool("get_spending_rules", {}, key));
+  const rules = { ...defaultPolicy, abovePercent: 25, alertPercent: 75 };
+  const update = (expectedRevision: number, value: typeof rules | null = rules) =>
+    tool("set_spending_rules", { expectedRevision, rules: value }, bearer);
+  const denied = { result: { isError: true } };
+  expect(await read()).toEqual({ revision: 0, rules: defaultPolicy, canEdit: false });
+  expect(await update(0)).toMatchObject(denied);
+  const grant = { consentId: "consent-alice", access: "read", allowRules: true, generation: 1 };
+  expect((await app("ai/access", grant)).status).toBe(200);
+  expect((await app("ai/access", grant)).status).toBe(409);
+  expect(await update(0, { ...rules, alertPercent: 20 })).toMatchObject(denied);
+  expect(await update(0, { ...rules, alertPercent: 201 })).toMatchObject(denied);
+  expect(await update(0, { ...rules, usualIdr: -1 })).toMatchObject(denied);
+  expect(data(await update(0))).toEqual({ rules, revision: 1 });
+  expect(await update(0, null)).toMatchObject(denied);
+  expect(await read()).toEqual({ revision: 1, rules, canEdit: true });
+  expect(await read(await token("bob"))).toEqual({
+    revision: 0,
+    rules: defaultPolicy,
+    canEdit: false,
+  });
+  expect(data(await tool("get_month", { month: "2026-09" }, bearer))).toMatchObject({ rules });
+  expect(await (await app("dashboard?month=2026-09&today=2026-09-03")).json()).toMatchObject({
+    data: { rules },
+  });
+  expect(
+    await tool(
+      "prepare_group_changes",
+      { expectedGroupVersion: 1, changes: [{ payeeKey: "STUDIO Ω", from: null, to: "food" }] },
+      bearer,
+    ),
+  ).toMatchObject(denied);
+  expect(data(await update(1, null))).toEqual({ rules: defaultPolicy, revision: 2 });
+  await app("ai/access", { ...grant, access: "revoked", generation: 2 });
+  await app("ai/access", { ...grant, generation: 3 });
+  await expect(
+    updatePolicy(
+      db,
+      { userId: "alice", consentId: grant.consentId, clientId: "client_ai" },
+      2,
+      2,
+      rules,
+    ),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(await read()).toMatchObject({ revision: 2, rules: defaultPolicy });
+  expect(data(await update(2))).toEqual({ revision: 3, rules });
+  await app("ai/access", { ...grant, access: "revoked", generation: 4 });
+  expect(await (await app("ai")).json()).toMatchObject({ policy: { revision: 3, rules } });
+  expect((await app("ai/reset-rules", { expectedRevision: 3 }, "bob")).status).toBe(409);
+  expect((await app("ai/reset-rules", { expectedRevision: 2 })).status).toBe(409);
+  expect((await app("ai/reset-rules", { expectedRevision: 3 })).status).toBe(200);
+  expect(await (await app("ai")).json()).toMatchObject({
+    policy: { revision: 4, rules: defaultPolicy },
+    policyHistory: [
+      { revision: 4, action: "reset", consentId: null, previous: rules, rules: defaultPolicy },
+      { revision: 3, action: "set", consentId: grant.consentId, previous: defaultPolicy, rules },
+      { revision: 2, action: "reset", consentId: grant.consentId, previous: rules },
+      { revision: 1, action: "set", consentId: grant.consentId, previous: defaultPolicy },
+    ],
+  });
+  expect((await app("ai/undo-rules", { expectedRevision: 4 }, "bob")).status).toBe(409);
+  expect((await app("ai/undo-rules", { expectedRevision: 4, rules })).status).toBe(400);
+  expect((await app("ai/undo-rules", { expectedRevision: 4 })).status).toBe(200);
+  expect((await app("ai/undo-rules", { expectedRevision: 4 })).status).toBe(409);
+  expect(await (await app("ai")).json()).toMatchObject({
+    policy: { revision: 5, rules },
+    policyHistory: expect.arrayContaining([
+      expect.objectContaining({
+        revision: 5,
+        action: "undo",
+        consentId: null,
+        previous: defaultPolicy,
+        rules,
+      }),
+    ]),
+  });
+  expect(await (await app("dashboard?month=2026-09&today=2026-09-03")).json()).toMatchObject({
+    data: { rules },
+  });
+});
+
+test("category context exposes only unresolved non-transfer payees and allowed groups", async () => {
+  const ledger = new Ledger(db, "alice");
+  await ledger.savePreferences({ groups: ["food", "subscriptions", "own"] });
+  await seed("alice", "Kopi Square", "coffee", 100, "2026-09-01");
+  const context = data(await tool("get_category_context", {}, await token()));
+  expect(context).toMatchObject({
+    items: [{ payeeKey: "STUDIO Ω", hint: null }],
+    allowed: expect.arrayContaining([
+      expect.objectContaining({ id: "food" }),
+      expect.objectContaining({ id: "bills" }),
+      expect.objectContaining({ id: "subscriptions" }),
+    ]),
+  });
+  expect(JSON.stringify(context)).not.toMatch(/TRANSFER|KOPI|private|spentMinor|amountMinor|own/i);
+  expect((await ledger.payees()).has("STUDIO Ω")).toBe(false);
+  expect((await ledger.payee("STUDIO Ω", "2026-09-03")).automaticGroup).toBeUndefined();
+});
+
+test("web corrections undo across unrelated edits but reject reuse, changed-back Payees, and foreign Owners", async () => {
+  const input = { counterparty: "Studio Ω", group: "own", onlyUnassigned: true };
+  const save = async () =>
+    z
+      .object({ id: z.uuid(), saved: z.literal(true) })
+      .parse(await (await app("payee-group", input)).json());
+  const first = await save();
+  expect((await app("ai/undo", { id: first.id }, "bob")).status).toBe(404);
+  expect((await app("payee-group", { ...input, group: "people" })).status).toBe(409);
+  const ledger = new Ledger(db, "alice");
+  await ledger.setPayeeGroup({ counterparty: "Transfer", group: "people" });
+  expect((await app("ai/undo", { id: first.id })).status).toBe(200);
+  expect((await app("ai/undo", { id: first.id })).status).toBe(409);
+  expect(await ledger.payees()).toEqual(new Map([["TRANSFER", "people"]]));
+  const second = await save();
+  await ledger.setPayeeGroup({ counterparty: "Studio Ω", group: "food" });
+  await ledger.setPayeeGroup({ counterparty: "Studio Ω", group: "own" });
+  expect((await app("ai/undo", { id: second.id })).status).toBe(409);
+  expect((await ledger.payees()).get("STUDIO Ω")).toBe("own");
+});
+
+test("undo rejects an entire MCP batch after one recipient changes", async () => {
+  const bearer = await enable();
+  await seed("alice", "Other Studio", "tx-other", 100, "2026-09-01");
+  const batch = groupBatch.parse(
+    data(
+      await tool(
+        "prepare_group_changes",
+        {
+          expectedGroupVersion: 1,
+          changes: ["STUDIO Ω", "OTHER STUDIO"].map((payeeKey) => ({
+            payeeKey,
+            from: null,
+            to: "subscriptions",
+          })),
+        },
+        bearer,
+      ),
+    ),
+  );
+  expect(data(await tool("apply_group_changes", { id: batch.id }, bearer))).toMatchObject({
+    status: "applied",
+  });
+  const ledger = new Ledger(db, "alice");
+  await ledger.setPayeeGroup({ counterparty: "Other Studio", group: "bills" });
+  expect(await tool("undo_group_changes", { id: batch.id }, bearer)).toMatchObject({
+    result: { isError: true },
+  });
+  expect((await ledger.payees()).get("STUDIO Ω")).toBe("subscriptions");
+  expect((await ledger.payees()).get("OTHER STUDIO")).toBe("bills");
+});
+
+test("the first rules change can be undone to defaults without exposing its source to MCP", async () => {
+  const bearer = await enable();
+  await app("ai/access", {
+    consentId: "consent-alice",
+    access: "read",
+    allowRules: true,
+    generation: 1,
+  });
+  const rules = { ...defaultPolicy, alertPercent: 200 };
+  expect(data(await tool("set_spending_rules", { expectedRevision: 0, rules }, bearer))).toEqual({
+    revision: 1,
+    rules,
+  });
+  expect((await app("ai/undo-rules", { expectedRevision: 1 })).status).toBe(200);
+  expect(data(await tool("get_spending_rules", {}, bearer))).toEqual({
+    revision: 2,
+    rules: defaultPolicy,
+    canEdit: true,
+  });
+  expect(await (await app("ai", undefined, "bob")).json()).toMatchObject({ policyHistory: [] });
+});
+
+test("explicit transfers stay out of merchant classification, even when a Payee also has an ordinary payment", async () => {
+  await db
+    .prepare("UPDATE transactions SET bankTransfer=1 WHERE userId=? AND _id=?")
+    .bind("alice", "tx-1")
+    .run();
+  expect(data(await tool("get_category_context", {}, await token()))).toMatchObject({ items: [] });
+});
+
+test("income appears in transaction history without reducing merchant spending or becoming a refund", async () => {
+  await db
+    .prepare("UPDATE transactions SET receivedMoney=1 WHERE userId=? AND _id=?")
+    .bind("alice", "tx-2")
+    .run();
+  const bearer = await token();
+  expect(
+    data(await tool("list_transactions", { ...range, payeeKey: "STUDIO Ω" }, bearer)),
+  ).toMatchObject({
+    items: [
+      { direction: "credit", incoming: true, countsInSpent: false },
+      { direction: "debit", countsInSpent: true },
+    ],
+  });
+  expect(data(await tool("list_payees", {}, bearer))).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({ payeeKey: "STUDIO Ω", spentMinor: 10000 }),
+    ]),
+  });
+  expect(data(await tool("get_spending_summary", range, bearer))).toMatchObject({
+    spentMinor: 10000,
+    refundsMinor: 0,
+  });
+  expect(data(await tool("get_category_context", {}, bearer))).toMatchObject({ items: [] });
+});
+
+test("Home only returns visible fields, checks Owner/day revisions and never contacts the provider", async () => {
+  const path = "home?today=2026-09-03";
+  const result = await app(path);
+  expect(result.status).toBe(200);
+  expect(result.headers.get("Cache-Control")).toContain("no-store");
+  const home = (await result.json()) as { revision: string; data: { transactions: unknown[] } };
+  expect(home.data).toMatchObject({ spentMinor: 9000, transfer: null });
+  expect(home.data.transactions).toHaveLength(3);
+  expect(JSON.stringify(home)).not.toMatch(
+    /emailId|parserId|"reference"|trends|Bob private|private-mailbox/,
+  );
+  const check = "&revision=" + encodeURIComponent(home.revision);
+  expect(await (await app(path + check)).text()).toBe('{"unchanged":true}');
+  expect(await (await app(path + check, undefined, "bob")).json()).toMatchObject({
+    data: { spentMinor: 888888 },
+  });
+  expect(await (await app("home?today=2026-09-04" + check)).json()).toMatchObject({
+    today: "2026-09-04",
+  });
+  const id = await new Ledger(db, "alice").setPayeeGroup({
+    counterparty: "Studio Ω",
+    group: "own",
+  });
+  expect(await (await app(path + check)).json()).toMatchObject({ data: { spentMinor: 0 } });
+  expect((await app("ai/undo", { id })).status).toBe(200);
+  expect(await (await app(path + check)).json()).toMatchObject({ data: { spentMinor: 9000 } });
+  const history = await (await app("history?today=2026-09-03")).text();
+  expect(JSON.parse(history)).toHaveLength(3);
+  expect(history).not.toMatch(/emailId|parserId|reference/);
+});
+
+test("scheduled integrity checks find a missing day, repair only that Owner and record aggregate counts", async () => {
+  await db
+    .prepare("DELETE FROM ownerDailySpending WHERE userId='alice' AND date='2026-09-03'")
+    .run();
+  const now = Date.now();
+  await db
+    .prepare("UPDATE ownerHomeState SET checkedAt=?,checkedDay=NULL WHERE userId!='alice'")
+    .bind(now)
+    .run();
+  const before = await db.prepare("SELECT revision FROM ownerHomeState WHERE userId='bob'").first();
+  await checkHome(db, now);
+  expect(
+    await db
+      .prepare(
+        "SELECT txCount,spentMinor FROM ownerDailySpending WHERE userId='alice' AND date='2026-09-03'",
+      )
+      .first(),
+  ).toEqual({ txCount: 1, spentMinor: 0 });
+  expect(
+    await db.prepare("SELECT revision FROM ownerHomeState WHERE userId='bob'").first(),
+  ).toEqual(before);
+  expect(
+    await db
+      .prepare("SELECT SUM(checks) AS checks, SUM(repairs) AS repairs FROM homeChecks")
+      .first(),
+  ).toEqual({ checks: 1, repairs: 1 });
+});
+
+test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voice/CSV drafts, exports reports, and honors Settings revocation", async () => {
+  const metadata = await runtime.dispatchFetch(
+    `${origin}/.well-known/oauth-protected-resource/mcp`,
+  );
+  expect(await metadata.json()).toMatchObject({
+    resource: `${origin}/mcp`,
+    authorization_servers: [issuer],
+    scopes_supported: ["fud:read", "fud:write"],
+  });
+
+  const dadBearer = await token("dad", { scope: "fud:read fud:write" });
+  const status = data(await tool("get_account_status", {}, dadBearer));
+  expect(status).toMatchObject({
+    initialized: true,
+    onboarded: false,
+    gmailConnected: false,
+    access: "write",
+    allowRules: false,
+    pendingDrafts: 0,
+    mediaUploadUrl: `${origin}/mcp/media`,
+    spendingRules: defaultPolicy,
+    preferences: { onboarded: false },
+  });
+
+  expect(
+    (
+      await runtime.dispatchFetch(`${origin}/mcp/media`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${await token("dad", { app: true })}`,
+          "Content-Type": "audio/ogg",
+        },
+        body: new Uint8Array([1, 2, 3]),
+      })
+    ).status,
+  ).toBe(401);
+  expect(
+    (
+      await runtime.dispatchFetch(`${origin}/ingest/media`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${dadBearer}`,
+          "Content-Type": "audio/ogg",
+        },
+        body: new Uint8Array([1, 2, 3]),
+      })
+    ).status,
+  ).toBe(401);
+  expect(
+    (
+      await runtime.dispatchFetch(
+        `${origin}/export?period=weekly&date=2026-09-14&format=whatsapp`,
+        {
+          headers: { Authorization: `Bearer ${dadBearer}` },
+        },
+      )
+    ).status,
+  ).toBe(401);
+
+  const readOnlyBearer = await token("alice");
+  const geminiCallsBefore = calls.filter((url) => url.includes("generativelanguage")).length;
+  expect(
+    (
+      await runtime.dispatchFetch(`${origin}/mcp/media`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${readOnlyBearer}`,
+          "Content-Type": "audio/ogg",
+        },
+        body: new Uint8Array([1, 2, 3]),
+      })
+    ).status,
+  ).toBe(403);
+  expect(calls.filter((url) => url.includes("generativelanguage")).length).toBe(geminiCallsBefore);
+
+  const upload = await runtime.dispatchFetch(`${origin}/mcp/media`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${dadBearer}`,
+      "Content-Type": "audio/ogg; codecs=opus",
+      "X-Fud-Date": "2026-09-10",
+    },
+    body: new Uint8Array([79, 103, 103, 83]),
+  });
+  expect(upload.status).toBe(201);
+  const uploaded = z
+    .object({
+      draft: z.object({
+        id: z.string().uuid(),
+        kind: z.literal("voice"),
+        amountMinor: z.literal(4_500_000),
+        counterparty: z.literal("Kopi Kenangan"),
+        suggestedGroupId: z.literal("food"),
+      }),
+      duplicates: z.array(z.unknown()),
+    })
+    .parse(await upload.json());
+
+  const committed = data(
+    await tool("commit_draft", { id: uploaded.draft.id, groupId: "food" }, dadBearer),
+  );
+  expect(committed).toMatchObject({
+    alreadyCommitted: false,
+    draft: { status: "committed" },
+  });
+
+  expect(
+    data(await tool("suggest_payee_group", { counterparty: "Indomaret Kemang" }, dadBearer)),
+  ).toEqual({
+    payeeKey: "INDOMARET KEMANG",
+    groupId: "groceries",
+    source: "deterministic",
+    confidence: 1,
+  });
+
+  const csv = "Tanggal,Keterangan,Debit\n2026-09-11,Indomaret Kemang,132.400";
+  const preview = data(await tool("import_csv_preview", { csv }, dadBearer));
+  expect(preview).toMatchObject({
+    rows: [
+      { counterparty: "Indomaret Kemang", amountMinor: 13_240_000, occurredDate: "2026-09-11" },
+    ],
+  });
+  const imported = z
+    .object({
+      created: z.literal(1),
+      drafts: z.array(z.object({ draft: z.object({ id: z.string().uuid() }) })),
+    })
+    .parse(data(await tool("import_csv_drafts", { csv }, dadBearer)));
+  await tool("commit_draft", { id: imported.drafts[0].draft.id, groupId: "groceries" }, dadBearer);
+
+  const waExport = data(
+    await tool(
+      "export_report",
+      { period: "weekly", date: "2026-09-14", format: "whatsapp" },
+      dadBearer,
+    ),
+  );
+  expect(waExport).toMatchObject({
+    period: "weekly",
+    from: "2026-09-08",
+    through: "2026-09-14",
+    format: "whatsapp",
+  });
+  const waText = z.object({ content: z.string() }).parse(waExport).content;
+  expect(waText).toContain("Rp 177.400");
+  expect(waText).not.toContain("Big Payment");
+
+  const webCsv = await runtime.dispatchFetch(
+    `${origin}/export?period=weekly&date=2026-09-14&format=csv`,
+    { headers: { Authorization: `Bearer ${await token("dad", { app: true })}` } },
+  );
+  expect(webCsv.status).toBe(200);
+  expect(webCsv.headers.get("content-type")).toContain("text/csv");
+  const csvBytes = new Uint8Array(await webCsv.arrayBuffer());
+  expect([...csvBytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  const csvBody = new TextDecoder("utf-8").decode(csvBytes);
+  expect(csvBody).toContain("Kopi Kenangan");
+  expect(csvBody).toContain("Indomaret Kemang");
+
+  expect((await app("ai/access", { consentId: "consent-dad", access: "read" }, "dad")).status).toBe(
+    200,
+  );
+  expect(
+    await tool(
+      "draft_transaction",
+      {
+        kind: "manual",
+        amountMinor: 1_000_000,
+        counterparty: "Test",
+        occurredDate: "2026-09-12",
+      },
+      await token("dad", { scope: "fud:read fud:write" }),
+    ),
+  ).toMatchObject({ result: { isError: true } });
 });

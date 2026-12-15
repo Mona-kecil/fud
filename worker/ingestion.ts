@@ -1,0 +1,469 @@
+import type { D1Database } from "@cloudflare/workers-types";
+import { suggestGroup } from "../domain/groupSuggestion";
+import type { GroupId } from "../domain/groups";
+import {
+  draftInput,
+  draftStatus,
+  draftUpdateInput,
+  findSoftDuplicates,
+  occurredAtFromDate,
+  sourceKind,
+  storedDraftPayload,
+  type DraftInput,
+  type DraftStatus,
+  type DraftUpdateInput,
+  type DraftView,
+  type DuplicateCandidate,
+  type StoredDraftPayload,
+} from "../domain/ingestion";
+import { payeeKey } from "../domain/payee";
+import { HttpError } from "./errors";
+import { GroupChanges } from "./group-changes";
+import type { McpOwner } from "./mcp-auth";
+
+const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+
+type SourceRow = {
+  id: string;
+  kind: string;
+  status: string;
+  consentId: string | null;
+  grantGeneration: number | null;
+  r2Key: string | null;
+  extraction: string;
+  transactionId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt: number;
+};
+
+type ExistingTransactionRow = {
+  id: string;
+  amountMinor: number;
+  currency: string;
+  direction: "debit" | "credit";
+  counterparty: string;
+  payeeKey: string;
+  occurredAt: number;
+};
+
+function toDraftView(row: SourceRow): DraftView {
+  const payload = storedDraftPayload.parse(JSON.parse(row.extraction));
+  return {
+    id: row.id,
+    kind: sourceKind.parse(row.kind),
+    status: draftStatus.parse(row.status),
+    transactionId: row.transactionId,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    expiresAt: row.expiresAt,
+    payeeKey: payeeKey(payload.counterparty),
+    amountMinor: payload.amountMinor,
+    currency: payload.currency,
+    direction: payload.direction,
+    counterparty: payload.counterparty,
+    occurredDate: payload.occurredDate,
+    occurredAt: payload.occurredAt,
+    suggestedGroupId: payload.suggestedGroupId,
+    suggestionSource: payload.suggestionSource,
+    paymentMethod: payload.paymentMethod,
+    notes: payload.notes,
+    confidence: payload.confidence,
+    hasMedia: row.r2Key !== null,
+  };
+}
+
+export class Ingestion {
+  private readonly changes: GroupChanges;
+
+  constructor(
+    private readonly db: D1Database,
+    private readonly userId: string,
+  ) {
+    this.changes = new GroupChanges(db, userId);
+  }
+
+  private async payees(): Promise<Map<string, GroupId>> {
+    const { results } = await this.db
+      .prepare('SELECT name, "group" FROM payees WHERE userId = ?')
+      .bind(this.userId)
+      .all<{ name: string; group: GroupId }>();
+    return new Map(results.map(({ name, group }) => [name, group]));
+  }
+
+  private async checkDuplicates(payload: StoredDraftPayload): Promise<DuplicateCandidate[]> {
+    const dayWindow = 24 * 60 * 60 * 1000;
+    const { results } = await this.db
+      .prepare(
+        `SELECT _id AS id, amountMinor, currency, direction, counterparty, payeeKey, occurredAt
+         FROM transactions
+         WHERE userId = ? AND currency = ? AND amountMinor = ? AND occurredAt >= ? AND occurredAt <= ?
+         ORDER BY occurredAt DESC LIMIT 20`,
+      )
+      .bind(
+        this.userId,
+        payload.currency,
+        payload.amountMinor,
+        payload.occurredAt - dayWindow,
+        payload.occurredAt + dayWindow,
+      )
+      .all<ExistingTransactionRow>();
+    return findSoftDuplicates(payload, results);
+  }
+
+  private async requireWriteGrant(caller: McpOwner) {
+    const grant = await this.changes.grant(caller);
+    if (grant.access !== "write")
+      throw new HttpError(403, "Enable write access for this AI connection in Fud Settings.");
+    return grant;
+  }
+
+  private async readRow(id: string): Promise<SourceRow> {
+    const row = await this.db
+      .prepare(
+        `SELECT id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt
+         FROM ingestionSources WHERE userId = ? AND id = ?`,
+      )
+      .bind(this.userId, id)
+      .first<SourceRow>();
+    if (!row) throw new HttpError(404, "Draft not found.");
+    return row;
+  }
+
+  async createDraft(
+    rawInput: DraftInput,
+    options: { caller?: McpOwner; r2Key?: string | null; id?: string; now?: number } = {},
+  ): Promise<{ draft: DraftView; duplicates: DuplicateCandidate[] }> {
+    const input = draftInput.parse(rawInput);
+    const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
+    if (options.caller && input.suggestedGroupId === "own")
+      throw new HttpError(403, "My accounts can only be changed in Fud.");
+
+    const now = options.now ?? Date.now();
+    const id = options.id ?? crypto.randomUUID();
+    const occurredAt = input.occurredAt ?? occurredAtFromDate(input.occurredDate);
+    let suggestedGroupId = input.suggestedGroupId ?? null;
+    let suggestionSource = input.suggestionSource ?? (suggestedGroupId ? "owner" : null);
+    if (suggestedGroupId === null) {
+      const payees = await this.payees();
+      const existingGroup = payees.get(payeeKey(input.counterparty)) ?? null;
+      if (existingGroup && !(options.caller && existingGroup === "own")) {
+        suggestedGroupId = existingGroup;
+        suggestionSource = "deterministic";
+      } else {
+        const deterministic = suggestGroup(payeeKey(input.counterparty), payees);
+        if (deterministic) {
+          suggestedGroupId = deterministic;
+          suggestionSource = "deterministic";
+        }
+      }
+    }
+
+    const payload: StoredDraftPayload = {
+      amountMinor: input.amountMinor,
+      currency: input.currency,
+      direction: input.direction,
+      counterparty: input.counterparty,
+      occurredDate: input.occurredDate,
+      occurredAt,
+      suggestedGroupId,
+      suggestionSource,
+      paymentMethod: input.paymentMethod ?? null,
+      notes: input.notes ?? null,
+      confidence: input.confidence ?? null,
+      reference: input.reference ?? null,
+    };
+    const expiresAt = now + DRAFT_TTL_MS;
+    await this.db
+      .prepare(
+        `INSERT INTO ingestionSources
+         (userId, id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt)
+         VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, NULL, ?, ?, ?)`,
+      )
+      .bind(
+        this.userId,
+        id,
+        input.kind,
+        grant?.consentId ?? null,
+        grant?.generation ?? null,
+        options.r2Key ?? null,
+        JSON.stringify(payload),
+        now,
+        now,
+        expiresAt,
+      )
+      .run();
+
+    const row = await this.readRow(id);
+    const duplicates = await this.checkDuplicates(payload);
+    return { draft: toDraftView(row), duplicates };
+  }
+
+  async listDrafts(options: { status?: DraftStatus; limit?: number } = {}): Promise<DraftView[]> {
+    const status = options.status ?? "draft";
+    const limit = Math.min(Math.max(options.limit ?? 20, 1), 50);
+    const { results } = await this.db
+      .prepare(
+        `SELECT id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt
+         FROM ingestionSources
+         WHERE userId = ? AND status = ?
+         ORDER BY createdAt DESC, id DESC LIMIT ?`,
+      )
+      .bind(this.userId, status, limit)
+      .all<SourceRow>();
+    return results.map(toDraftView);
+  }
+
+  async updateDraft(
+    rawInput: DraftUpdateInput,
+    options: { caller?: McpOwner; now?: number } = {},
+  ): Promise<{ draft: DraftView; duplicates: DuplicateCandidate[] }> {
+    const input = draftUpdateInput.parse(rawInput);
+    const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
+    if (options.caller && input.suggestedGroupId === "own")
+      throw new HttpError(403, "My accounts can only be changed in Fud.");
+
+    const now = options.now ?? Date.now();
+    const row = await this.readRow(input.id);
+    if (row.status !== "draft") throw new HttpError(409, `This draft is already ${row.status}.`);
+    if (row.expiresAt <= now) throw new HttpError(409, "This draft expired. Create a new one.");
+    if (
+      grant &&
+      row.consentId !== null &&
+      (row.consentId !== grant.consentId || row.grantGeneration !== grant.generation)
+    )
+      throw new HttpError(403, "This draft belongs to an older AI grant.");
+
+    const current = storedDraftPayload.parse(JSON.parse(row.extraction));
+    const nextDate = input.occurredDate ?? current.occurredDate;
+    const nextOccurredAt =
+      input.occurredAt ??
+      (input.occurredDate !== undefined ? occurredAtFromDate(nextDate) : current.occurredAt);
+    const nextCounterparty = input.counterparty ?? current.counterparty;
+
+    let nextGroup =
+      input.suggestedGroupId !== undefined ? input.suggestedGroupId : current.suggestedGroupId;
+    let nextSuggestionSource =
+      input.suggestedGroupId !== undefined
+        ? input.suggestedGroupId === null
+          ? null
+          : ("owner" as const)
+        : current.suggestionSource;
+
+    if (input.counterparty !== undefined && input.suggestedGroupId === undefined) {
+      const payees = await this.payees();
+      const matched =
+        payees.get(payeeKey(nextCounterparty)) ?? suggestGroup(payeeKey(nextCounterparty), payees);
+      if (matched && !(options.caller && matched === "own")) {
+        nextGroup = matched;
+        nextSuggestionSource = "deterministic";
+      }
+    }
+
+    const updated: StoredDraftPayload = {
+      amountMinor: input.amountMinor ?? current.amountMinor,
+      currency: input.currency ?? current.currency,
+      direction: input.direction ?? current.direction,
+      counterparty: nextCounterparty,
+      occurredDate: nextDate,
+      occurredAt: nextOccurredAt,
+      suggestedGroupId: nextGroup,
+      suggestionSource: nextSuggestionSource,
+      paymentMethod:
+        input.paymentMethod !== undefined ? input.paymentMethod : current.paymentMethod,
+      notes: input.notes !== undefined ? input.notes : current.notes,
+      confidence: current.confidence,
+      reference: input.reference !== undefined ? input.reference : current.reference,
+    };
+
+    const result = await this.db
+      .prepare(
+        `UPDATE ingestionSources SET extraction = ?, updatedAt = ?
+         WHERE userId = ? AND id = ? AND status = 'draft' AND expiresAt > ?`,
+      )
+      .bind(JSON.stringify(updated), now, this.userId, input.id, now)
+      .run();
+    if (!result.meta.changes)
+      throw new HttpError(409, "Draft could not be updated. Refresh and try again.");
+
+    const refreshed = await this.readRow(input.id);
+    const duplicates = await this.checkDuplicates(updated);
+    return { draft: toDraftView(refreshed), duplicates };
+  }
+
+  async commitDraft(
+    id: string,
+    options: {
+      allowDuplicate?: boolean;
+      groupId?: GroupId | null;
+      caller?: McpOwner;
+      now?: number;
+    } = {},
+  ): Promise<{ draft: DraftView; transactionId: string; alreadyCommitted: boolean }> {
+    const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
+    if (options.caller && options.groupId === "own")
+      throw new HttpError(403, "My accounts can only be changed in Fud.");
+
+    const now = options.now ?? Date.now();
+    const row = await this.readRow(id);
+    if (row.status === "committed" && row.transactionId) {
+      return { draft: toDraftView(row), transactionId: row.transactionId, alreadyCommitted: true };
+    }
+    if (row.status === "rejected") throw new HttpError(409, "This draft was already rejected.");
+    if (row.expiresAt <= now) throw new HttpError(409, "This draft expired. Create a new one.");
+    if (
+      grant &&
+      row.consentId !== null &&
+      (row.consentId !== grant.consentId || row.grantGeneration !== grant.generation)
+    )
+      throw new HttpError(403, "This draft belongs to an older AI grant.");
+
+    const payload = storedDraftPayload.parse(JSON.parse(row.extraction));
+    const duplicates = await this.checkDuplicates(payload);
+    if (duplicates.length > 0 && !options.allowDuplicate)
+      throw new HttpError(
+        409,
+        "Possible duplicate Transaction found. Confirm with allowDuplicate to save anyway.",
+      );
+
+    const transactionId = crypto.randomUUID();
+    const normalizedKey = payeeKey(payload.counterparty);
+    const parserId = `ingest:${row.kind}`;
+    const grantGuard = grant
+      ? "AND EXISTS (SELECT 1 FROM mcpGrants g WHERE g.userId = ingestionSources.userId AND g.consentId = ? AND g.clientId = ? AND g.access = 'write' AND g.generation = ?)"
+      : "";
+    const grantArgs = grant ? [grant.consentId, grant.clientId, grant.generation] : [];
+
+    const statements = [
+      this.db
+        .prepare(
+          `UPDATE ingestionSources
+           SET status = 'committed', transactionId = ?, updatedAt = ?
+           WHERE userId = ? AND id = ? AND status = 'draft' AND expiresAt > ? ${grantGuard}
+           RETURNING id`,
+        )
+        .bind(transactionId, now, this.userId, id, now, ...grantArgs),
+      this.db
+        .prepare(
+          `INSERT INTO transactions
+           (userId, _id, _creationTime, emailId, sourceId, amountMinor, currency, direction, counterparty, payeeKey, occurredAt, parserId, reference, bankTransfer, receivedMoney)
+           SELECT userId, ?, ?, NULL, id, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0
+           FROM ingestionSources
+           WHERE userId = ? AND id = ? AND status = 'committed' AND transactionId = ?
+           ON CONFLICT (userId, sourceId) DO NOTHING
+           RETURNING _id`,
+        )
+        .bind(
+          transactionId,
+          now,
+          payload.amountMinor,
+          payload.currency,
+          payload.direction,
+          payload.counterparty,
+          normalizedKey,
+          payload.occurredAt,
+          parserId,
+          payload.reference,
+          this.userId,
+          id,
+          transactionId,
+        ),
+    ];
+
+    const assignGroup = options.groupId ?? null;
+    const existingPayee =
+      assignGroup !== null
+        ? await this.db
+            .prepare('SELECT "group" FROM payees WHERE userId = ? AND name = ?')
+            .bind(this.userId, normalizedKey)
+            .first<{ group: GroupId }>()
+        : null;
+    if (assignGroup !== null && existingPayee === null) {
+      const ownerConfirmed = options.caller ? 0 : 1;
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO payees (userId, name, "group", ownerConfirmed)
+             SELECT ?, ?, ?, ?
+             WHERE EXISTS (
+               SELECT 1 FROM ingestionSources
+               WHERE userId = ? AND id = ? AND status = 'committed' AND transactionId = ?
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM payees WHERE userId = ? AND name = ?
+             )`,
+          )
+          .bind(
+            this.userId,
+            normalizedKey,
+            assignGroup,
+            ownerConfirmed,
+            this.userId,
+            id,
+            transactionId,
+            this.userId,
+            normalizedKey,
+          ),
+        this.db
+          .prepare(
+            `INSERT INTO ownerGroupVersions (userId, version)
+             SELECT ?, 1
+             WHERE EXISTS (
+               SELECT 1 FROM payees WHERE userId = ? AND name = ? AND "group" = ?
+             )
+             ON CONFLICT (userId) DO UPDATE SET version = version + 1`,
+          )
+          .bind(this.userId, this.userId, normalizedKey, assignGroup),
+      );
+    }
+
+    try {
+      const results = await this.db.batch<{ id?: string; _id?: string }>(statements);
+      const claimed = results[0].results.length > 0;
+      const inserted = results[1].results.length > 0;
+      if (!claimed || !inserted) {
+        const latest = await this.readRow(id);
+        if (latest.status === "committed" && latest.transactionId) {
+          return {
+            draft: toDraftView(latest),
+            transactionId: latest.transactionId,
+            alreadyCommitted: true,
+          };
+        }
+        throw new HttpError(409, "Draft could not be committed. Check access or expiration.");
+      }
+      const committed = await this.readRow(id);
+      return { draft: toDraftView(committed), transactionId, alreadyCommitted: false };
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      if (
+        error instanceof Error &&
+        /UNIQUE constraint failed: transactions\.userId, transactions\.reference/i.test(
+          error.message,
+        )
+      ) {
+        throw new HttpError(409, "A Transaction with this reference already exists.");
+      }
+      throw error;
+    }
+  }
+
+  async rejectDraft(
+    id: string,
+    options: { caller?: McpOwner; now?: number } = {},
+  ): Promise<DraftView> {
+    if (options.caller) await this.requireWriteGrant(options.caller);
+    const now = options.now ?? Date.now();
+    const row = await this.readRow(id);
+    if (row.status === "rejected") return toDraftView(row);
+    if (row.status === "committed")
+      throw new HttpError(409, "Committed drafts cannot be rejected.");
+    await this.db
+      .prepare(
+        "UPDATE ingestionSources SET status = 'rejected', updatedAt = ? WHERE userId = ? AND id = ? AND status = 'draft'",
+      )
+      .bind(now, this.userId, id)
+      .run();
+    return toDraftView(await this.readRow(id));
+  }
+}

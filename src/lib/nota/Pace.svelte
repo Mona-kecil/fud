@@ -1,6 +1,8 @@
 <script lang="ts">
+  import type { SpendingPolicy } from "../../../domain/spendingPolicy";
+  import { useWidth } from "./hooks.svelte";
   import { css } from "./style";
-  import { formatUnsignedAmount, netAmount } from "../../../app/money";
+  import { netAmount } from "../../../app/money";
   import { dayLabel, daysInMonth } from "../../../app/month";
   import {
     emptyPaceSelection,
@@ -17,29 +19,23 @@
   let {
     month,
     current,
-    everyday,
+    amounts,
     usual,
+    rules,
     pending = false,
   }: {
     month: string;
     current: boolean;
-    everyday: number[];
+    amounts: number[];
     usual: number[] | null;
+    rules?: SpendingPolicy;
     pending?: boolean;
   } = $props();
-  let ref = $state<HTMLDivElement>();
-  let width = $state(0);
-  $effect(() => {
-    if (!ref) return;
-    const observer = new ResizeObserver(([entry]) => {
-      width = Math.round(entry.contentRect.width);
-    });
-    observer.observe(ref);
-    return () => observer.disconnect();
-  });
+  const chart = useWidth();
+  const width = $derived(chart.width);
   const id = $props.id();
   let days = $derived(daysInMonth(month));
-  let shown = $derived(everyday.length);
+  let shown = $derived(amounts.length);
   let selection = $state(emptyPaceSelection);
 
   let selected = $derived(selection.selectedDay);
@@ -47,7 +43,7 @@
   let height = $derived(width >= 480 ? 200 : 172);
   let floor = $derived(height - bottom);
   const x = (index: number) => (index / Math.max(1, days - 1)) * width;
-  let y = $derived(paceScale([...everyday, ...(usual ?? [])], top, floor));
+  let y = $derived(paceScale([...amounts, ...(usual ?? [])], top, floor));
   let base = $derived(y(0));
   const line = (values: number[]) =>
     values
@@ -57,13 +53,13 @@
     `${line(values)}L${x(values.length - 1).toFixed(1)} ${base}L0 ${base}Z`;
   const ceiling = (values: number[]) => `${line(values)}L${x(values.length - 1).toFixed(1)} 0L0 0Z`;
   const date = (day: number) => `${month}-${String(day).padStart(2, "0")}`;
-  let spent = $derived(day <= shown ? everyday[day - 1] : null);
+  let spent = $derived(day <= shown ? amounts[day - 1] : null);
   let normal = $derived(usual?.[day - 1] ?? null);
-  let against = $derived(spent === null ? null : standing(spent, normal));
+  let against = $derived(spent === null ? null : standing(spent, normal, false, rules));
   const valueText = (day: number) => {
-    const spent = everyday[day - 1];
+    const spent = amounts[day - 1];
     const normal = usual?.[day - 1];
-    return `${dayLabel(date(day), false)}.${spent === undefined ? " Belum ada pengeluaran." : ` Harian ${netAmount(spent)}.`} ${pending ? "Memperbarui pembanding…" : normal === undefined ? "Belum ada pembanding." : `Biasanya ${netAmount(normal)}.`}`;
+    return `${dayLabel(date(day), false)}.${spent === undefined ? " Belum ada pengeluaran." : ` Total ${netAmount(spent)}.`} ${pending ? "Memperbarui pembanding…" : normal === undefined ? "Belum ada pembanding." : `Biasanya ${netAmount(normal)}.`}`;
   };
   let ticks = $derived([1, 8, 15, 22, days]);
   function pointerDay(event: PointerEvent & { currentTarget: HTMLDivElement }) {
@@ -112,25 +108,25 @@
     <p class={styles.paceKeys}>
       <span>
         <span class={styles.keyLine}></span>
-        Harian <b class={styles.num}>{spent === null ? "—" : netAmount(spent)}</b>
+        Total <b class={styles.num}>{spent === null ? "—" : netAmount(spent)}</b>
       </span>
 
       {#if normal !== null}
         <span>
           <span class={styles.keyDash}></span>
-          Biasanya <b class={styles.num}>{formatUnsignedAmount(normal)}</b>
+          Biasanya <b class={styles.num}>{netAmount(normal)}</b>
         </span>
       {/if}
     </p>
   </div>
   <div
-    bind:this={ref}
+    use:chart.observe
     class={styles.paceChart}
     style={css({ height, touchAction: "pan-y" })}
     data-noswipe=""
     role="slider"
     tabindex={0}
-    aria-label={`Pengeluaran harian sampai ${valueText(shown)}`}
+    aria-label={`Pengeluaran sampai ${valueText(shown)}`}
     aria-describedby={`${id}-how`}
     aria-valuemin={1}
     aria-valuemax={days}
@@ -182,7 +178,7 @@
               <path d={ceiling(usual)} />
             </clipPath>
             <clipPath id={`${id}under`}>
-              <path d={ceiling(everyday)} />
+              <path d={ceiling(amounts)} />
             </clipPath>
           </defs>
         {/if}
@@ -200,7 +196,7 @@
         <line class={styles.paceBase} x1={0} x2={width} y1={base} y2={base} />
 
         {#if usual && shown > 0}
-          <path class={styles.paceOver} d={area(everyday)} clip-path={`url(#${id}over)`} />
+          <path class={styles.paceOver} d={area(amounts)} clip-path={`url(#${id}over)`} />
           <path
             class={styles.paceUnder}
             d={area(usual.slice(0, shown))}
@@ -213,13 +209,15 @@
         {/if}
 
         {#if shown > 0}
-          <path class={styles.paceLine} d={line(everyday)} />
+          <path class={styles.paceLine} d={line(amounts)} />
         {/if}
 
         {#if current && shown < days && shown > 0}
           <g class={styles.paceToday}>
             <line x1={x(shown - 1)} x2={x(shown - 1)} y1={top - 4} y2={floor} />
-            <text x={x(shown - 1)} y={10} text-anchor="middle"> Hari ini </text>
+            <text x={Math.max(20, Math.min(width - 20, x(shown - 1)))} y={10} text-anchor="middle">
+              Hari ini
+            </text>
           </g>
         {/if}
 
@@ -234,7 +232,7 @@
         {#if spent !== null}
           <circle
             class={styles.paceDot}
-            data-over={(against?.gap ?? 0) > 0 ? "" : undefined}
+            data-over={against?.level ? "" : undefined}
             cx={x(day - 1)}
             cy={y(spent)}
             r={4.5}

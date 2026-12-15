@@ -2,7 +2,6 @@ import type { GmailSettings, GmailDisconnectResult } from "../domain/gmail";
 import type { OwnerPreferences, PreferencesInput } from "../domain/preferences";
 import type { GroupId, RepeatingPaymentEnd } from "./month";
 import type { PushSettings } from "../src/lib/record-types";
-export type { RecordData } from "../src/lib/record-types";
 
 export class ReadTransportError extends Error {}
 export class ReadAuthError extends Error {}
@@ -30,8 +29,9 @@ async function write<T = unknown>(path: string, body: unknown): Promise<T | unde
   return response.status === 204 ? undefined : response.json();
 }
 
-export const setPayeeGroup = (counterparty: string, group: GroupId | null) =>
-  write("payee-group", { counterparty, group });
+export const setPayeeGroup = (counterparty: string, group: GroupId | null, onlyUnassigned?: true) =>
+  write<{ id: string | null }>("payee-group", { counterparty, group, onlyUnassigned });
+export const undoCorrection = (id: string) => write("ai/undo", { id });
 export const endRepeatingPayment = (payment: RepeatingPaymentEnd) =>
   write("repeating-end", payment);
 export const subscribe: PushSettings["subscribe"] = (subscription) =>
@@ -48,6 +48,7 @@ export const connectGmail = async (settings: GmailSettings) => {
   if (!result) throw new Error("Couldn’t connect Gmail.");
   return result;
 };
+export const syncGmail = () => write<{ queued: boolean }>("gmail/sync", {});
 export const importGmail = () => write("gmail/import", {});
 export const disconnectGmail = async () => {
   const result = await write<GmailDisconnectResult>("gmail/disconnect", {});

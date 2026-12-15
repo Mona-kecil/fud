@@ -1,7 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { toast } from "./toast";
-
+  import { page } from "$app/state";
   import PushControl from "./PushControl.svelte";
   import { signOut } from "../snapshot";
   import { getNota } from "./context";
@@ -9,40 +8,39 @@
 
   import AiControl from "./AiControl.svelte";
   import styles from "../../../app/nota/nota.module.css";
-  import PreferencesForm from "./PreferencesForm.svelte";
+  import ThemePicker from "./ThemePicker.svelte";
 
-  let props:
-    { onboarding: true; onDone: () => void } | { onboarding?: false; onStart: () => void } =
-    $props();
+  let props: { onboarding: true; onDone: () => void } | { onboarding?: false } = $props();
   const nota = getNota();
-  let { live, wide } = $derived(nota);
-  let step = $state<"preferences" | "connect">("preferences");
+  let { live } = $derived(nota);
+  let aiOpen = $state(false);
+  $effect(() => {
+    if (page.url.hash === "#akses-ai") aiOpen = true;
+  });
+  let saving = $state(false);
+  let failed = $state(false);
+  async function finishSetup() {
+    if (!live.preferences || !live.setPreferences || saving) throw new Error("Setup unavailable");
+    const { groups, onboarded } = live.preferences;
+    if (onboarded) return;
+    saving = true;
+    failed = false;
+    try {
+      await live.setPreferences({ groups });
+    } finally {
+      saving = false;
+    }
+  }
 </script>
 
 {#if !live.preferences || !live.setPreferences}
   <h1 class={styles.screenTitle}>Pengaturan</h1>
   <p class={styles.lead} role="status">Memuat pengaturan…</p>
-{:else if props.onboarding && step === "connect"}
-  <div class={styles.settingsContent}>
-    <h1 class={styles.screenTitle}>Sambungkan Gmail</h1>
-
-    {#if live.demo}
-      <p class={styles.lead}>
-        Demo memakai transaksi contoh. Masuk untuk menghubungkan Gmail milikmu.
-      </p>
-    {:else}
-      <GmailControl />
-    {/if}
-
-    <button class={styles.button} data-quiet="" onclick={props.onDone}>
-      {live.demo ? "Buka demo" : "Lewati, buka Fud"}
-    </button>
-  </div>
 {:else}
   <div class={styles.settingsContent}>
     {#if props.onboarding}
       <div class={styles.setupHeader}>
-        <h1 class={styles.screenTitle}>Atur Fud untukmu</h1>
+        <h1 class={styles.screenTitle}>Mulai dengan Fud</h1>
         <img
           src="/mascot-welcome-v1.png"
           alt=""
@@ -51,59 +49,45 @@
           class={styles.setupMascot}
         />
       </div>
+      <GmailControl beforeConnect={finishSetup} />
+      {#if failed}
+        <p class={styles.failure} role="alert">Pengaturan belum tersimpan. Coba lagi.</p>
+      {/if}
+      <button
+        class={styles.button}
+        data-quiet=""
+        disabled={saving}
+        onclick={async () => {
+          try {
+            await finishSetup();
+            if (props.onboarding) props.onDone();
+          } catch {
+            failed = true;
+          }
+        }}
+      >
+        Lewati, buka Fud
+      </button>
     {:else}
       <h1 class={styles.screenTitle}>Pengaturan</h1>
-    {/if}
-
-    {#key JSON.stringify(live.preferences)}
-      <PreferencesForm
-        preferences={live.preferences}
-        onboarding={props.onboarding === true}
-        onSaved={() => {
-          if (props.onboarding) step = "connect";
-          else toast.success("Pengaturan tersimpan.");
-        }}
-      />
-    {/key}
-
-    {#if !props.onboarding}
-      {#if !wide}
-        <GmailControl />
-      {/if}
-
+      <ThemePicker />
+      <GmailControl />
       <section class={styles.settingsSection}>
         <h2 class={styles.slipTitle}>Notifikasi</h2>
 
-        {#if live.demo}
-          <p class={styles.rule}>
-            Notifikasi tersedia setelah masuk. Demo tidak mengirim notifikasi.
-          </p>
-        {:else if live.alerts}
+        {#if live.alerts}
           <PushControl {...live.alerts} />
         {/if}
       </section>
 
-      {#if !live.demo}
-        <AiControl />
-      {/if}
+      <details id="akses-ai" class={styles.settingsSection} bind:open={aiOpen}>
+        <summary class={styles.slipTitle}>Akses AI</summary>
+        {#if aiOpen}<AiControl embedded onUndo={() => void live.refresh?.()} />{/if}
+      </details>
 
-      {#if live.demo}
-        <div class={styles.settingsActions}>
-          {#if !wide}
-            <button class={styles.button} data-quiet="" onclick={live.demo.reset}>
-              Atur ulang demo
-            </button>
-          {/if}
-
-          <button class={styles.button} data-quiet="" onclick={props.onStart}>
-            Coba pengenalan
-          </button>
-        </div>
-      {:else}
-        <a class={styles.chip} href={resolve("/sign-out")} onclick={signOut} onauxclick={signOut}>
-          Keluar
-        </a>
-      {/if}
+      <a class={styles.chip} href={resolve("/sign-out")} onclick={signOut} onauxclick={signOut}>
+        Keluar
+      </a>
     {/if}
   </div>
 {/if}

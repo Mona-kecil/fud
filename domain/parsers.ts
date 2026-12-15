@@ -1,3 +1,5 @@
+import { generalSubject } from "./gmail";
+import { parseReceipt } from "./receipt";
 import type { EmailPayload } from "./emailPayload";
 import { bcaCashParser, bcaParser } from "./bca";
 import { klikbcaParser } from "./klikbca";
@@ -11,6 +13,8 @@ export type ParsedTransaction = {
   counterparty: string;
   occurredAt: number;
   reference?: string;
+  bankTransfer?: true;
+  incoming?: true;
 };
 
 export type Parser = {
@@ -38,6 +42,11 @@ export const registry: Parser[] = [
   bcaCashParser,
   klikbcaParser,
   grabParser,
+  {
+    id: "transaction-receipt",
+    matchesSender: (sender) => /^[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+$/.test(sender),
+    parse: (email) => (generalSubject(email.subject) ? parseReceipt(email) : null),
+  },
   appleParser,
 ];
 
@@ -76,6 +85,7 @@ export function parseEmail(email: EmailPayload) {
         transaction.occurredAt < 0 ||
         transaction.occurredAt > 8.64e15 ||
         !["debit", "credit"].includes(transaction.direction) ||
+        (transaction.incoming && transaction.direction !== "credit") ||
         typeof transaction.counterparty !== "string" ||
         (transaction.reference !== undefined &&
           (typeof transaction.reference !== "string" || transaction.reference.trim() === ""))

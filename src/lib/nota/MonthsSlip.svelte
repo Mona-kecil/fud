@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { css } from "./style";
-  import { formatUnsignedAmount, netAmount } from "../../../app/money";
+  import { netAmount } from "../../../app/money";
+  import { spendingBars } from "../../../app/pace";
   import { dayLabel, monthLabel, type TrendsData } from "../../../app/month";
   import { cx, getNota } from "./context";
   import Rolling from "./Rolling.svelte";
@@ -16,7 +17,7 @@
   let { months } = $derived(trends);
   let picked = $state(untrack(() => months.length - 1));
   let chosen = $derived(months[Math.min(picked, months.length - 1)]);
-  let top = $derived(Math.max(1, usual ?? 0, ...months.map(({ spentMinor }) => spentMinor)));
+  const bars = $derived(spendingBars(months.map(({ spentMinor }) => spentMinor)));
 </script>
 
 {#if chosen}
@@ -26,7 +27,7 @@
       {#if usual !== null}
         <span
           class={styles.usualLine}
-          style={css({ bottom: `calc(24px + (100% - 24px) * ${usual / top})` })}
+          style:bottom={`calc(24px + (100% - 24px) * ${bars.position(usual)})`}
         >
           <span>biasanya</span>
         </span>
@@ -42,15 +43,10 @@
           <span class={styles.stackTrack}>
             <span
               class={cx(styles.stackBar, month.partial && styles.barPartial)}
-              style={css({ height: `${(Math.max(0, month.spentMinor) / top) * 100}%` })}
-            >
-              <span class={styles.stackTop} style={css({ flexGrow: Math.max(0, month.bigMinor) })}
-              ></span>
-              <span
-                class={styles.stackBottom}
-                style={css({ flexGrow: Math.max(0, month.everydayMinor) })}
-              ></span>
-            </span>
+              data-refund={month.spentMinor < 0 ? "" : undefined}
+              style:bottom={bars.bottom(month.spentMinor)}
+              style:height={bars.height(month.spentMinor)}
+            ></span>
           </span>
           <span class={styles.barLabel}>{monthLabel(month.month, false).slice(0, 3)}</span>
         </button>
@@ -63,25 +59,15 @@
           {chosen.partial ? ` sampai ${dayLabel(trends.today, false)}` : ""}
         </span>
         <span class={styles.leader}></span>
-        <Rolling value={chosen.spentMinor} className={styles.amount} />
+        <Rolling signed value={chosen.spentMinor} className={styles.amount} />
       </div>
-      <p class={styles.paceKeys}>
-        <span>
-          <span class={styles.keyBlock} aria-hidden="true"></span>
-          Harian <b class={styles.num}>{netAmount(chosen.everydayMinor)}</b>
-        </span>
-        <span>
-          <span class={cx(styles.keyBlock, styles.keyHatch)} aria-hidden="true"></span>
-          Besar <b class={styles.num}>{netAmount(chosen.bigMinor)}</b>
-        </span>
-      </p>
       <div class={styles.line} style={css({ alignItems: "center", marginTop: 2 })}>
         <span class={styles.rowSub}>
           {#if usual === null}
             Belum ada pembanding bulanan
           {:else}
             <span class={styles.keyDash} aria-hidden="true"></span>
-            Biasanya sebulan <span class={styles.num}>{formatUnsignedAmount(usual)}</span>
+            Biasanya sebulan <span class={styles.num}>{netAmount(usual)}</span>
           {/if}
         </span>
         <span class={styles.leader} style={css({ visibility: "hidden" })}></span>

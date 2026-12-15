@@ -1,8 +1,8 @@
-import type { RecordData } from "./data";
+import type { OwnerRecord } from "../src/lib/record-types";
 
 // Increment when the dashboard response shape changes.
-const snapshotVersion = 1;
-type Snapshot = { version: number; path: string; data: RecordData };
+const snapshotVersion = 2;
+type Snapshot = { version: number; path: string; data: OwnerRecord };
 let signingOut = false;
 let generation: string | null | undefined;
 export const generationKey = "fud.snapshot-generation";
@@ -30,6 +30,7 @@ function validGeneration(): boolean {
 }
 
 function monthOf(path: string): string | null {
+  if (path.startsWith("home?")) return "home";
   return new URLSearchParams(path.split("?")[1]).get("month");
 }
 
@@ -75,7 +76,7 @@ function bounded<T>(transaction: IDBTransaction, promise: Promise<T>): Promise<T
   });
 }
 
-export async function readSnapshot(owner: string, path: string): Promise<RecordData | undefined> {
+export async function readSnapshot(owner: string, path: string): Promise<OwnerRecord | undefined> {
   if (!validGeneration()) return undefined;
   const db = await database();
   try {
@@ -103,7 +104,7 @@ export async function readSnapshot(owner: string, path: string): Promise<RecordD
   }
 }
 
-export async function saveSnapshot(owner: string, path: string, data: RecordData): Promise<void> {
+export async function saveSnapshot(owner: string, path: string, data: OwnerRecord): Promise<void> {
   if (!validGeneration()) return;
   const db = await database();
   try {
@@ -122,11 +123,11 @@ export async function saveSnapshot(owner: string, path: string, data: RecordData
           const rest = entries.filter(
             (entry) => entry.version === snapshotVersion && monthOf(entry.path) !== month,
           );
-          const current = rest.find((entry) => monthOf(entry.path) === currentMonth);
-          store.put(
-            [{ version: snapshotVersion, path, data }, ...(current ? [current] : rest)].slice(0, 2),
-            owner,
-          );
+          const home = rest.filter((entry) => monthOf(entry.path) === "home");
+          const reports = rest.filter((entry) => monthOf(entry.path) !== "home");
+          const current = reports.find((entry) => monthOf(entry.path) === currentMonth);
+          const keep = month === "home" ? reports : [current ?? reports[0]].filter(Boolean);
+          store.put([{ version: snapshotVersion, path, data }, ...home, ...keep], owner);
         };
         transaction.oncomplete = () => resolve();
         transaction.onerror = () => reject(transaction.error);

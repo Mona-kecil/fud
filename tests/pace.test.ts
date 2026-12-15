@@ -2,9 +2,21 @@ import { expect, test } from "vitest";
 import {
   emptyPaceSelection,
   paceSelectionReducer,
+  spendingBars,
   type PaceSelectionEvent,
   type PaceSelectionState,
 } from "../app/pace";
+
+test("daily and monthly spending bars share a zero line with refunds below it", () => {
+  const bars = spendingBars([-20, -5, 0, 80]);
+  expect(bars.bottom(80)).toBe("20%");
+  expect(bars.height(80)).toBe("80%");
+  expect(bars.bottom(-5)).toBe("15%");
+  expect(bars.height(-5)).toBe("5%");
+  expect(bars.position(-10)).toBe(0.1);
+  expect(spendingBars([-20, -10]).position(0)).toBe(1);
+  expect(spendingBars([0, 0]).height(0)).toBe("0%");
+});
 
 const down = (pointerId = 1, day = 9): Extract<PaceSelectionEvent, { type: "pointer-down" }> => ({
   type: "pointer-down",

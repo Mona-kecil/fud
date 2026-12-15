@@ -1,7 +1,7 @@
 import { onMount, untrack } from "svelte";
 import { animate } from "motion";
 
-export function useMedia(query: string, initial = false) {
+function useMedia(query: string, initial = false) {
   let current = $state(initial);
   onMount(() => {
     const media = matchMedia(query);
@@ -53,45 +53,19 @@ export function useWidth() {
       return width;
     },
     observe(element: HTMLElement) {
+      // Both charts change height with width. Write outside the observer's layout pass.
+      let frame: number;
       const observer = new ResizeObserver(([entry]) => {
-        width = Math.round(entry.contentRect.width);
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => (width = Math.round(entry.contentRect.width)));
       });
       observer.observe(element);
       return {
         destroy() {
+          cancelAnimationFrame(frame);
           observer.disconnect();
         },
       };
-    },
-  };
-}
-export function usePreference<T extends string>(
-  key: string,
-  allowed: readonly T[],
-  fallback: T,
-  initial: string | null = null,
-) {
-  let stored = $state(initial);
-  onMount(() => {
-    try {
-      stored = localStorage.getItem(key) ?? initial;
-    } catch {}
-    const changed = (event: StorageEvent) => {
-      if (event.key === key) stored = event.newValue;
-    };
-    window.addEventListener("storage", changed);
-    return () => window.removeEventListener("storage", changed);
-  });
-  return {
-    get current() {
-      return allowed.find((option) => option === stored) ?? fallback;
-    },
-    set(next: T) {
-      stored = next;
-      try {
-        localStorage.setItem(key, next);
-      } catch {}
-      document.cookie = `${key}=${next}; path=/; max-age=31536000; samesite=lax`;
     },
   };
 }

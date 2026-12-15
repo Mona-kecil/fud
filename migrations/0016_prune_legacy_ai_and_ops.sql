@@ -1,0 +1,20 @@
+DROP TRIGGER IF EXISTS home_ask_insert;
+DROP TRIGGER IF EXISTS home_ask_update;
+DROP TRIGGER IF EXISTS home_ask_delete;
+DROP TRIGGER IF EXISTS merchant_new;
+DROP TRIGGER IF EXISTS merchant_protected;
+DROP TRIGGER IF EXISTS merchant_changed;
+DROP TRIGGER IF EXISTS merchant_removed;
+DROP TRIGGER IF EXISTS merchant_access_change;
+DROP TRIGGER IF EXISTS merchant_ready;
+DROP TRIGGER IF EXISTS merchant_enable;
+
+DROP TABLE IF EXISTS chatTurns;
+DROP TABLE IF EXISTS askAccess;
+DROP TABLE IF EXISTS merchantNames;
+DROP TABLE IF EXISTS merchantTypes;
+DROP TABLE IF EXISTS merchantAccess;
+DROP TABLE IF EXISTS receiptAttempts;
+DROP TABLE IF EXISTS aiUsage;
+DROP TABLE IF EXISTS apiMetrics;
+DROP TABLE IF EXISTS backgroundMetrics;

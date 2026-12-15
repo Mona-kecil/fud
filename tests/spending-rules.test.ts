@@ -2,7 +2,6 @@ import { expect, test } from "vitest";
 import { groups, type GroupId } from "../domain/groups";
 import {
   groupsAgainstUsual,
-  isBigPayment,
   monthEnd,
   repeatingPayments,
   shiftMonth,
@@ -273,34 +272,7 @@ test("an empty Payee or one without IDR debits has no average", () => {
   ).toMatchObject({ spentMinor: -100, count: 2, averageDebitMinor: null });
 });
 
-test.each(["debit", "credit"] as const)(
-  "categories cannot override the Owner threshold for %s",
-  (direction) => {
-    const row = { amountMinor: 100, currency: "IDR", direction };
-    for (const group of [null, ...groups.map(({ id }) => id)]) {
-      expect(isBigPayment({ ...row, group })).toBe(false);
-      expect(isBigPayment({ ...row, group, amountMinor: 79_999_999 })).toBe(false);
-      expect(isBigPayment({ ...row, group, amountMinor: 80_000_000 })).toBe(group !== "own");
-      expect(isBigPayment({ ...row, group }, 100)).toBe(group !== "own");
-      expect(isBigPayment({ ...row, group }, 101)).toBe(false);
-    }
-    expect(isBigPayment({ ...row, group: "own", amountMinor: 900_000_000 })).toBe(false);
-    expect(
-      isBigPayment({ ...row, group: "travel", currency: "USD", amountMinor: 900_000_000 }),
-    ).toBe(false);
-  },
-);
-
-test.each([
-  ["Rp 900,000", 90_000_000],
-  ["Rp 1,000,000", 100_000_000],
-] as const)("%s cash withdrawals count as Big", (_, amountMinor) => {
-  expect(isBigPayment({ amountMinor, currency: "IDR", direction: "debit", group: "wallets" })).toBe(
-    true,
-  );
-});
-
-test("Everyday and Big net their refunds, exclude own and foreign amounts, and add up to Spent", () => {
+test("Spent nets refunds and excludes own and foreign amounts at every size", () => {
   const rows = [
     transaction("2026-10-01T00:00:00+07:00", 79_999_999, "Fictional below threshold"),
     transaction("2026-10-01T01:00:00+07:00", 80_000_000, "Fictional threshold"),
@@ -326,31 +298,17 @@ test("Everyday and Big net their refunds, exclude own and foreign amounts, and a
     "2026-10",
     2,
   );
-  expect(summary.everydayMinor).toBe(80_000_119);
-  expect(summary.bigMinor).toBe(0);
   expect(summary.spentMinor).toBe(80_000_119);
-  expect(summary.spentMinor).toBe(summary.everydayMinor + summary.bigMinor);
-  expect(summary.normalMinor).toBeNull();
-  expect(summary.pace.everydayMinor).toEqual([79_999_999, 80_000_119]);
-  expect(summary.pace.normalMinor).toBeNull();
-  expect(summary.transactions.map(({ big }) => big)).toEqual([
-    false,
-    false,
-    false,
-    true,
-    false,
-    false,
-    true,
-    false,
-  ]);
+  expect(summary.spentPace.amounts).toEqual([159_999_999, 80_000_119]);
+  expect(summary.transactions).toHaveLength(8);
   expect(rows).toEqual(original);
 });
 
-test("prior Big Payments leave Pace unchanged while small Education stays Everyday", () => {
-  const everyday = ["07", "08", "09"].map((month, index) =>
+test("Pace includes all payment sizes in the median and current totals", () => {
+  const small = ["07", "08", "09"].map((month, index) =>
     transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 10_000),
   );
-  const big = ["07", "08", "09"].flatMap((month, index) => [
+  const large = ["07", "08", "09"].flatMap((month, index) => [
     transaction(`2026-${month}-01T00:00:00+07:00`, 80_000_000 + index * 10_000_000),
     transaction(`2026-${month}-02T00:00:00+07:00`, 100, "Fictional tuition"),
   ]);
@@ -359,11 +317,11 @@ test("prior Big Payments leave Pace unchanged while small Education stays Everyd
     transaction("2026-10-02T00:00:00+07:00", 500_000_000),
   ];
   const map = new Map<string, GroupId>([["FICTIONAL TUITION", "education"]]);
-  const summary = summarizeMonth([...everyday, ...big, ...current], map, "2026-10", 2);
-  expect(summary.normalMinor).toBe(20_100);
-  expect(summary.pace.normalMinor).toEqual([20_000, ...Array(30).fill(20_100)]);
-  expect(summary.pace.everydayMinor).toEqual([15_000, 15_000]);
+  const summary = summarizeMonth([...small, ...large, ...current], map, "2026-10", 2);
   expect(summary.spentMinor).toBe(500_015_000);
+  expect(summary.spentPace.amounts).toEqual([15_000, 500_015_000]);
+  expect(summary.spentPace.usual).toEqual([90_020_000, ...Array(30).fill(90_020_100)]);
+  expect(summary.usualSpentMinor).toBe(90_020_100);
 });
 
 test("Trends contains twelve calendar months, keeps gaps, and cuts the current Jakarta month through today", () => {
@@ -383,20 +341,14 @@ test("Trends contains twelve calendar months, keeps gaps, and cuts the current J
   expect(trends.months[0]).toEqual({
     month: "2025-11",
     spentMinor: 100,
-    everydayMinor: 100,
-    bigMinor: 0,
     partial: false,
   });
   expect(trends.months[1].spentMinor).toBe(0);
   expect(trends.months.at(-1)).toEqual({
     month: "2026-10",
     spentMinor: 320,
-    everydayMinor: 320,
-    bigMinor: 0,
     partial: true,
   });
-  for (const month of trends.months)
-    expect(month.everydayMinor + month.bigMinor).toBe(month.spentMinor);
   expect(rows).toEqual(original);
 });
 
@@ -467,7 +419,7 @@ test("Trends usual compares the same days of prior months while past bars keep f
   const trends = summarizeTrends(rows, map, "2026-10-09");
   expect(trends.groups[0]).toMatchObject({ group: "food", amountMinor: 276, usualMinor: 180 });
   expect(trends.groups[0].months.slice(-4)).toEqual([1090, 2180, 3270, 276]);
-  expect(trends.groups[0].usualMinor).toBe(summarizeMonth(rows, map, "2026-10", 9).normalMinor);
+  expect(trends.groups[0].usualMinor).toBe(summarizeMonth(rows, map, "2026-10", 9).usualSpentMinor);
   expect(rows).toEqual(original);
 });
 
@@ -487,7 +439,7 @@ test.each([
     const partial = summarizeTrends(rows, payees, `${year}-03-30`);
     expect(partial.groups[0].usualMinor).toBe(200);
     expect(partial.groups[0].usualMinor).toBe(
-      summarizeMonth(rows, payees, `${year}-03`, 30).normalMinor,
+      summarizeMonth(rows, payees, `${year}-03`, 30).usualSpentMinor,
     );
     const complete = summarizeTrends(rows, payees, `${year}-03-31`);
     expect(complete.groups[0].usualMinor).toBe(1100);
@@ -508,7 +460,9 @@ test("Trends on February's last day compares full prior months, including their 
   const complete = summarizeTrends(rows, payees, "2026-02-28");
   expect(complete.groups[0].usualMinor).toBe(220);
   expect(complete.groups[0].months.slice(-4)).toEqual([110, 220, 330, 0]);
-  expect(complete.groups[0].usualMinor).toBe(summarizeMonth(rows, payees, "2026-02").normalMinor);
+  expect(complete.groups[0].usualMinor).toBe(
+    summarizeMonth(rows, payees, "2026-02").usualSpentMinor,
+  );
 });
 
 test("Trends usual includes the last millisecond of the Jakarta cut day and excludes the next day", () => {
@@ -519,7 +473,9 @@ test("Trends usual includes the last millisecond of the Jakarta cut day and excl
   const trends = summarizeTrends(rows, payees, "2026-10-09");
   expect(trends.groups[0].usualMinor).toBe(200);
   expect(trends.groups[0].months.slice(-4)).toEqual([100099, 100199, 100299, 0]);
-  expect(trends.groups[0].usualMinor).toBe(summarizeMonth(rows, payees, "2026-10", 9).normalMinor);
+  expect(trends.groups[0].usualMinor).toBe(
+    summarizeMonth(rows, payees, "2026-10", 9).usualSpentMinor,
+  );
 });
 
 test("Trends counts prior months with Transactions after the cut day even when their same-day Spent is zero", () => {
@@ -529,7 +485,7 @@ test("Trends counts prior months with Transactions after the cut day even when t
   expect(summarizeTrends(rows, payees, "2026-10-09").groups[0].usualMinor).toBe(0);
 });
 
-test("Trends Group Spent stays whole when the threshold changes Everyday history", () => {
+test("Trends uses the same net history as the monthly comparison", () => {
   const rows = ["07", "08", "09"].flatMap((month, index) => [
     transaction(`2026-${month}-01T00:00:00+07:00`, (index + 1) * 100, "Fictional rent"),
     transaction(`2026-${month}-09T23:59:59.999+07:00`, 10, "Fictional rent", {
@@ -542,9 +498,7 @@ test("Trends Group Spent stays whole when the threshold changes Everyday history
     group: "rent",
     usualMinor: 190,
   });
-  expect(summarizeMonth(rows, map, "2026-10", 9).normalMinor).toBe(190);
-  expect(summarizeMonth(rows, map, "2026-10", 9, 100).normalMinor).toBe(-10);
-  expect(summarizeTrends(rows, map, "2026-10-09", undefined, 100).groups[0].usualMinor).toBe(190);
+  expect(summarizeMonth(rows, map, "2026-10", 9).usualSpentMinor).toBe(190);
 });
 
 test.each([0, 1])("Trends usual is null with %i qualifying months", (count) => {
@@ -649,9 +603,9 @@ test("Pace accumulates Jakarta days, excludes own and foreign rows, and falls af
     "2026-10",
     4,
   );
-  expect(summary.pace).toEqual({ everydayMinor: [500, -100, -50, -50], normalMinor: null });
+  expect(summary.spentPace).toEqual({ amounts: [500, -100, -50, -50], usual: null });
   expect(summary.spentMinor).toBe(-50);
-  expect(summary.pace.everydayMinor.at(-1)).toBe(summary.everydayMinor);
+  expect(summary.spentPace.amounts.at(-1)).toBe(summary.spentMinor);
   expect(summary.transactions).toHaveLength(9);
 });
 
@@ -671,9 +625,9 @@ test("normal Pace takes each day's median of counted months, including months wi
     "2026-10",
     2,
   );
-  expect(summary.pace.normalMinor).toEqual([200, ...Array(30).fill(800)]);
-  expect(summary.normalMinor).toBe(800);
-  expect(summary.pace.everydayMinor).toEqual([9999, 9999]);
+  expect(summary.spentPace.usual).toEqual([200, ...Array(30).fill(800)]);
+  expect(summary.usualSpentMinor).toBe(800);
+  expect(summary.spentPace.amounts).toEqual([9999, 9999]);
 
   const withForeignMonth = summarizeMonth(
     [
@@ -685,7 +639,7 @@ test("normal Pace takes each day's median of counted months, including months wi
     "2026-10",
     2,
   );
-  expect(withForeignMonth.pace.normalMinor).toEqual(Array(31).fill(100));
+  expect(withForeignMonth.spentPace.usual).toEqual(Array(31).fill(100));
 });
 
 test("normal Pace nets refunds, excludes own and foreign amounts, and rounds an even median per day", () => {
@@ -707,8 +661,8 @@ test("normal Pace nets refunds, excludes own and foreign amounts, and rounds an 
     "2026-10",
     2,
   );
-  expect(summary.pace.normalMinor).toEqual([251, 201, ...Array(29).fill(1201)]);
-  expect(summary.normalMinor).toBe(201);
+  expect(summary.spentPace.usual).toEqual([251, 201, ...Array(29).fill(1201)]);
+  expect(summary.usualSpentMinor).toBe(201);
 });
 
 test.each([undefined, 28, 31])(
@@ -725,11 +679,11 @@ test.each([undefined, 28, 31])(
       transaction("2026-03-01T00:00:00+07:00", 99999),
     ];
     const summary = summarizeMonth(transactions, payees, "2026-02", throughDay);
-    expect(summary.pace.everydayMinor).toEqual([...Array(27).fill(0), 400]);
-    expect(summary.pace.normalMinor).toEqual([...Array(26).fill(0), 20, 220]);
-    expect(summary.normalMinor).toBe(220);
-    expect(summary.normalMinor).toBe(summary.pace.normalMinor?.at(-1));
-    expect(summarizeMonth(transactions, payees, "2026-02", 27).normalMinor).toBe(20);
+    expect(summary.spentPace.amounts).toEqual([...Array(27).fill(0), 400]);
+    expect(summary.spentPace.usual).toEqual([...Array(26).fill(0), 20, 220]);
+    expect(summary.usualSpentMinor).toBe(220);
+    expect(summary.usualSpentMinor).toBe(summary.spentPace.usual?.at(-1));
+    expect(summarizeMonth(transactions, payees, "2026-02", 27).usualSpentMinor).toBe(20);
   },
 );
 
@@ -747,9 +701,9 @@ test.each([
       return transaction(`${date.toISOString().slice(0, 7)}-01T00:00:00+07:00`, 100 + offset * 100);
     });
     const summary = summarizeMonth(transactions, payees, month, throughDay);
-    expect(summary.pace.everydayMinor).toHaveLength(length);
-    expect(summary.normalMinor).toBe(summary.pace.normalMinor?.[length - 1]);
-    expect(summary.everydayMinor).toBe(summary.pace.everydayMinor[length - 1]);
+    expect(summary.spentPace.amounts).toHaveLength(length);
+    expect(summary.usualSpentMinor).toBe(summary.spentPace.usual?.[length - 1]);
+    expect(summary.spentMinor).toBe(summary.spentPace.amounts[length - 1]);
   },
 );
 
@@ -760,8 +714,8 @@ test("normal Pace is null with fewer than three counted months", () => {
     "2026-10",
     2,
   );
-  expect(summary.pace.normalMinor).toBeNull();
-  expect(summary.normalMinor).toBeNull();
+  expect(summary.spentPace.usual).toBeNull();
+  expect(summary.usualSpentMinor).toBeNull();
 });
 
 test.each([

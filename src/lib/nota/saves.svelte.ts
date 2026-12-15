@@ -1,82 +1,127 @@
-import {
-  emptySheet,
-  payeeKey,
-  sheetReducer,
-  type GroupSave,
-  type RepeatingPaymentEnd,
-} from "../../../app/month";
+import { payeeKey, type GroupSave, type RepeatingPaymentEnd } from "../../../app/month";
 import type { Live } from "../record-types";
 import type { GroupId } from "../../../domain/groups";
 
-type EndSave = RepeatingPaymentEnd & { name: string; request: number };
 export const sameEnd = (a: RepeatingPaymentEnd, b: RepeatingPaymentEnd) =>
   payeeKey(a.counterparty) === payeeKey(b.counterparty) &&
   a.currency === b.currency &&
   a.lastPaidAt === b.lastPaidAt;
-export function createSaves(live: () => Live) {
-  let sheet = $state(emptySheet);
-  let pending = $state<EndSave[]>([]);
-  let errors = $state<EndSave[]>([]);
+
+function createWrites<T extends { counterparty: string }>(
+  same: (a: T, b: T) => boolean,
+  write: (input: T) => Promise<unknown>,
+) {
+  type Attempt = T & { request: number };
+  let pending = $state.raw<Attempt[]>([]);
+  let errors = $state.raw<Attempt[]>([]);
   let request = 0;
   let disposed = false;
-  const dispatch = (action: Parameters<typeof sheetReducer>[1]) => {
-    if (!disposed) sheet = sheetReducer(sheet, action);
-  };
-  function save(
-    payee: { name: string; counterparty: string },
-    group: GroupId | null,
-    advance: boolean,
-  ) {
-    if (sheet.pending.some(({ name }) => name === payee.name)) return;
-    const attempt: GroupSave = { ...payee, group, request: ++request };
-    dispatch({ type: "save", save: attempt, advance });
-    void Promise.resolve()
-      .then(() => live().setPayeeGroup(payee.counterparty, group))
-      .then(
-        () => dispatch({ type: "settled", request: attempt.request, failed: false }),
-        () => dispatch({ type: "settled", request: attempt.request, failed: true }),
-      );
-  }
-  function end(payment: RepeatingPaymentEnd) {
-    if (pending.some((item) => sameEnd(item, payment))) return;
-    const attempt = { ...payment, name: payeeKey(payment.counterparty), request: ++request };
+
+  async function submit(input: T) {
+    if (disposed || pending.some((item) => same(item, input))) return;
+    const attempt = { ...input, request: ++request };
     pending = [...pending, attempt];
-    errors = errors.filter((error) => !sameEnd(error, payment));
-    const settle = () => {
-      if (!disposed) pending = pending.filter((item) => item.request !== attempt.request);
-    };
-    void Promise.resolve()
-      .then(() => {
-        const { counterparty, currency, lastPaidAt } = payment;
-        return live().endRepeatingPayment({ counterparty, currency, lastPaidAt });
-      })
-      .then(settle, () => {
-        settle();
-        if (!disposed) errors = [...errors, attempt];
-      });
+    errors = errors.filter((error) => !same(error, input));
+    try {
+      await write(input);
+    } catch {
+      if (!disposed) errors = [...errors, attempt];
+    } finally {
+      if (!disposed) pending = pending.filter((item) => item !== attempt);
+    }
   }
+
   return {
-    get sheet() {
-      return sheet;
-    },
     get pending() {
       return pending;
     },
     get errors() {
       return errors;
     },
-    get pendingGroups() {
-      return new Map(
-        sheet.pending
-          .filter(({ name, request }) => sheet.latest[name] === request)
-          .map(({ name, group }) => [name, group]),
-      );
-    },
-    dispatch,
-    save,
-    end,
+    submit,
     dispose() {
       disposed = true;
+    },
+  };
+}
+
+export function createSaves(live: () => Live) {
+  let disposed = false;
+  let receipt = $state.raw<(GroupSave & { id: string }) | null>(null);
+  let reversing = $state(false);
+  let failed = $state(false);
+  const corrections = createWrites<GroupSave>(
+    (a, b) => a.name === b.name,
+    async (input) => {
+      const { counterparty, group, transfer } = input;
+      const owner = live();
+      const id = transfer
+        ? await owner.setPayeeGroup(counterparty, group, true)
+        : await owner.setPayeeGroup(counterparty, group);
+      if (disposed || live() !== owner) return;
+      failed = false;
+      receipt = typeof id === "string" && owner.undoCorrection ? { ...input, id } : null;
+    },
+  );
+  const endings = createWrites<RepeatingPaymentEnd>(
+    sameEnd,
+    ({ counterparty, currency, lastPaidAt }) =>
+      live().endRepeatingPayment({ counterparty, currency, lastPaidAt }),
+  );
+  return {
+    corrections,
+    endings,
+    get pendingGroups() {
+      return new Map(corrections.pending.map(({ name, group }) => [name, group]));
+    },
+    undo: {
+      get receipt() {
+        return receipt;
+      },
+      get pending() {
+        return reversing;
+      },
+      get failed() {
+        return failed;
+      },
+      dismiss() {
+        if (!reversing) receipt = null;
+      },
+      async submit() {
+        const current = receipt;
+        const undo = live().undoCorrection;
+        if (
+          !current ||
+          !undo ||
+          reversing ||
+          disposed ||
+          corrections.pending.some((item) => item.name === current.name)
+        )
+          return;
+        reversing = true;
+        failed = false;
+        try {
+          await undo(current.id);
+          if (!disposed && current === receipt) receipt = null;
+        } catch {
+          if (!disposed && current === receipt) failed = true;
+        } finally {
+          if (!disposed) reversing = false;
+        }
+      },
+    },
+    save(
+      { name, counterparty }: Pick<GroupSave, "name" | "counterparty">,
+      group: GroupId | null,
+      transfer?: true,
+    ) {
+      if (reversing && receipt?.name === name) return;
+      void corrections.submit({ name, counterparty, group, ...(transfer ? { transfer } : {}) });
+    },
+    dispose() {
+      disposed = true;
+      corrections.dispose();
+      endings.dispose();
     },
   };
 }

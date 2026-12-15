@@ -1,11 +1,28 @@
+import { readCategories } from "./category-book";
+import { defaultPolicy, spendingPolicy, type SpendingPolicy } from "../domain/spendingPolicy";
+import { generalSubject } from "../domain/gmail";
+import { HttpError } from "./errors";
+import { readPolicy } from "./spending-policy";
 import type { D1Database } from "@cloudflare/workers-types";
+import {
+  compareSpending,
+  comparisonWindow,
+  spendingSummary,
+  shiftDate,
+} from "../domain/spendingSummary";
 import { evaluateAlert } from "../domain/alertRules";
+import { buildPeriodReport, periodWindow, type ExportPeriod } from "../domain/export";
 import type { EmailPayload } from "../domain/emailPayload";
 import { grabBookingCode, grabTrip, type GrabTrip } from "../domain/grab";
-import { suggestGroup } from "../domain/groupSuggestion";
+import {
+  createGroupSuggester,
+  resolveCategories,
+  type CategoryHints,
+} from "../domain/groupSuggestion";
 import type { GroupId } from "../domain/groups";
 import type { InboundEmail, ParseStatus, Transaction } from "../domain/model";
 import { parseEmail, type ParsedGrabReceipt } from "../domain/parsers";
+import { monthOverview, type MonthPeriod } from "../domain/monthOverview";
 import { payeeKey } from "../domain/payee";
 import { GroupChanges } from "./group-changes";
 import {
@@ -15,25 +32,32 @@ import {
   type PreferencesInput,
 } from "../domain/preferences";
 import {
-  groupsAgainstUsual,
   jakartaDate,
   monthEnd,
   monthStart,
-  repeatingPayments,
   shiftMonth,
-  summarizeMonth,
   summarizePayee,
   summarizeTrends,
 } from "../domain/spendingRules";
 
-type TransactionRow = Omit<Transaction, "reference"> & { reference: string | null };
+type RecordContext = {
+  payees: Map<string, GroupId>;
+  hints: CategoryHints;
+  earliestMonth: string | null;
+  rules: SpendingPolicy;
+};
+type TransactionRow = Omit<Transaction, "reference" | "bankTransfer" | "incoming"> & {
+  reference: string | null;
+  bankTransfer: number;
+  incoming: number;
+};
 type EmailRow = Omit<InboundEmail, "parse"> & { parse: string };
 type PayeeRow = { name: string; group: GroupId };
 type RepeatingEnd = { name: string; currency: string; lastPaidAt: number };
 export type PushSubscription = { endpoint: string; p256dh: string; auth: string };
 
 const transactionFields =
-  "_id, _creationTime, emailId, amountMinor, currency, direction, counterparty, occurredAt, parserId, reference";
+  "_id, _creationTime, emailId, amountMinor, currency, direction, counterparty, occurredAt, parserId, reference, bankTransfer, incoming";
 const emailFields = '_id, _creationTime, gmailMessageId, "from", subject, receivedAt, parse';
 
 function parseStatus(json: string): ParseStatus {
@@ -66,22 +90,22 @@ export class Ledger {
 
   async alert(now: number) {
     const month = jakartaDate(now).slice(0, 7);
-    const [transactions, payees, preferences] = await Promise.all([
+    const [{ rules }, transactions, { payees, hints }] = await Promise.all([
+      readPolicy(this.db, this.userId),
       this.transactions(monthStart(shiftMonth(month, -6)), monthEnd(month)),
-      this.payees(),
-      this.preferences(),
+      this.categories(),
     ]);
-    return evaluateAlert(transactions, payees, now, preferences.bigThresholdMinor);
+    return evaluateAlert(transactions, payees, now, rules, hints);
   }
 
   async preferences(): Promise<OwnerPreferences> {
     const row = await this.db
-      .prepare("SELECT bigThresholdMinor, groups FROM ownerPreferences WHERE userId = ?")
+      .prepare("SELECT groups FROM ownerPreferences WHERE userId = ?")
       .bind(this.userId)
-      .first<{ bigThresholdMinor: number; groups: string }>();
+      .first<{ groups: string }>();
     if (row === null) return { ...defaultPreferences, groups: [...defaultPreferences.groups] };
     const groups: unknown = JSON.parse(row.groups);
-    const input = readPreferencesInput({ bigThresholdMinor: row.bigThresholdMinor, groups });
+    const input = readPreferencesInput({ groups });
     if (input === null) throw new Error("Invalid stored preferences.");
     return { ...input, onboarded: true };
   }
@@ -89,9 +113,9 @@ export class Ledger {
   async savePreferences(input: PreferencesInput): Promise<OwnerPreferences> {
     await this.db
       .prepare(
-        "INSERT INTO ownerPreferences (userId, bigThresholdMinor, groups) VALUES (?, ?, ?) ON CONFLICT (userId) DO UPDATE SET bigThresholdMinor = excluded.bigThresholdMinor, groups = excluded.groups",
+        "INSERT INTO ownerPreferences (userId, groups) VALUES (?, ?) ON CONFLICT (userId) DO UPDATE SET groups = excluded.groups",
       )
-      .bind(this.userId, input.bigThresholdMinor, JSON.stringify(input.groups))
+      .bind(this.userId, JSON.stringify(input.groups))
       .run();
     return { ...input, onboarded: true };
   }
@@ -110,12 +134,15 @@ export class Ledger {
             )
             .bind(this.userId, from ?? 0, through ?? 8.64e15);
     const { results } = await statement.all<TransactionRow>();
-    return results.map(({ reference, ...transaction }): Transaction =>
-      reference === null ? transaction : { ...transaction, reference },
-    );
+    return results.map(({ reference, bankTransfer, incoming, ...transaction }): Transaction => ({
+      ...transaction,
+      ...(reference === null ? {} : { reference }),
+      ...(incoming === 1 ? { incoming: true } : {}),
+      ...(bankTransfer === 1 ? { bankTransfer: true } : {}),
+    }));
   }
 
-  private async payees() {
+  async payees() {
     const { results } = await this.db
       .prepare('SELECT name, "group" FROM payees WHERE userId = ?')
       .bind(this.userId)
@@ -123,17 +150,27 @@ export class Ledger {
     return new Map(results.map(({ name, group }) => [name, group]));
   }
 
-  private async earliestMonth() {
-    const row = await this.db
-      .prepare("SELECT occurredAt FROM transactions WHERE userId = ? ORDER BY occurredAt LIMIT 1")
-      .bind(this.userId)
-      .first<{ occurredAt: number }>();
-    return row === null ? null : jakartaDate(row.occurredAt).slice(0, 7);
+  categories() {
+    return readCategories(this.db, this.userId);
   }
 
-  private async withGrabTrips<
-    T extends { counterparty: string; amountMinor: number; currency: string },
-  >(transactions: T[]): Promise<(T & { trip?: GrabTrip })[]> {
+  private async historyContext() {
+    const row = await this.db
+      .prepare(
+        `SELECT (SELECT MIN(occurredAt) FROM transactions WHERE userId = ?1) AS occurredAt,
+      (SELECT rules FROM ownerSpendingRules WHERE userId = ?1 ORDER BY revision DESC LIMIT 1) AS rules`,
+      )
+      .bind(this.userId)
+      .first<{ occurredAt: number | null; rules: string | null }>();
+    return {
+      earliestMonth: row?.occurredAt == null ? null : jakartaDate(row.occurredAt).slice(0, 7),
+      rules: row?.rules ? spendingPolicy.parse(JSON.parse(row.rules)) : defaultPolicy,
+    };
+  }
+
+  async withGrabTrips<T extends { counterparty: string; amountMinor: number; currency: string }>(
+    transactions: T[],
+  ): Promise<(T & { trip?: GrabTrip })[]> {
     const codes = [
       ...new Set(
         transactions.flatMap(({ counterparty }) => {
@@ -164,89 +201,223 @@ export class Ledger {
     });
   }
 
-  async month({ month, throughDay }: { month: string; throughDay?: number }) {
-    const [transactions, payees, ends, earliestMonth, preferences] = await Promise.all([
-      this.transactions(monthStart(shiftMonth(month, -6)), monthEnd(month)),
-      this.payees(),
-      this.db
-        .prepare("SELECT name, currency, lastPaidAt FROM repeatingPaymentEnds WHERE userId = ?")
-        .bind(this.userId)
-        .all<RepeatingEnd>(),
-      this.earliestMonth(),
-      this.preferences(),
+  private async recordContext(): Promise<RecordContext> {
+    const [{ payees, hints }, history] = await Promise.all([
+      this.categories(),
+      this.historyContext(),
     ]);
-    const summary = summarizeMonth(
-      transactions,
-      payees,
-      month,
-      throughDay,
-      preferences.bigThresholdMinor,
+    return { payees, hints, ...history };
+  }
+
+  private async repeatingEnds() {
+    const { results } = await this.db
+      .prepare("SELECT name, currency, lastPaidAt FROM repeatingPaymentEnds WHERE userId = ?")
+      .bind(this.userId)
+      .all<RepeatingEnd>();
+    return new Map(
+      results.map(({ name, currency, lastPaidAt }) => [
+        JSON.stringify([name, currency]),
+        lastPaidAt,
+      ]),
     );
-    const ungrouped = new Set(
-      summary.transactions
-        .filter(({ group }) => group === null)
-        .map(({ counterparty }) => payeeKey(counterparty)),
-    );
+  }
+
+  private async monthData(
+    period: MonthPeriod,
+    transactions: Transaction[],
+    ends: Map<string, number>,
+    { earliestMonth, rules }: RecordContext,
+    categories: ReturnType<typeof resolveCategories>,
+  ) {
+    const data = monthOverview(transactions, period, categories, ends);
     return {
-      ...summary,
-      against: groupsAgainstUsual(transactions, payees, month, throughDay),
-      transactions: await this.withGrabTrips(summary.transactions),
-      suggestions: [...ungrouped].flatMap((name) => {
-        const group = suggestGroup(name, payees);
-        return group === null ? [] : [{ name, group }];
-      }),
-      repeating: repeatingPayments(
-        transactions,
-        payees,
-        monthEnd(month, throughDay),
-        new Map(
-          ends.results.map(({ name, currency, lastPaidAt }) => [
-            JSON.stringify([name, currency]),
-            lastPaidAt,
-          ]),
-        ),
-      ),
+      ...data,
+      rules,
       earliestMonth,
+      transactions: await this.withGrabTrips(data.transactions),
     };
   }
 
-  async trends(today: string) {
+  private monthRows({ month, throughDay }: MonthPeriod) {
+    return this.transactions(monthStart(shiftMonth(month, -6)), monthEnd(month, throughDay));
+  }
+
+  private trendRows(today: string) {
     const month = today.slice(0, 7);
-    const [transactions, payees, earliestMonth, preferences] = await Promise.all([
-      this.transactions(
-        monthStart(shiftMonth(month, -11)),
-        monthEnd(month, Number(today.slice(8, 10))),
-      ),
-      this.payees(),
-      this.earliestMonth(),
-      this.preferences(),
-    ]);
-    return summarizeTrends(
-      transactions,
-      payees,
-      today,
-      earliestMonth,
-      preferences.bigThresholdMinor,
+    return this.transactions(
+      monthStart(shiftMonth(month, -11)),
+      monthEnd(month, Number(today.slice(8))),
     );
   }
 
-  async payee(name: string, today: string) {
-    const [transactions, payees, preferences] = await Promise.all([
-      this.transactions(undefined, undefined, name),
-      this.payees(),
-      this.preferences(),
+  async month(period: MonthPeriod) {
+    const [rows, ends, context] = await Promise.all([
+      this.monthRows(period),
+      this.repeatingEnds(),
+      this.recordContext(),
     ]);
-    const summary = summarizePayee(
-      transactions,
-      payees.get(name) ?? null,
-      today,
-      preferences.bigThresholdMinor,
+    return this.monthData(
+      period,
+      rows,
+      ends,
+      context,
+      resolveCategories(rows, context.payees, context.hints),
     );
+  }
+
+  async payeeMap() {
+    return (await this.categories()).payees;
+  }
+
+  async exportReport({ period, anchorDate }: { period: ExportPeriod; anchorDate: string }) {
+    const window = periodWindow(period, anchorDate);
+    const historyFrom =
+      period === "monthly" ? monthStart(shiftMonth(anchorDate.slice(0, 7), -6)) : window.fromMs;
+    const [rows, context] = await Promise.all([
+      this.transactions(historyFrom, window.beforeMs),
+      this.recordContext(),
+    ]);
+    return buildPeriodReport(
+      rows,
+      resolveCategories(rows, context.payees, context.hints).effective,
+      {
+        period,
+        anchorDate,
+        rules: context.rules,
+      },
+    );
+  }
+
+  async trends(today: string) {
+    const [rows, { payees, hints, earliestMonth }] = await Promise.all([
+      this.trendRows(today),
+      this.recordContext(),
+    ]);
+    return summarizeTrends(
+      rows,
+      resolveCategories(rows, payees, hints).effective,
+      today,
+      earliestMonth,
+    );
+  }
+
+  async dashboard(month: string, today: string) {
+    const current = today.slice(0, 7);
+    const throughDay = month === current ? Number(today.slice(8)) : undefined;
+    const period = { month, throughDay };
+    const history = this.trendRows(today);
+    // Trends already contains the seven months required for recent Month views.
+    // For distant views read the requested range without loading the intervening years.
+    const start = monthStart(shiftMonth(month, -6));
+    const end = monthEnd(month, throughDay);
+    const covered = month <= current && start >= monthStart(shiftMonth(current, -11));
+    const [preferences, context, ends, receipts, rows, selected] = await Promise.all([
+      this.preferences(),
+      this.recordContext(),
+      this.repeatingEnds(),
+      this.db
+        .prepare(
+          `SELECT MAX(receivedAt) AS latestEmailAt,
+        COUNT(*) FILTER (WHERE failed) AS unreadReceipts,
+        COUNT(*) FILTER (WHERE failed AND receivedAt >= ?2 AND receivedAt < ?3) AS failedToday
+        FROM (SELECT e.receivedAt, json_extract(e.parse, '$.status') = 'failed'
+          AND e.mailbox = c.emailAddress AND e.receivedAt >= c.consentFrom AS failed
+          FROM inboundEmails e LEFT JOIN gmailConnections c ON c.userId = e.userId
+          WHERE e.userId = ?1 ORDER BY e.receivedAt DESC LIMIT 50)`,
+        )
+        .bind(
+          this.userId,
+          Date.parse(today + "T00:00:00+07:00"),
+          monthEnd(current, Number(today.slice(8))),
+        )
+        .first<{ latestEmailAt: number | null; unreadReceipts: number; failedToday: number }>(),
+      history,
+      covered ? undefined : this.monthRows(period),
+    ]);
+    const { payees, hints, earliestMonth } = context;
+    const monthRows =
+      selected ?? rows.filter(({ occurredAt }) => occurredAt >= start && occurredAt < end);
+    const categories = resolveCategories(selected ? [...rows, ...selected] : rows, payees, hints);
+    return {
+      data: await this.monthData(period, monthRows, ends, context, categories),
+      trends: summarizeTrends(rows, categories.effective, today, earliestMonth),
+      latestEmailAt: receipts?.latestEmailAt ?? null,
+      unreadReceipts: receipts?.unreadReceipts ?? 0,
+      failedToday: receipts?.failedToday ?? 0,
+      preferences,
+    };
+  }
+
+  private async spendingRows(from: string, before: string) {
+    const [rows, { payees, hints }] = await Promise.all([
+      this.transactions(
+        Date.parse(from + "T00:00:00+07:00"),
+        Date.parse(before + "T00:00:00+07:00"),
+      ),
+      this.categories(),
+    ]);
+    const { effective } = resolveCategories(rows, payees, hints);
+    return rows.map((row) => ({
+      ...row,
+      group: effective.get(payeeKey(row.counterparty)) ?? null,
+    }));
+  }
+
+  async history(today: string) {
+    const rows = await this.spendingRows(today.slice(0, 7) + "-01", shiftDate(today, 1));
+    return this.withGrabTrips(
+      rows
+        .reverse()
+        .map(
+          ({
+            _id,
+            _creationTime,
+            counterparty,
+            occurredAt,
+            amountMinor,
+            currency,
+            direction,
+            group,
+            incoming,
+            bankTransfer,
+          }) => ({
+            _id,
+            _creationTime,
+            counterparty,
+            occurredAt,
+            amountMinor,
+            currency,
+            direction,
+            group,
+            incoming,
+            bankTransfer,
+          }),
+        ),
+    );
+  }
+
+  async spending(from: string, before: string) {
+    return { from, before, ...spendingSummary(await this.spendingRows(from, before)) };
+  }
+
+  async compare(through: string, days: number) {
+    const { previousFrom, before } = comparisonWindow(through, days);
+    return compareSpending(await this.spendingRows(previousFrom, before), through, days);
+  }
+
+  async payee(name: string, today: string) {
+    const [transactions, { payees, hints }] = await Promise.all([
+      this.transactions(undefined, undefined, name),
+      this.categories(),
+    ]);
+    const decision = payees.has(name) ? null : createGroupSuggester(payees, hints)(name);
+    const summary = summarizePayee(transactions, payees.get(name) ?? null, today);
     return {
       ...summary,
       name,
       counterparty: summary.transactions[0]?.counterparty ?? name,
-      suggestedGroup: suggestGroup(name, payees),
+      suggestedGroup: decision?.group ?? null,
+      ...(decision?.automatic ? { automaticGroup: decision.group } : {}),
       transactions: await this.withGrabTrips(summary.transactions),
     };
   }
@@ -261,16 +432,6 @@ export class Ledger {
     return results.map(({ parse, ...email }) => ({ ...email, parse: parseStatus(parse) }));
   }
 
-  async latestReceivedAt() {
-    const row = await this.db
-      .prepare(
-        "SELECT receivedAt FROM inboundEmails WHERE userId = ? ORDER BY receivedAt DESC LIMIT 1",
-      )
-      .bind(this.userId)
-      .first<{ receivedAt: number }>();
-    return row?.receivedAt ?? null;
-  }
-
   async isParsed(gmailMessageId: string, mailbox: string): Promise<boolean> {
     const row = await this.db
       .prepare(
@@ -281,7 +442,15 @@ export class Ledger {
     return row !== null;
   }
 
-  async setPayeeGroup({ counterparty, group }: { counterparty: string; group: GroupId | null }) {
+  async setPayeeGroup({
+    counterparty,
+    group,
+    onlyUnassigned,
+  }: {
+    counterparty: string;
+    group: GroupId | null;
+    onlyUnassigned?: boolean;
+  }) {
     const name = payeeKey(counterparty);
     const changes = new GroupChanges(this.db, this.userId);
     const version = await changes.version();
@@ -289,11 +458,14 @@ export class Ledger {
       .prepare('SELECT "group" FROM payees WHERE userId = ? AND name = ?')
       .bind(this.userId, name)
       .first<{ group: GroupId }>();
-    if ((current?.group ?? null) === group) return;
+    if ((current?.group ?? null) === group) return null;
+    if (onlyUnassigned && current)
+      throw new HttpError(409, "This Payee has already been corrected.");
     const batch = await changes.prepare(version, [
       { payeeKey: name, from: current?.group ?? null, to: group },
     ]);
     await changes.apply(batch.id);
+    return batch.id;
   }
 
   async endRepeatingPayment({
@@ -330,6 +502,9 @@ export class Ledger {
         return { inserted: false, newTransaction: false };
     }
     const parsed = parseEmail(email);
+    const general = generalSubject(email.subject);
+    // A candidate from the broader search may be unrelated. Keep no record of a non-match.
+    if (general && parsed.status !== "parsed") return { inserted: false, newTransaction: false };
     const emailId = crypto.randomUUID();
     const itemId = crypto.randomUUID();
     const now = Date.now();
@@ -354,7 +529,7 @@ export class Ledger {
           now,
           email.gmailMessageId,
           email.from,
-          email.subject,
+          general ? "Transaction receipt" : email.subject,
           email.receivedAt,
           this.userId,
           connectionId,
@@ -365,7 +540,7 @@ export class Ledger {
       statements.push(
         this.db
           .prepare(
-            `INSERT INTO transactions (userId, _id, _creationTime, emailId, amountMinor, currency, direction, counterparty, payeeKey, occurredAt, parserId, reference) SELECT userId, ?, ?, _id, ?, ?, ?, ?, ?, ?, ?, ? FROM inboundEmails WHERE ${pending} ON CONFLICT (userId, reference) DO NOTHING RETURNING _id`,
+            `INSERT INTO transactions (userId, _id, _creationTime, emailId, amountMinor, currency, direction, counterparty, payeeKey, occurredAt, parserId, reference, bankTransfer, receivedMoney) SELECT userId, ?, ?, _id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM inboundEmails WHERE ${pending} ON CONFLICT (userId, reference) DO NOTHING RETURNING _id`,
           )
           .bind(
             itemId,
@@ -378,6 +553,8 @@ export class Ledger {
             tx.occurredAt,
             parsed.parserId,
             tx.reference ?? null,
+            Number(tx.bankTransfer === true),
+            Number(tx.incoming === true),
             ...pendingArgs,
           ),
       );

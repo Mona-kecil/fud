@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { applyMigrations } from "../scripts/local-schema.mjs";
+import { bcaLayouts } from "./fixtures/bca-layouts";
 import { createECDH, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
@@ -86,20 +88,7 @@ beforeAll(async () => {
     },
   });
   db = await runtime.getD1Database("DB");
-  for (const file of [
-    "0001.sql",
-    "0002_preferences.sql",
-    "0003_push_ownership.sql",
-    "0004_ai_access.sql",
-  ]) {
-    const migration = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
-    await db.batch(
-      migration
-        .split(";")
-        .filter((sql) => sql.trim())
-        .map((sql) => db.prepare(sql)),
-    );
-  }
+  await applyMigrations(db);
 }, 30_000);
 
 afterAll(async () => {
@@ -116,6 +105,7 @@ beforeEach(async () => {
       "inboundEmails",
       "payees",
       "ownerPreferences",
+      "ownerSpendingRules",
       "repeatingPaymentEnds",
       "pushSubscriptions",
       "monthAlerts",
@@ -237,6 +227,8 @@ test("concurrent Gmail duplicates and reference copies cannot create orphan rows
 
 test("disconnect and mailbox changes stop stale ingestion while failed metadata can retry without bodies", async () => {
   const ledger = new Ledger(db, "alice");
+  const today = jakartaDate(bcaQrisEmail.receivedAt);
+  const receiptCounts = () => ledger.dashboard(today.slice(0, 7), today);
   const broken = { ...bcaQrisEmail, html: bcaQrisEmail.html.replace("Successful", "Pending") };
   expect(await ledger.receive(broken, "alice-connection")).toEqual({
     inserted: true,
@@ -244,6 +236,7 @@ test("disconnect and mailbox changes stop stale ingestion while failed metadata 
   });
   expect(await ledger.isParsed(bcaQrisEmail.gmailMessageId, "alice@gmail.example.com")).toBe(false);
   expect((await ledger.recentEmails())[0].parse).toEqual({ status: "unrecognized" });
+  expect(await receiptCounts()).toMatchObject({ unreadReceipts: 0, failedToday: 0 });
   await ledger.receive(
     {
       ...bcaQrisEmail,
@@ -255,6 +248,12 @@ test("disconnect and mailbox changes stop stale ingestion while failed metadata 
     status: "failed",
     reason: "Receipt could not be parsed.",
   });
+  expect(await receiptCounts()).toMatchObject({ unreadReceipts: 1, failedToday: 1 });
+  const tomorrow = jakartaDate(bcaQrisEmail.receivedAt + 86400000);
+  expect(await ledger.dashboard(tomorrow.slice(0, 7), tomorrow)).toMatchObject({
+    unreadReceipts: 1,
+    failedToday: 0,
+  });
   expect(await ledger.receive(bcaQrisEmail, "alice-connection")).toEqual({
     inserted: false,
     newTransaction: true,
@@ -262,6 +261,7 @@ test("disconnect and mailbox changes stop stale ingestion while failed metadata 
   expect(
     (await ledger.payee(payeeKey(bcaQrisTransaction.counterparty), "2026-10-09")).transactions[0],
   ).toMatchObject(bcaQrisTransaction);
+  expect(await receiptCounts()).toMatchObject({ unreadReceipts: 0, failedToday: 0 });
   await connect("alice", "next-connection", "another@gmail.example.com");
   expect(await ledger.receive(klikbcaPurchaseEmail, "alice-connection")).toEqual({
     inserted: false,
@@ -287,7 +287,9 @@ test("disconnect and mailbox changes stop stale ingestion while failed metadata 
     ),
   ).toEqual({ inserted: false, newTransaction: false });
   expect(await ledger.recentEmails()).toHaveLength(3);
-  expect(await ledger.latestReceivedAt()).toBe(klikbcaPurchaseEmail.receivedAt);
+  expect((await ledger.dashboard("2026-10", "2026-10-09")).latestEmailAt).toBe(
+    klikbcaPurchaseEmail.receivedAt,
+  );
 
   await connect("alice", "live-connection");
   const retry = { ...klikbcaPurchaseEmail, gmailMessageId: "in-flight" };
@@ -338,8 +340,12 @@ test("month, trends, payee, Groups and repeating ends keep Jakarta cutoffs and p
   const month = await ledger.month({ month: "2026-10", throughDay: 9 });
   expect(month.earliestMonth).toBe("2024-01");
   expect(month.spentMinor).toBe(1725);
-  expect(month.normalMinor).toBe(1350);
-  expect(month.against).toContainEqual({ group: "food", amountMinor: 650, usualMinor: 350 });
+  expect(month.usualSpentMinor).toBe(1350);
+  expect(month.against).toContainEqual({ group: "food", amountMinor: 725, usualMinor: 350 });
+  expect(await ledger.payee("LANTERN CAFE", "2026-10-09")).toMatchObject({
+    group: null,
+    automaticGroup: "food",
+  });
   expect(month.suggestions).toContainEqual({ name: "LANTERN CAFE", group: "food" });
   expect(month.repeating).toContainEqual(
     expect.objectContaining({ name: "FICTIONAL RENT", amountMinor: 1000 }),
@@ -617,12 +623,12 @@ test("monthly push outboxes survive Cron, claim once, and prune only their user'
   await alice.subscribe(subscription);
   await push("maybe-no-vapid");
   expect(await db.prepare("SELECT COUNT(*) AS count FROM monthAlerts").first("count")).toBe(0);
-  await alice.savePreferences({ bigThresholdMinor: 65_000_000, groups: ["rent"] });
+  await alice.savePreferences({ groups: ["rent"] });
   await Promise.all([push("maybe"), push("maybe", "bob")]);
-  expect(await db.prepare("SELECT userId FROM monthAlerts").all()).toMatchObject({
-    results: [{ userId: "bob" }],
+  expect(await db.prepare("SELECT userId FROM monthAlerts ORDER BY userId").all()).toMatchObject({
+    results: [{ userId: "alice" }, { userId: "bob" }],
   });
-  await alice.savePreferences({ bigThresholdMinor: 80_000_000, groups: ["rent"] });
+  await alice.savePreferences({ groups: ["rent"] });
   await Promise.all([push("maybe"), push("maybe")]);
   const outboxes = await db
     .prepare("SELECT userId, month, payload FROM monthAlerts ORDER BY userId")
@@ -631,7 +637,7 @@ test("monthly push outboxes survive Cron, claim once, and prune only their user'
   expect(outboxes.results[0]).toMatchObject({
     userId: "alice",
     month,
-    payload: expect.stringContaining("Far above usual"),
+    payload: expect.stringContaining("Pengeluaran jauh di atas kebiasaan"),
   });
   await push("resume");
   await expect
@@ -673,4 +679,76 @@ test("monthly push outboxes survive Cron, claim once, and prune only their user'
       .bind("alice", subscription.endpoint)
       .first("count"),
   ).toBe(1);
+});
+
+test("dashboard reuses current history and scopes older months and automatic categories to each Owner", async () => {
+  const today = "2026-10-09";
+  const rows = [
+    transaction("Kopi South", 125, "2024-01-01T12:00:00+07:00"),
+    transaction("Kopi South", 350, "2026-05-31T23:59:59+07:00"),
+    transaction("Kopi South", 500, "2026-10-09T23:59:59+07:00"),
+    transaction("Kopi South", 999, "2026-10-10T00:00:00+07:00"),
+  ];
+  await seed("alice", rows);
+  await seed("bob", rows);
+  const other = new Ledger(db, "bob");
+  await other.setPayeeGroup({ counterparty: "Kopi South", group: "own" });
+  const queries: string[] = [];
+  const counted = new Proxy(db, {
+    get(target, property) {
+      if (property === "prepare")
+        return (sql: string) => {
+          queries.push(sql);
+          return target.prepare(sql);
+        };
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const ledger = new Ledger(counted, "alice");
+  const current = await ledger.dashboard("2026-10", today);
+  expect(queries).toHaveLength(6);
+  expect(current.data.spentMinor).toBe(500);
+  expect(current.data.transactions[0].group).toBe("food");
+  expect(current.trends.months.at(-1)?.spentMinor).toBe(500);
+  expect(current.latestEmailAt).toBe(0);
+  expect(current.unreadReceipts).toBe(0);
+  expect(current).not.toHaveProperty("emails");
+  expect(JSON.stringify(current)).not.toContain("Internet Transaction Journal");
+  expect((await other.dashboard("2026-10", today)).data.spentMinor).toBe(0);
+  for (const month of ["2026-05", "2024-01"]) {
+    const dashboard = await ledger.dashboard(month, today);
+    expect(dashboard.data).toEqual(await ledger.month({ month }));
+    expect(dashboard.trends).toEqual(current.trends);
+  }
+  await ledger.setPayeeGroup({ counterparty: "Kopi South", group: "shopping" });
+  const edited = await ledger.dashboard("2026-10", today);
+  expect(edited.data.transactions[0].group).toBe("shopping");
+  expect(edited.data.suggestions).toEqual([]);
+  expect(edited.data.spentMinor).toBe(current.data.spentMinor);
+});
+
+test("BCA imports persist explicit transfer evidence and keep the full amount until the Owner confirms", async () => {
+  const ledger = new Ledger(db, "alice");
+  const { email, transaction } = bcaLayouts.find((row) => row.name === "bca-en-bank-transfer-1")!;
+  const month = jakartaDate(transaction!.occurredAt).slice(0, 7);
+  const read = async () => (await ledger.dashboard(month, month + "-15")).data;
+  expect(await ledger.receive(email, "stale-connection")).toMatchObject({ newTransaction: false });
+  expect(await ledger.receive(email, "alice-connection")).toMatchObject({ newTransaction: true });
+  expect(await read()).toMatchObject({
+    spentMinor: transaction!.amountMinor,
+    transactions: [{ bankTransfer: true, group: null }],
+  });
+  await ledger.setPayeeGroup({
+    counterparty: transaction!.counterparty,
+    group: "own",
+    onlyUnassigned: true,
+  });
+  expect(await read()).toMatchObject({
+    spentMinor: 0,
+    transactions: [{ bankTransfer: true, group: "own" }],
+  });
+  expect((await new Ledger(db, "bob").dashboard(month, month + "-15")).data.transactions).toEqual(
+    [],
+  );
 });

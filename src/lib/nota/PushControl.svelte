@@ -149,8 +149,8 @@
   {/if}
 
   <p>
-    Fud memberi tahu saat pengeluaran harian jauh di atas kebiasaan. Izin berlaku untuk perangkat
-    ini.
+    Fud memberi tahu saat total pengeluaran bulan ini jauh di atas kebiasaan. Izin berlaku untuk
+    perangkat ini.
   </p>
 
   {#if error}

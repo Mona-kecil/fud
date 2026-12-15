@@ -4,6 +4,7 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-07-30",
   "compatibility_flags": ["nodejs_compat"],
+  "ai": { "binding": "AI" },
   "d1_databases": [
     {
       "binding": "DB",
@@ -36,6 +37,39 @@
     "logs": { "invocation_logs": false },
   },
   "env": {
+    "staging": {
+      "name": "fud-api-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "APP_ORIGIN": "https://preview.fud.monosodiums.com",
+        "WORKOS_CLIENT_ID": "client_01JWWYFB0RXXWF6RMRRXTP0VTT",
+        "WORKOS_ISSUER": "https://api.workos.com/user_management/client_01JWWYFB0RXXWF6RMRRXTP0VTT",
+        "GMAIL_REDIRECT_URI": "https://preview.fud.monosodiums.com/api/fud/gmail/callback",
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "fud-staging",
+          "database_id": "371f8e24-394e-464c-9d3c-741d2f7d1dad",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "ai": { "binding": "AI" },
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "fud-jobs-staging" }],
+        "consumers": [
+          {
+            "queue": "fud-jobs-staging",
+            "max_batch_size": 1,
+            "max_batch_timeout": 5,
+            "max_retries": 3,
+            "retry_delay": 60,
+          },
+        ],
+      },
+      "triggers": { "crons": [] },
+    },
     "production": {
       "name": "fud-api",
       "vars": {
@@ -53,6 +87,7 @@
           "migrations_dir": "migrations",
         },
       ],
+      "ai": { "binding": "AI" },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "fud-jobs" }],
         "consumers": [

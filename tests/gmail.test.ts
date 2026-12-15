@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { readFile } from "node:fs/promises";
+import { applyMigrations } from "../scripts/local-schema.mjs";
+import { walletReceipt, incomingReceipt } from "./fixtures/receipt";
 import { createHash } from "node:crypto";
 import { build } from "esbuild";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -25,6 +26,7 @@ let messages: Record<
     from: string;
     subject: string;
     receivedAt?: number;
+    authentication?: string;
     labels?: string[];
     size?: number;
     html?: string;
@@ -140,6 +142,9 @@ beforeAll(async () => {
         headers: [
           { name: "From", value: message.from },
           { name: "Subject", value: message.subject },
+          ...(message.authentication
+            ? [{ name: "Authentication-Results", value: message.authentication }]
+            : []),
         ],
         parts: [
           {
@@ -171,7 +176,7 @@ beforeAll(async () => {
       }
       return json({
         id,
-        internalDate: String(message.receivedAt ?? Date.now() - 1000),
+        internalDate: String((message.receivedAt ??= Date.now() - 1000)),
         sizeEstimate: message.size ?? 12_000,
         ...(message.labels?.length === 0 ? {} : { labelIds: message.labels ?? ["INBOX"] }),
         payload:
@@ -180,15 +185,7 @@ beforeAll(async () => {
     },
   });
   db = await runtime.getD1Database("DB");
-  for (const file of ["0001.sql", "0002_preferences.sql", "0004_ai_access.sql"]) {
-    const migration = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
-    await db.batch(
-      migration
-        .split(";")
-        .filter((sql) => sql.trim())
-        .map((sql) => db.prepare(sql)),
-    );
-  }
+  await applyMigrations(db);
 }, 30_000);
 
 afterAll(async () => runtime?.dispose());
@@ -203,6 +200,7 @@ beforeEach(async () => {
       "inboundEmails",
       "payees",
       "ownerPreferences",
+      "ownerSpendingRules",
       "repeatingPaymentEnds",
       "pushSubscriptions",
       "monthAlerts",
@@ -306,7 +304,7 @@ async function dashboard(user: string) {
 test("untrusted preferences cannot choose an Owner, skip onboarding, or persist invalid amounts and Groups", async () => {
   expect(await dashboard("alice")).toMatchObject({ preferences: defaultPreferences });
   expect(await dashboard("bob")).toMatchObject({ preferences: defaultPreferences });
-  const input = { bigThresholdMinor: 80_000_000, groups: ["food"] };
+  const input = { groups: ["food"] };
   expect(
     (
       await runtime.dispatchFetch("https://worker.fixture/preferences", {
@@ -321,12 +319,7 @@ test("untrusted preferences cannot choose an Owner, skip onboarding, or persist 
     null,
     [],
     {},
-    { groups: ["food"] },
-    { bigThresholdMinor: 1 },
-    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "80000000", null].map((bigThresholdMinor) => ({
-      ...input,
-      bigThresholdMinor,
-    })),
+    { ...input, bigThresholdMinor: 1 },
     ...[[], ["food", "food"], ["unknown"], ["food", 1], "food", null].map((groups) => ({
       ...input,
       groups,
@@ -339,35 +332,24 @@ test("untrusted preferences cannot choose an Owner, skip onboarding, or persist 
     expect((await call("/preferences", "alice", value)).status).toBe(400);
   expect(await db.prepare("SELECT COUNT(*) AS n FROM ownerPreferences").first("n")).toBe(0);
 
-  for (const bigThresholdMinor of [1, Number.MAX_SAFE_INTEGER]) {
-    const saved = await call("/preferences?userId=bob", "alice", { ...input, bigThresholdMinor });
-    expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual({ ...input, bigThresholdMinor, onboarded: true });
-    expect(await dashboard("alice")).toMatchObject({
-      preferences: { ...input, bigThresholdMinor, onboarded: true },
-    });
-    expect(await dashboard("bob")).toMatchObject({ preferences: defaultPreferences });
-  }
-  const bobInput = { bigThresholdMinor: 25_000_000, groups: defaultPreferences.groups };
+  const saved = await call("/preferences?userId=bob", "alice", input);
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({ ...input, onboarded: true });
+  expect(await dashboard("bob")).toMatchObject({ preferences: defaultPreferences });
+  const bobInput = { groups: defaultPreferences.groups };
   expect((await call("/preferences", "bob", bobInput)).status).toBe(200);
   expect(await dashboard("bob")).toMatchObject({ preferences: { ...bobInput, onboarded: true } });
-  expect(await dashboard("alice")).toHaveProperty(
-    "preferences.bigThresholdMinor",
-    Number.MAX_SAFE_INTEGER,
-  );
+  expect(await dashboard("alice")).toHaveProperty("preferences.groups", input.groups);
   expect((await call("/preferences", "alice", { ...input, groups: ["food", "food"] })).status).toBe(
     400,
   );
-  expect(await dashboard("alice")).toHaveProperty(
-    "preferences.bigThresholdMinor",
-    Number.MAX_SAFE_INTEGER,
-  );
+  expect(await dashboard("alice")).toHaveProperty("preferences.groups", input.groups);
   expect(await db.prepare("SELECT COUNT(*) AS n FROM ownerPreferences").first("n")).toBe(2);
   expect(requests.every(({ url }) => url.hostname === "api.workos.com")).toBe(true);
   expect(jobs).toEqual([]);
 });
 
-test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts without hiding unselected history", async () => {
+test("Changes to selected Groups preserve total spending comparisons and alerts", async () => {
   const rows = [
     ...["07", "08", "09"].flatMap((month) => [
       { date: `2026-${month}-01`, name: "Fictional cafe", amount: 40_000_000 },
@@ -425,15 +407,13 @@ test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts wi
     { group: "food", amountMinor: 60_000_000, usualMinor: 30_000_000 },
     { group: "rent", amountMinor: 10_000_000, usualMinor: 90_000_000 },
   ];
+  const bobBefore = await dashboard("bob");
   const before = await dashboard("alice");
   expect(before).toMatchObject({
     preferences: defaultPreferences,
     data: {
       spentMinor: 70_000_000,
-      everydayMinor: 60_000_000,
-      bigMinor: 10_000_000,
-      normalMinor: 30_000_000,
-      pace: { normalMinor: Array(31).fill(30_000_000) },
+      usualSpentMinor: 120_000_000,
       groups: groupTotals,
       against,
       transactions: expect.arrayContaining(
@@ -442,7 +422,6 @@ test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts wi
             counterparty: row.name,
             amountMinor: row.amount,
             direction: "credit" in row && row.credit ? "credit" : "debit",
-            big: row.name === "Fictional rent",
           }),
         ),
       ),
@@ -452,19 +431,17 @@ test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts wi
         ...["07", "08", "09"].map((month) => ({
           month: `2026-${month}`,
           spentMinor: 120_000_000,
-          everydayMinor: 30_000_000,
-          bigMinor: 90_000_000,
         })),
         {
           month: "2026-10",
           spentMinor: 70_000_000,
-          everydayMinor: 60_000_000,
-          bigMinor: 10_000_000,
         },
       ],
     },
   });
   expect(before).toHaveProperty("data.transactions.length", 6);
+  expect(before).not.toHaveProperty("data.bigMinor");
+  expect(before).not.toHaveProperty("data.transactions.0.big");
   const payeeMonths = [
     ...["07", "08", "09"].map((month) => ({ month: `2026-${month}`, amountMinor: 90_000_000 })),
     { month: "2026-10", amountMinor: 10_000_000 },
@@ -474,28 +451,21 @@ test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts wi
   expect(await beforePayee.json()).toMatchObject({
     spentMinor: 280_000_000,
     months: payeeMonths,
-    transactions: Array(5).fill(expect.objectContaining({ big: true })),
   });
   const now = Date.parse("2026-10-09T23:59:59.999+07:00");
-  expect(await new Ledger(db, "alice").alert(now)).toEqual({
-    today: "2026-10-09",
-    everydayMinor: 60_000_000,
-    usualMinor: 30_000_000,
-  });
+  expect(await new Ledger(db, "alice").alert(now)).toBeNull();
 
-  const input = { bigThresholdMinor: 120_000_000, groups: ["food"] };
+  const input = { groups: ["food"] };
   expect((await call("/preferences", "alice", input)).status).toBe(200);
   const after = await dashboard("alice");
   expect(after).toMatchObject({
     preferences: { ...input, onboarded: true },
     data: {
       spentMinor: 70_000_000,
-      everydayMinor: 70_000_000,
-      bigMinor: 0,
-      normalMinor: 120_000_000,
-      pace: {
-        normalMinor: Array(31).fill(120_000_000),
-        everydayMinor: [...Array(8).fill(160_000_000), 70_000_000],
+      usualSpentMinor: 120_000_000,
+      spentPace: {
+        usual: Array(31).fill(120_000_000),
+        amounts: [...Array(8).fill(160_000_000), 70_000_000],
       },
       groups: groupTotals,
       against,
@@ -505,7 +475,6 @@ test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts wi
             counterparty: row.name,
             amountMinor: row.amount,
             direction: "credit" in row && row.credit ? "credit" : "debit",
-            big: false,
           }),
         ),
       ),
@@ -514,11 +483,9 @@ test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts wi
       months: [
         ...["07", "08", "09"].map((month) => ({
           month: `2026-${month}`,
-          everydayMinor: 120_000_000,
-          bigMinor: 0,
           spentMinor: 120_000_000,
         })),
-        { month: "2026-10", everydayMinor: 70_000_000, bigMinor: 0, spentMinor: 70_000_000 },
+        { month: "2026-10", spentMinor: 70_000_000 },
       ],
       groups: [
         {
@@ -540,18 +507,17 @@ test("Owner threshold changes recompute month, Pace, Trends, Payee and Alerts wi
   const pastResponse = await call("/dashboard?month=2026-08&today=2026-10-09");
   expect(pastResponse.status).toBe(200);
   expect(await pastResponse.json()).toMatchObject({
-    data: { spentMinor: 120_000_000, everydayMinor: 120_000_000, bigMinor: 0 },
+    data: { spentMinor: 120_000_000 },
   });
   const afterPayee = await call("/payee?name=FICTIONAL%20RENT&today=2026-10-09");
   expect(afterPayee.status).toBe(200);
   expect(await afterPayee.json()).toMatchObject({
     spentMinor: 280_000_000,
     months: payeeMonths,
-    transactions: Array(5).fill(expect.objectContaining({ big: false })),
   });
   expect(await new Ledger(db, "alice").alert(now)).toBeNull();
-  expect(await dashboard("bob")).toEqual(before);
-  expect(await new Ledger(db, "bob").alert(now)).not.toBeNull();
+  expect(await dashboard("bob")).toEqual(bobBefore);
+  expect(await new Ledger(db, "bob").alert(now)).toBeNull();
   expect(await db.prepare("SELECT COUNT(*) AS n FROM monthAlerts").first("n")).toBe(0);
   expect(requests.every(({ url }) => url.hostname === "api.workos.com")).toBe(true);
   expect(jobs).toEqual([]);
@@ -702,7 +668,7 @@ test("empty Gmail windows advance the Sync Cursor so Cron can import later recei
   jobs.length = 0;
   await db
     .prepare("UPDATE gmailConnections SET lastImportedAt=? WHERE userId='alice'")
-    .bind(Date.now() - 5 * 60_000)
+    .bind(Date.now() - 60 * 60_000)
     .run();
   messages = { fresh: receipt() };
   await runtime.dispatchFetch("https://worker.fixture/__cron");
@@ -824,7 +790,7 @@ test("reparsing failed receipts adds money without Alerts; a new receipt can sti
   expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(4);
   expect((await ledger.month({ month })).spentMinor).toBe(65_000_000);
   expect(await ledger.alert(Date.now())).toMatchObject({
-    everydayMinor: 65_000_000,
+    spentMinor: 65_000_000,
     usualMinor: 40_000_000,
   });
   expect(await db.prepare("SELECT COUNT(*) AS n FROM monthAlerts").first("n")).toBe(0);
@@ -910,4 +876,160 @@ test("token ciphertext is bound to its user and connection; Cron recovers queued
       .filter(({ url }) => url.pathname.endsWith("/messages"))
       .every(({ url }) => url.searchParams.get("q")!.includes("from:bca@bca.co.id")),
   ).toBe(true);
+});
+
+function otherReceipt(fields: Partial<(typeof messages)[string]> = {}) {
+  return {
+    from: "Private Display <receipts@dompet.example>",
+    subject: walletReceipt.subject,
+    html: walletReceipt.html,
+    authentication:
+      "mx.google.com; dkim=pass header.i=@vendor.example; dmarc=pass (p=REJECT) header.from=dompet.example",
+    ...fields,
+  };
+}
+const bodyRequests = () =>
+  requests
+    .filter(({ url }) => url.searchParams.get("format") === "full")
+    .map(({ url }) => url.pathname.split("/").at(-1));
+test("broader receipt search is opt-in, authenticated and filtered before body access", async () => {
+  messages = { newWallet: otherReceipt() };
+  await run(await connect("alice", ["bca", "klikbca", "apple", "grab"]));
+  expect(bodyRequests()).toEqual([]);
+  expect(
+    requests.find(({ url }) => url.pathname.endsWith("/messages"))?.url.searchParams.get("q"),
+  ).not.toContain('subject:"pembayaran"');
+  requests.length = 0;
+  const job = await connect("alice", ["bca", "klikbca", "apple", "grab", "receipts"]);
+  messages = {
+    archived: otherReceipt({ labels: [] }),
+    marketing: otherReceipt({ subject: "Promo pembayaran berhasil" }),
+    forwarded: otherReceipt({ subject: "Fwd: Your receipt from Apple.", labels: ["SENT"] }),
+    bankLookalike: otherReceipt({ subject: "Internet Transaction Journal" }),
+    unrelated: otherReceipt({ subject: "Your new device login" }),
+    spoof: otherReceipt({
+      authentication: "mx.google.com; dmarc=pass header.from=notdompet.example",
+    }),
+    unsigned: otherReceipt({ authentication: undefined }),
+    draft: otherReceipt({ labels: ["DRAFT"] }),
+    declined: otherReceipt({ subject: "Payment declined" }),
+    oversized: otherReceipt({ size: 300_000 }),
+  };
+  await run(job);
+  expect(bodyRequests()).toEqual(["archived"]);
+  const query = requests
+    .find(({ url }) => url.pathname.endsWith("/messages"))!
+    .url.searchParams.get("q");
+  expect(query).toContain('subject:"pembayaran"');
+  expect(query).toContain('subject:"receipt"');
+  expect(query).toContain("from:bca@bca.co.id");
+  expect(
+    requests
+      .filter(({ url }) => url.searchParams.get("format") === "metadata")
+      .every(({ url }) =>
+        url.searchParams.getAll("metadataHeaders").includes("Authentication-Results"),
+      ),
+  ).toBe(true);
+  expect(await db.prepare('SELECT "from",subject FROM inboundEmails').all()).toMatchObject({
+    results: [{ from: walletReceipt.from, subject: "Transaction receipt" }],
+  });
+  expect(
+    await db.prepare("SELECT counterparty,amountMinor,parserId FROM transactions").first(),
+  ).toEqual({
+    counterparty: "Toko Awan & Bulan",
+    amountMinor: 4950000,
+    parserId: "transaction-receipt",
+  });
+  expect(
+    JSON.stringify((await db.prepare("SELECT * FROM inboundEmails").all()).results),
+  ).not.toMatch(/PRIVATE|FIKTIF-0123/i);
+  expect(await new Ledger(db, "bob").recentEmails()).toEqual([]);
+});
+
+test("a generic candidate cannot change identity between metadata and body or persist an unrelated message", async () => {
+  const job = await connect("alice", ["receipts"]);
+  messages = {
+    swapped: otherReceipt(),
+    ambiguous: otherReceipt({ html: "<p>Private footer</p><p>Total: Rp 100.000</p>" }),
+    failed: otherReceipt({
+      html: walletReceipt.html.replace("Pembayaran berhasil", "Pembayaran gagal"),
+    }),
+    badAuth: otherReceipt({
+      authentication:
+        "mx.google.com; dkim=pass header.i=@dompet.example; dmarc=fail header.from=dompet.example",
+    }),
+    self: otherReceipt({ labels: ["SENT"] }),
+  };
+  beforeBody = async () => {
+    messages.swapped.receivedAt = Date.now() - 30000;
+  };
+  await run(job);
+  expect(bodyRequests()).toEqual(["swapped", "ambiguous", "failed"]);
+  expect(await new Ledger(db, "alice").recentEmails()).toEqual([]);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM transactions").first("n")).toBe(0);
+});
+
+test("a receipt copy deduplicates by sender and reference, a refund and incoming transfer retain separate meanings", async () => {
+  const job = await connect("alice", ["receipts"]);
+  const receivedAt = Date.now() - 1000;
+  messages = {
+    purchase: otherReceipt(),
+    duplicate: otherReceipt(),
+    refund: otherReceipt({
+      subject: "Refund completed",
+      html: walletReceipt.html
+        .replace("Pembayaran berhasil", "Refund completed")
+        .replace("49.500,00", "4.500,00"),
+    }),
+    incoming: otherReceipt({
+      subject: incomingReceipt.subject,
+      html: incomingReceipt.html.replace("</div>", "</div><p>Tanggal: 18 Oktober 2026</p>"),
+      authentication: "mx.google.com; dkim=pass header.i=@dompet.example",
+      receivedAt,
+    }),
+  };
+  await run(job);
+  const ledger = new Ledger(db, "alice");
+  const data = (await ledger.dashboard("2026-10", "2026-10-20")).data;
+  expect(data.spentMinor).toBe(4500000);
+  expect(data.transactions).toHaveLength(3);
+  expect(data.transactions.find((t) => t.incoming)).toMatchObject({
+    counterparty: "Jamie Sample",
+    amountMinor: 125000000,
+    direction: "credit",
+  });
+  expect(await ledger.spending("2026-10-01", "2026-10-21")).toMatchObject({
+    count: 2,
+    spentMinor: 4500000,
+    refundsMinor: 450000,
+    paymentsMinor: 4950000,
+  });
+  requests.length = 0;
+  await call("/gmail/import", "alice", {});
+  await run(job);
+  expect(bodyRequests()).toEqual([]);
+});
+
+test("opening two stale tabs claims one incremental sync while idle Cron waits an hour", async () => {
+  const job = await connect();
+  await run(job);
+  await expect.poll(() => jobs.length).toBe(1);
+  jobs.length = 0;
+  expect(await (await call("/gmail/sync", "alice", {})).json()).toEqual({ queued: false });
+  const previous = Date.now() - 6 * 60_000;
+  await db
+    .prepare("UPDATE gmailConnections SET lastImportedAt=?,syncedThrough=? WHERE userId='alice'")
+    .bind(previous, previous)
+    .run();
+  await runtime.dispatchFetch("https://worker.fixture/__cron");
+  const results = await Promise.all(
+    [1, 2].map(async () => (await call("/gmail/sync", "alice", {})).json()),
+  );
+  expect(results).toEqual(expect.arrayContaining([{ queued: true }, { queued: false }]));
+  expect(
+    await db.prepare("SELECT runFrom FROM gmailConnections WHERE userId='alice'").first("runFrom"),
+  ).toBe(previous - 600000);
+  await expect.poll(() => jobs).toEqual([job]);
+  await run(job);
+  expect(await (await call("/gmail/sync", "bob", {})).json()).toEqual({ queued: false });
 });

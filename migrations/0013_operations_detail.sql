@@ -1,0 +1,9 @@
+ALTER TABLE apiMetrics ADD COLUMN limited INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE backgroundMetrics (
+  hour INTEGER NOT NULL,
+  job TEXT NOT NULL,
+  completed INTEGER NOT NULL,
+  failed INTEGER NOT NULL,
+  PRIMARY KEY (hour,job)
+) WITHOUT ROWID;

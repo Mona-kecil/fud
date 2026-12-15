@@ -1,12 +1,14 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { emailSources, type EmailSourceId, type GmailSettings } from "../../../domain/gmail";
+  import { allSourceIds, emailSources, type EmailSourceId } from "../../../domain/gmail";
   import { ago, getNota } from "./context";
   import Slip from "./Slip.svelte";
-  import SlipHead from "./SlipHead.svelte";
+
   import styles from "../../../app/nota/nota.module.css";
 
+  let { beforeConnect }: { beforeConnect?: () => Promise<void> } = $props();
   const sourceLabels: Record<EmailSourceId, string> = {
+    receipts: "Struk dari pengirim lain",
     bca: "BCA",
     klikbca: "Kartu debit KlikBCA",
     grab: "Perjalanan & tip Grab",
@@ -16,8 +18,6 @@
   const nota = getNota();
   let { live } = $derived(nota);
   let params = $derived((page.shallow?.url ?? page.url).searchParams);
-  let sources = $state<EmailSourceId[]>([]);
-  let days = $state<GmailSettings["days"]>(30);
   let busy = $state(false);
   let notice = $state<string | null>(null);
   let error = $state(false);
@@ -39,8 +39,9 @@
   };
   const connect = () =>
     perform(async () => {
-      if (!gmail) return;
-      const result = await gmail.connect({ sources, days });
+      if (!gmail?.status?.configured || connection?.sources.includes("receipts")) return;
+      await beforeConnect?.();
+      const result = await gmail.connect({ sources: allSourceIds, days: 30 });
       const url = new URL(result.url);
       if (
         url.origin !== "https://accounts.google.com" ||
@@ -55,87 +56,55 @@
 
 {#if gmail}
   <Slip>
-    <SlipHead title="Gmail" meta={connection ? "tersambung" : undefined} />
-    <div class={styles.privacy}>
-      <p>
-        Google memberi izin baca seluruh kotak surat. Fud membatasi pengambilan pada sumber dengan
-        pengirim dan subjek persis di bawah. Filter Fud tidak mempersempit izin Google.
-      </p>
-      <p>
-        Isi email dibuang setelah diproses, tidak disimpan. Fud tidak mengunduh lampiran. Data
-        transaksi, termasuk lokasi jemput dan tujuan Grab, tetap tersimpan setelah Gmail diputus.
-      </p>
-    </div>
-
     {#if params.get("gmail") === "error"}
-      <p class={styles.empty} role="alert">
-        {safeError}
-      </p>
+      <p class={styles.empty} role="alert">{safeError}</p>
     {/if}
-
-    {#if params.get("gmail") === "connected"}
-      <p class={styles.empty} role="status">Gmail tersambung. Impor pertama berjalan di server.</p>
-    {/if}
-
     {#if gmail.status === undefined}
-      <p class={styles.empty} role="status">Memeriksa Gmail…</p>
+      <p role="status">Memeriksa Gmail…</p>
     {:else if gmail.status === null}
-      <p class={styles.empty} role="alert">
-        Gmail belum dapat diperiksa. Pilih Muat ulang untuk mencoba lagi.
-      </p>
+      <p role="alert">Gmail belum dapat diperiksa. Pilih Muat ulang untuk mencoba lagi.</p>
     {:else if !gmail.status.configured && !connection}
-      <p class={styles.empty}>Koneksi Gmail belum tersedia. Coba muat ulang nanti.</p>
+      <p>Koneksi Gmail belum tersedia. Coba muat ulang nanti.</p>
     {:else if connection}
-      <p class={styles.empty}>
-        <strong class={styles.wrap}>{connection.emailAddress}</strong>
-        <br />
-        {emailSources
-          .filter(({ id }) => connection.sources.includes(id))
-          .map(({ id }) => sourceLabels[id])
-          .join(" · ")}
-        <br />
-        Riwayat awal: {connection.days} hari.
-      </p>
-      <details class={styles.empty}>
-        <summary>Pengirim dan subjek terpilih</summary>
-
-        {#each emailSources.filter( ({ id }) => connection.sources.includes(id) ) as source (source.id)}
-          <p class={styles.wrap}>
-            {source.sender ?? "Dikirim oleh alamat Gmail yang tersambung"}
-            <br />
-            {source.subjects.join(" · ")}
-          </p>
-        {/each}
-      </details>
+      <h2 class={styles.slipTitle}>Gmail</h2>
+      <p class={styles.wrap}>{connection.emailAddress}</p>
       <p class={styles.empty} role="status">
         {connection.status === "importing"
-          ? "Impor mengantre atau sedang berjalan."
+          ? "Mencari pembayaran…"
           : connection.status === "error"
-            ? "Impor terhenti. Pilih Impor sekarang, atau putuskan lalu sambungkan ulang Gmail."
-            : "Tersambung untuk impor berikutnya."}
-
-        {#if connection.lastImportedAt !== null}
-          Impor terakhir {ago(live.now, connection.lastImportedAt)}.
-        {/if}
+            ? "Pembayaran baru belum terbaca. Coba lagi atau sambungkan ulang Gmail."
+            : connection.lastImportedAt !== null
+              ? "Diperbarui " + ago(live.now, connection.lastImportedAt) + "."
+              : "Gmail tersambung."}
       </p>
-      <p class={styles.rule}>
-        Impor berjalan di server; tab ini boleh ditutup. Pilih Muat ulang untuk melihat hasil baru.
-      </p>
-      <div class={styles.decisionActions}>
-        <button
-          class={styles.button}
-          disabled={busy || connection.status === "importing"}
-          onclick={() =>
-            void perform(
-              gmail.import,
-              "Impor masuk antrean. Pilih Muat ulang untuk melihat hasil.",
-            )}
+      {#if !connection.sources.includes("receipts")}
+        <p>
+          Sambungkan ulang agar Fud bisa membaca email transaksi dari pengirim lain selama 30 hari
+          terakhir dan seterusnya. Catatan lama tetap ada.
+        </p>
+        <details><summary>Akses baru</summary>{@render disclosure(allSourceIds)}</details>
+        <button class={styles.button} disabled={busy} onclick={connect}
+          >Perluas pencarian Gmail</button
         >
-          Impor sekarang
-        </button>
+      {/if}
+      {#if live.unreadReceipts}
+        <p class={styles.empty}>
+          {live.unreadReceipts} struk terbaru belum terbaca. Total bisa kurang lengkap.
+        </p>
+      {/if}
+      {#if connection.status === "error" || (live.unreadReceipts && connection.status === "idle")}
         <button
           class={styles.button}
-          data-quiet=""
+          disabled={busy}
+          onclick={() => void perform(gmail.import, "Mencari pembayaran…")}>Coba lagi</button
+        >
+      {/if}
+      <details>
+        <summary>Akses dan privasi</summary>
+        <p>Riwayat awal {connection.days} hari.</p>
+        {@render disclosure(connection.sources)}
+        <button
+          class={styles.chip}
           disabled={busy}
           onclick={() =>
             void perform(async () => {
@@ -143,11 +112,9 @@
               return result.revoked
                 ? "Gmail diputus. Catatan keuanganmu tetap tersimpan."
                 : "Fud menghentikan impor. Hapus juga akses Gmail Fud di pengaturan Akun Google. Catatan keuanganmu tetap tersimpan.";
-            }, "Gmail diputus.")}
+            }, "Gmail diputus.")}>Putuskan Gmail</button
         >
-          Putuskan Gmail
-        </button>
-      </div>
+      </details>
     {:else}
       <form
         onsubmit={(event) => {
@@ -155,52 +122,16 @@
           void connect();
         }}
       >
-        <fieldset class={styles.gmailSources} disabled={busy}>
-          <legend>Sumber struk</legend>
-
-          {#each emailSources as source (source.id)}
-            <label class={styles.gmailSource}>
-              <input
-                type="checkbox"
-                checked={sources.includes(source.id)}
-                onchange={(event) => {
-                  sources = event.currentTarget.checked
-                    ? [...sources, source.id]
-                    : sources.filter((id) => id !== source.id);
-                }}
-              />
-              <span>
-                {sourceLabels[source.id]}
-                <small>{source.sender ?? "Dikirim oleh alamat Gmail yang tersambung"}</small>
-                <small>Subjek persis: {source.subjects.join(" · ")}</small>
-              </span>
-            </label>
-          {/each}
-        </fieldset>
-        <fieldset class={styles.gmailSources} disabled={busy}>
-          <legend>Riwayat awal</legend>
-          <div class={styles.decisionActions}>
-            {#each [30, 90, 365] as const as value (value)}
-              <label class={styles.gmailWindow}>
-                <input
-                  type="radio"
-                  name="gmail-days"
-                  {value}
-                  checked={days === value}
-                  onchange={() => (days = value)}
-                />
-                {value} hari
-              </label>
-            {/each}
-          </div>
-        </fieldset>
-        <p class={styles.empty}>Struk baru yang cocok akan diimpor sampai Gmail diputus.</p>
-        <button class={styles.button} type="submit" disabled={busy || sources.length === 0}>
-          Sambungkan Gmail
-        </button>
+        <p>
+          Fud mencari email transaksi dari semua pengirim, mulai 30 hari terakhir hingga akses
+          diputus.
+        </p>
+        {@render disclosure(allSourceIds)}
+        <button class={styles.button} type="submit" disabled={busy}
+          >{busy ? "Membuka Google…" : "Sambungkan Gmail"}</button
+        >
       </form>
     {/if}
-
     {#if notice}
       <p class={styles.empty} role="status">
         {notice}
@@ -214,3 +145,55 @@
     {/if}
   </Slip>
 {/if}
+
+{#snippet disclosure(sources: EmailSourceId[])}
+  <div class={styles.privacy}>
+    <p>
+      Google memberi izin baca seluruh kotak surat.
+      {#if sources.includes("receipts")}Fud memeriksa isi email jika subjeknya menandakan transaksi
+        dan domain pengirim lolos pemeriksaan Gmail. Fud juga membaca struk khusus yang tercantum di
+        bawah.{:else}Fud hanya mengambil isi email yang cocok dengan pengirim dan subjek yang
+        didukung.{/if}
+      Filter ini tidak membatasi izin Google.
+    </p>
+    <p>
+      Isi email dibuang setelah diproses, tidak disimpan. Fud tidak mengunduh lampiran. Data
+      transaksi, termasuk lokasi jemput dan tujuan Grab, tetap tersimpan setelah Gmail diputus.
+    </p>
+    <details>
+      <summary>Pengirim dan subjek</summary>
+      {#if sources.includes("receipts")}
+        <p>
+          <strong>{sourceLabels.receipts}</strong><br />Subjek seperti “Pembayaran berhasil”,
+          “Transfer masuk”, “Your receipt” atau “Refund”. Fud memeriksa bukti transaksi di isi email
+          tanpa mengirim email lengkap ke AI. Bantuan AI untuk mengenali format perlu izin terpisah.
+        </p>
+      {/if}
+      {#each emailSources.filter(({ id }) => sources.includes(id)) as source (source.id)}
+        <p class={styles.wrap}>
+          <strong>{sourceLabels[source.id]}</strong><br />
+          {source.sender ?? "Alamat Gmail yang tersambung"}<br />{source.subjects.join(" · ")}
+        </p>
+      {/each}
+    </details>
+  </div>
+{/snippet}
+
+<style>
+  summary {
+    cursor: pointer;
+    display: list-item;
+    padding-block: 12px;
+    min-height: 44px;
+    font-size: 14px;
+    font-weight: 650;
+  }
+  p {
+    line-height: 1.55;
+  }
+  form {
+    display: grid;
+    gap: 12px;
+    justify-items: start;
+  }
+</style>

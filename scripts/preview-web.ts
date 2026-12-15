@@ -148,14 +148,13 @@ export async function checkPreviewAccess({
   }
 }
 
-function wrangler(args: string[], env: NodeJS.ProcessEnv = process.env) {
+function wrangler(args: string[]) {
   const result = spawnSync(
     "pnpm",
     ["exec", "wrangler", ...args, "--config", "wrangler.web.jsonc"],
     {
       stdio: ["inherit", "pipe", "inherit"],
       encoding: "utf8",
-      env,
     },
   );
   if (result.error) throw new Error("Wrangler could not start.");
@@ -166,15 +165,12 @@ function wrangler(args: string[], env: NodeJS.ProcessEnv = process.env) {
 
 // Version commands leave custom domains alone, so the Workers Builds token needs no zone
 // permissions. Apply domain changes with `wrangler triggers deploy` from a DNS-capable login.
-function publish(args: string[], env?: NodeJS.ProcessEnv) {
+function publishProduction() {
   const branch = process.env.WORKERS_CI_BRANCH;
-  const upload = wrangler(
-    ["versions", "upload", ...args, ...(branch ? ["--message", branch] : [])],
-    env,
-  );
+  const upload = wrangler(["versions", "upload", ...(branch ? ["--message", branch] : [])]);
   const version = /Worker Version ID: ([0-9a-f-]{36})/.exec(upload)?.[1];
   if (!version) throw new Error("Wrangler did not report the uploaded version.");
-  wrangler(["versions", "deploy", `${version}@100`, ...args, "--yes"], env);
+  wrangler(["versions", "deploy", `${version}@100`, "--yes"]);
 }
 
 if (import.meta.main) {
@@ -202,19 +198,8 @@ if (import.meta.main) {
       workerName: rawConfig.name,
     });
     console.log("Cloudflare Access protects this Worker's Previews.");
-    if (mode === "--production") publish([]);
-    else if (!mode) {
-      wrangler(["preview"]);
-      // Workers Builds pins Wrangler to fud-web. The public demo host is its own Worker, so those
-      // pins must not apply.
-      const {
-        WRANGLER_CI_OVERRIDE_NAME: _name,
-        WRANGLER_CI_MATCH_TAG: _tag,
-        WRANGLER_CI_GENERATE_PREVIEW_ALIAS: _alias,
-        ...hostEnv
-      } = process.env;
-      publish(["--env", "preview"], hostEnv);
-    }
+    if (mode === "--production") publishProduction();
+    else if (!mode) wrangler(["preview"]);
   } catch (error) {
     console.error(
       error instanceof z.ZodError

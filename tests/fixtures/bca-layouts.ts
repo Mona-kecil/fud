@@ -43,6 +43,7 @@ export const bcaLayouts: {
     name: "bca-en-currency-transfer-1",
     email: fixture("bca-en-currency-transfer-1", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3300000,
       currency: "IDR",
       direction: "debit",
@@ -59,6 +60,7 @@ export const bcaLayouts: {
     name: "bca-en-bank-transfer-1",
     email: fixture("bca-en-bank-transfer-1", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3550000,
       currency: "IDR",
       direction: "debit",
@@ -70,6 +72,7 @@ export const bcaLayouts: {
     name: "bca-en-currency-transfer-2",
     email: fixture("bca-en-currency-transfer-2", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3300000,
       currency: "IDR",
       direction: "debit",
@@ -119,6 +122,7 @@ export const bcaLayouts: {
     name: "bca-en-bank-transfer-2",
     email: fixture("bca-en-bank-transfer-2", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3550000,
       currency: "IDR",
       direction: "debit",
@@ -168,6 +172,7 @@ export const bcaLayouts: {
     name: "bca-en-currency-transfer-3",
     email: fixture("bca-en-currency-transfer-3", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3300000,
       currency: "IDR",
       direction: "debit",
@@ -179,6 +184,7 @@ export const bcaLayouts: {
     name: "bca-en-currency-transfer-4",
     email: fixture("bca-en-currency-transfer-4", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3300000,
       currency: "IDR",
       direction: "debit",
@@ -190,6 +196,7 @@ export const bcaLayouts: {
     name: "bca-en-qris-transfer-1",
     email: fixture("bca-en-qris-transfer-1", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3550000,
       currency: "IDR",
       direction: "debit",
@@ -201,6 +208,7 @@ export const bcaLayouts: {
     name: "bca-en-qris-transfer-2",
     email: fixture("bca-en-qris-transfer-2", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3300000,
       currency: "IDR",
       direction: "debit",
@@ -234,6 +242,7 @@ export const bcaLayouts: {
     name: "bca-en-bank-transfer-3",
     email: fixture("bca-en-bank-transfer-3", "Internet Transaction Journal", 8),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3550000,
       currency: "IDR",
       direction: "debit",
@@ -259,6 +268,7 @@ export const bcaLayouts: {
       amountMinor: 3300000,
       currency: "IDR",
       direction: "credit",
+      incoming: true,
       counterparty: "ALEX EXAMPLE",
       occurredAt: Date.UTC(2025, 8, 3, 1, 9, 10),
     },
@@ -311,6 +321,7 @@ export const bcaLayouts: {
     name: "bca-id-bank-transfer-1",
     email: fixture("bca-id-bank-transfer-1", "Internet Transaction Journal", 4),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3300000,
       currency: "IDR",
       direction: "debit",
@@ -322,6 +333,7 @@ export const bcaLayouts: {
     name: "bca-id-currency-transfer-1",
     email: fixture("bca-id-currency-transfer-1", "Internet Transaction Journal", 4),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3300000,
       currency: "IDR",
       direction: "debit",
@@ -333,6 +345,7 @@ export const bcaLayouts: {
     name: "bca-id-currency-transfer-2",
     email: fixture("bca-id-currency-transfer-2", "Internet Transaction Journal", 4),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3300000,
       currency: "IDR",
       direction: "debit",
@@ -355,6 +368,7 @@ export const bcaLayouts: {
     name: "bca-id-bank-transfer-2",
     email: fixture("bca-id-bank-transfer-2", "Internet Transaction Journal", 4),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3550000,
       currency: "IDR",
       direction: "debit",
@@ -388,6 +402,7 @@ export const bcaLayouts: {
     name: "bca-id-bank-transfer-3",
     email: fixture("bca-id-bank-transfer-3", "Internet Transaction Journal", 4),
     transaction: {
+      bankTransfer: true,
       amountMinor: 3550000,
       currency: "IDR",
       direction: "debit",
@@ -402,6 +417,7 @@ export const bcaLayouts: {
       amountMinor: 3300000,
       currency: "IDR",
       direction: "credit",
+      incoming: true,
       counterparty: "ALEX EXAMPLE",
       occurredAt: Date.UTC(2025, 4, 3, 1, 9, 10),
     },

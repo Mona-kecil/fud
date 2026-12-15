@@ -1,3 +1,4 @@
+import { spendingPolicy } from "./spendingPolicy";
 import { z } from "zod";
 import { groups } from "./groups";
 
@@ -6,6 +7,10 @@ export const aiGrant = z.object({
   consentId: z.string(),
   clientId: z.string(),
   access: z.enum(["read", "write", "revoked"]),
+  allowRules: z
+    .union([z.boolean(), z.literal(0), z.literal(1)])
+    .optional()
+    .transform(Boolean),
   generation: z.number().int(),
   createdAt: z.number().int(),
 });
@@ -32,6 +37,19 @@ export const groupBatch = z.object({
 
 export const aiSettings = z.object({
   grants: z.array(aiGrant),
+  policy: z.object({ revision: z.int().nonnegative(), rules: spendingPolicy }).optional(),
+  policyHistory: z
+    .array(
+      z.object({
+        revision: z.int().positive(),
+        consentId: z.string().nullable(),
+        action: z.enum(["set", "reset", "undo"]),
+        createdAt: z.int(),
+        rules: spendingPolicy,
+        previous: spendingPolicy,
+      }),
+    )
+    .default([]),
   batches: z.array(groupBatch),
   mcpUrl: z.string().url().nullable(),
 });

@@ -7,9 +7,9 @@ export type InboxSelection = {
   query: string;
 };
 export type InboxChange =
+  | { kind: "clear" }
   | { kind: "page"; page: number }
   | { kind: "clamp-page"; page: number }
-  | { kind: "group"; group: GroupId | null | undefined }
   | { kind: "query"; query: string };
 export function readInboxSelection(params: Pick<URLSearchParams, "get">): InboxSelection {
   const rawPage = params.get("page") ?? "1";

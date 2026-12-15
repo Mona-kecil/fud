@@ -7,7 +7,7 @@
     type InboxSelection,
     type InboxChange,
   } from "./inbox";
-  import { groups } from "../../../domain/groups";
+
   import { daysFor, transactionName } from "../../../app/month";
   import { netAmount } from "../../../app/money";
   import { groupLabel, getNota } from "./context";
@@ -34,7 +34,7 @@
   } = $props();
   const nota = getNota();
   let { live } = $derived(nota);
-  let { data } = $derived(live);
+  let data = $derived(nota.data);
   let query = $derived(selection.query.trim().toLocaleLowerCase("id-ID"));
   let matches = $derived(
     [...(data?.transactions ?? [])]
@@ -47,10 +47,14 @@
             .includes(query),
       ),
   );
+  let filtered = $derived(selection.group !== undefined || !!query);
+  const totals = $derived(new Map(daysFor(matches).map((day) => [day.date, day.amountMinor])));
+  let matchedTotal = $derived([...totals.values()].reduce((sum, amount) => sum + amount, 0));
   let pages = $derived(Math.max(1, Math.ceil(matches.length / inboxPageSize)));
   let page = $derived(Math.min(selection.page, pages));
   let rows = $derived(matches.slice((page - 1) * inboxPageSize, page * inboxPageSize));
   let days = $derived(daysFor(rows));
+
   $effect(() => {
     if (data && page !== selection.page) onChange({ kind: "clamp-page", page });
   });
@@ -64,7 +68,7 @@
 
 <div class={styles.inboxMonth}>
   <MonthSelect />
-  <strong class={styles.num} aria-label="Pengeluaran sebulan">
+  <strong class={styles.num} data-month-total>
     {data ? netAmount(data.spentMinor) : "…"}
   </strong>
 </div>
@@ -76,27 +80,17 @@
     value={selection.query}
     oninput={(event) => onChange({ kind: "query", query: event.currentTarget.value })}
   />
-  <select
-    aria-label="Kategori transaksi"
-    value={selection.group === undefined ? "all" : (selection.group ?? "ungrouped")}
-    onchange={(event) => {
-      const value = event.currentTarget.value;
-      onChange({
-        kind: "group",
-        group: value === "ungrouped" ? null : groups.find(({ id }) => id === value)?.id,
-      });
-    }}
-  >
-    <option value="all">Semua kategori</option>
-    <option value="ungrouped">Belum dikelompokkan</option>
-
-    {#each groups as { id } (id)}
-      <option value={id}>
-        {groupLabel(id)}
-      </option>
-    {/each}
-  </select>
 </div>
+{#if data && filtered}
+  <div class="result">
+    <span
+      >{matches.length} transaksi{selection.group !== undefined
+        ? " · " + groupLabel(selection.group)
+        : ""}</span
+    ><strong>{netAmount(matchedTotal)}</strong>
+    <button class={styles.chip} onclick={() => onChange({ kind: "clear" })}>Hapus filter</button>
+  </div>
+{/if}
 <div
   class={styles.inboxList}
   bind:this={listRef}
@@ -122,41 +116,52 @@
         <section class={styles.trackingDay}>
           <h2 class={styles.dayHead}>
             <span>{transactionDate.format(day.transactions[0].occurredAt)}</span>
-            <span class={styles.num}>{day.transactions.length}×</span>
+            <span class={styles.num} data-day-total="">{netAmount(totals.get(day.date) ?? 0)}</span>
           </h2>
 
           {#each day.transactions as transaction (transaction._id)}
             <TransactionRow {transaction} />
           {/each}
-
-          <div class={styles.subtotal}>
-            <span>Subtotal</span>
-            <span class={styles.leader}></span>
-            <span class={`${styles.num} ${styles.amount}`}>
-              {netAmount(day.amountMinor)}
-            </span>
-          </div>
         </section>
       {/each}
     {/if}
   </section>
 </div>
-<nav class={styles.inboxPager} aria-label="Halaman transaksi">
-  <button
-    class={styles.chip}
-    disabled={!data || page === 1}
-    onclick={() => onChange({ kind: "page", page: page - 1 })}
-  >
-    Previous
-  </button>
-  <span class={styles.num} role="status" aria-label={`Halaman ${page} dari ${pages}`}>
-    {page} / {pages}
-  </span>
-  <button
-    class={styles.chip}
-    disabled={!data || page === pages}
-    onclick={() => onChange({ kind: "page", page: page + 1 })}
-  >
-    Next
-  </button>
-</nav>
+{#if pages > 1}<nav class={styles.inboxPager} aria-label="Halaman transaksi">
+    <button
+      class={styles.chip}
+      disabled={!data || page === 1}
+      onclick={() => onChange({ kind: "page", page: page - 1 })}
+    >
+      Sebelumnya
+    </button>
+    <span class={styles.num} role="status" aria-label={`Halaman ${page} dari ${pages}`}>
+      {page} / {pages}
+    </span>
+    <button
+      class={styles.chip}
+      disabled={!data || page === pages}
+      onclick={() => onChange({ kind: "page", page: page + 1 })}
+    >
+      Berikutnya
+    </button>
+  </nav>{/if}
+
+<style>
+  .result {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    font-size: 14px;
+    gap: 12px;
+    color: var(--ink-2);
+    margin-bottom: 6px;
+  }
+  .result strong {
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .result button {
+    margin-left: auto;
+  }
+</style>

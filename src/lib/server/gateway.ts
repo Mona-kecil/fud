@@ -1,9 +1,11 @@
-import * as env from "$app/env/private";
+import { requestApi } from "./api";
 import type { RequestEvent } from "@sveltejs/kit";
 import { z } from "zod";
 import { privateHeaders as headers } from "./headers";
 
 const reads: Record<string, readonly string[]> = {
+  home: ["today", "revision"],
+  history: ["today"],
   dashboard: ["month", "today"],
   payee: ["name", "today"],
   gmail: [],
@@ -18,9 +20,12 @@ const writes = new Set([
   "push/status",
   "gmail/connect",
   "gmail/import",
+  "gmail/sync",
   "gmail/disconnect",
   "ai/access",
   "ai/undo",
+  "ai/reset-rules",
+  "ai/undo-rules",
 ]);
 
 function failure(status: number) {
@@ -30,7 +35,7 @@ function failure(status: number) {
 function callbackResult(connected: boolean) {
   return new Response(null, {
     status: 303,
-    headers: { ...headers, Location: `/emails?gmail=${connected ? "connected" : "error"}` },
+    headers: { ...headers, Location: connected ? "/" : "/settings?gmail=error" },
   });
 }
 
@@ -106,15 +111,14 @@ export async function forward(event: GatewayEvent) {
         );
       }
     }
-    if (!env.FUD_API_URL) return callback ? callbackResult(false) : failure(503);
-    const target = new URL(`/${path}`, env.FUD_API_URL);
+    const target = new URLSearchParams();
     if (!callback && request.method === "GET") {
       for (const key of queryKeys ?? []) {
         const value = source.searchParams.get(key);
-        if (value !== null) target.searchParams.set(key, value);
+        if (value !== null) target.set(key, value);
       }
     }
-    const response = await fetch(target, {
+    const response = await requestApi(target.size ? path + "?" + target : path, {
       method,
       headers: {
         Authorization: `Bearer ${accessToken}`,

@@ -3,6 +3,7 @@ import { read, ReadAuthError, ReadServerError, ReadTransportError } from "../../
 import { clearSnapshots } from "../../app/snapshot";
 
 type Snapshot<T> = {
+  fetch?: (path: string, previous?: T) => Promise<T>;
   read: (path: string) => Promise<T | undefined>;
   save: (path: string, data: T) => Promise<void>;
 };
@@ -38,14 +39,14 @@ export function createResource<T>(
         ? snapshot.read(target).catch(() => undefined)
         : Promise.resolve(undefined);
     try {
-      const next = await read<T>(target);
+      const next = snapshot?.fetch ? await snapshot.fetch(target, fallback) : await read<T>(target);
       if (!current()) return;
       cache.set(target, next);
       data = next;
       failed = false;
       authFailed = false;
       fromSnapshot = false;
-      if (snapshot) void snapshot.save(target, next).catch(() => {});
+      if (snapshot && next !== fallback) void snapshot.save(target, next).catch(() => {});
     } catch (error) {
       if (!current()) return;
       if (error instanceof ReadAuthError) {
@@ -140,6 +141,8 @@ export function createResource<T>(
       disposed = true;
       request++;
       cache.clear();
+      data = null;
+      loading = false;
     },
   };
 }

@@ -132,27 +132,26 @@ export async function gmailStatus(env: Env, owner: Owner): Promise<GmailStatus> 
   const row = await env.DB.prepare("SELECT * FROM gmailConnections WHERE userId = ?")
     .bind(owner.userId)
     .first<Connection>();
+  if (!row) return { configured, connection: null };
+  const filter = settings(row);
   return {
     configured,
-    connection:
-      row === null
-        ? null
-        : {
-            emailAddress: row.emailAddress,
-            ...settings(row),
-            lastImportedAt: row.lastImportedAt,
-            status: row.lastError
-              ? "error"
-              : row.runId || row.lastImportedAt === null
-                ? "importing"
-                : "idle",
-            error:
-              row.lastError === "reconnect"
-                ? "Reconnect Gmail to continue importing."
-                : row.lastError
-                  ? "Import paused. Fud will try again."
-                  : null,
-          },
+    connection: {
+      emailAddress: row.emailAddress,
+      ...filter,
+      lastImportedAt: row.lastImportedAt,
+      status: row.lastError
+        ? "error"
+        : row.runId || row.lastImportedAt === null
+          ? "importing"
+          : "idle",
+      error:
+        row.lastError === "reconnect"
+          ? "Reconnect Gmail to continue importing."
+          : row.lastError
+            ? "Import paused. Fud will try again."
+            : null,
+    },
   };
 }
 
@@ -255,7 +254,7 @@ export async function finishGmail(
         intent.consumedAt,
       )
       .run();
-    if (result.meta.changes !== 1) throw new HttpError(400, "Gmail connection was cancelled.");
+    if (!result.meta.changes) throw new HttpError(400, "Gmail connection was cancelled.");
     activated = true;
     // Cron recovers the committed connection if this enqueue fails.
     try {
@@ -297,6 +296,21 @@ export async function disconnectGmail(env: Env, owner: Owner): Promise<GmailDisc
     return { disconnected: true, revoked: false };
   }
   return { disconnected: true, revoked: true };
+}
+
+export async function requestGmailSync(env: Env, owner: Owner) {
+  const now = Date.now();
+  // The run marker coalesces tabs and lets Cron recover a failed queue send.
+  const row = await env.DB.prepare(
+    `
+    UPDATE gmailConnections SET runId=?,runFrom=MAX(consentFrom,syncedThrough-600000),runThrough=?,pageToken=NULL
+    WHERE userId=? AND lastError IS NULL AND runId IS NULL AND leaseUntil<=?
+      AND lastImportedAt IS NOT NULL AND lastImportedAt<=? RETURNING id`,
+  )
+    .bind(crypto.randomUUID(), now, owner.userId, now, now - 5 * 60_000)
+    .first<{ id: string }>();
+  if (row) await env.JOBS.send({ kind: "gmail", userId: owner.userId, connectionId: row.id });
+  return { queued: !!row };
 }
 
 export async function requestGmailImport(env: Env, owner: Owner) {
@@ -409,7 +423,7 @@ export async function importGmailPage(env: Env, userId: string, connectionId: st
           )
             .bind(page.nextPageToken, userId, connectionId, leaseToken)
             .run();
-    if (result.meta.changes === 1 && page.nextPageToken !== null)
+    if (result.meta.changes > 0 && page.nextPageToken !== null)
       await env.JOBS.send({ kind: "gmail", userId, connectionId });
   } catch (error) {
     const code = error instanceof GoogleError ? error.code : "temporary";
@@ -435,7 +449,7 @@ export async function resumeGmail(env: Env) {
     `SELECT userId,id FROM gmailConnections WHERE leaseUntil<=? AND (lastError IS NULL OR lastError!='reconnect')
     AND (runId IS NOT NULL OR lastImportedAt IS NULL OR lastImportedAt<=?) ORDER BY COALESCE(lastImportedAt,0) LIMIT 100`,
   )
-    .bind(Date.now(), Date.now() - 4 * 60_000)
+    .bind(Date.now(), Date.now() - 60 * 60_000)
     .all<{ userId: string; id: string }>();
   if (rows.results.length)
     await env.JOBS.sendBatch(

@@ -4,7 +4,7 @@ The web app uses `fud-web` with SvelteKit SSR and Workers Static Assets. The exi
 
 ## Build and deploy commands
 
-Use Node 24 and pnpm 10.28.2. `pnpm build:cloudflare` installs the frozen lockfile, then runs lint, app and Worker type checks, tests, the production web build, both Worker bundle checks, and the built-Worker platform check. It does not deploy or apply database migrations.
+Use Node 24 and pnpm 10.28.2. `pnpm build:cloudflare` installs the frozen lockfile, then runs lint, app and Worker type checks, Knip, tests, the production web build, both Worker bundle checks, and the built-Worker platform check. It does not deploy or apply database migrations.
 
 | Command                     | Target                                                      |
 | --------------------------- | ----------------------------------------------------------- |
@@ -15,6 +15,30 @@ Use Node 24 and pnpm 10.28.2. `pnpm build:cloudflare` installs the frozen lockfi
 | `pnpm deploy:worker`        | Deploy `fud-api` to its existing production environment     |
 
 The commands select their Wrangler config explicitly. A bare `wrangler deploy` selects the API config in this repository.
+
+## Spending rules rollout
+
+1. Back up D1 and record the restore point. Apply migrations through `0010_merchant_types.sql` while the previous API still serves traffic. D1 applies the migration as a batch. The replacement preferences table preserves existing rows and supplies the former default for inserts from the new API. The migration creates the spending rule history and adds a transfer flag that defaults to zero for old imports and old Worker writes. Check existing preferences, a new Owner save, a rule change and Undo, and a fictional transfer import in staging.
+   Migration 0007 adds a disabled receipt permission and a table for expiring layout attempts. Keep `FUD_RECEIPT_AI` unset through the cutover. After the [receipt privacy and provider checks](../README.md#optional-receipt-recognition), enable `masked-v1` on the API Worker only. Check opt-in, a repeated layout, revocation during a request and reconnect with fictional mail. Disable the flag before rolling back to a build without receipt permission checks.
+
+   Migration 0008 backfills daily totals. Run it against a staging copy first and verify the imported totals. Migration 0009 requires 0008. Migration 0010 adds merchant recognition, correction provenance and provider cost counters. Apply all three before deploying the API, then deploy the web Worker after the Home endpoint responds.
+
+2. Deploy the matching API and web builds in a coordinated cutover. Avoid mixing web and API versions during the switch. The preference request and dashboard response shapes changed. Reload stale web clients. Migration 0006 adds the incoming-money flag. The computed incoming flag also recognizes earlier BCA cash deposits, including writes by the previous API during rollout. Check that deposits no longer lower spending and that refunds still do. Test a payment, an incoming transfer and a refund on a fictional mailbox before offering the wider Gmail search. Older API versions cannot read grants with the new receipts source and would count incoming transfers as refunds. After activation use a compatible rollback build that understands both fields, or roll forward.
+3. After the rollback window closes and no old API versions serve traffic, back up D1 again. In a separate release, copy `docs/retire-payment-threshold.sql` to the next numbered file in `migrations/` and apply it. This step deletes the obsolete threshold values and prevents rollback to an API that reads them. The cleanup stays outside the automatic migration directory until then.
+
+## Tanya Fud rollout
+
+Apply migrations 0011 and 0012 before deploying the API Worker. Deploy the web Worker last. The old single-question endpoint remains available during rollout. Set `FUD_PAID_OWNER_IDS` only on the API Worker for paid accounts. Check a fictional conversation, a follow-up and deletion. Expired messages disappear on read. The scheduled cleanup removes expired rows hourly in production. Private staging runs maintenance on authenticated opens.
+
+## API Worker settings
+
+Apply migrations through 0013 before deploying Operations. Configure `FUD_OPERATOR_IDS` with the WorkOS subjects for that environment on the API Worker. The authenticated operator page is `/operations` on the web host. Branch Previews have no operator access. Check the route with an operator and a regular session.
+
+`FUD_SAMPLE_EVERY` defaults to 10 for successful requests on monitored routes. The API counts every 5xx and 429 outcome on those routes, including chat stream failures. Worker Logs can filter on `fud_api_outcome`, `fud_background_failed`, and `fud_provider_failed`. These events contain fixed labels, outcome, and duration. Keep invocation logging disabled to avoid capturing private request context.
+
+`FUD_AI_DAILY_CALLS` and `FUD_AI_MONTHLY_CALLS` default to 60 and 600 calls per Owner. Within those limits, `FUD_AI_RECEIPT_DAILY` and `FUD_AI_RECEIPT_MONTHLY` default to 12 and 240. `FUD_AI_CATEGORY_DAILY` and `FUD_AI_CATEGORY_MONTHLY` default to 12 and 180 for JeV. Each provider attempt consumes one call. Limits reset at midnight in Jakarta. Unset a cap to use its default. Zero, empty or invalid values block that class of calls.
+
+Leave `FUD_MERCHANT_AI` unset until the [JeV pilot checks](../README.md#optional-merchant-recognition) are complete. Enable it only on the API Worker. Verify the Owner can opt out during an active job. Removing the flag stops new JeV calls. The Owner can still revoke access and clear stored recognition results.
 
 ## Connect Workers Builds
 
@@ -43,15 +67,16 @@ Before enabling Preview hosts or automatic preview builds, open **fud-web → Ac
 
 Both `pnpm deploy:web` and `pnpm preview:web` refuse to publish unless the API reports a self-hosted Access application for this Worker's Previews, or all account Previews, with an allow policy, no Bypass policy, and no public-path overrides. It checks every policy page. Missing permissions and unsupported responses stop the command. It also checks potentially overriding Worker and hostname applications, including legacy hostname fields. Hostname wildcard matching is conservative and can refuse ambiguous overlaps. This first gate supports `workers.dev` Preview hosts; it refuses custom Preview routes. The Preview command then calls the installed `wrangler preview` with the web config. The production deploy command uses the same gate before `wrangler deploy`. Native Access protection remains an account setting; this script does not create or change policies.
 
-The checked-in `previews` block is empty. Production variables and secrets do not flow into it. Keep Preview base variables and secrets empty for this first stage. Review `/demo`, which uses fictional records. The local platform check verifies that a production session cookie cannot load private records or authenticate an API write under this Preview configuration.
+The checked-in `previews` block is empty. Branch Previews have no private settings. The fictional demo runs only on loopback hosts such as `http://localhost:3100/demo`. Branch builds do not publish to staging.
 
-A private integration environment needs a test API and test WorkOS settings. Use a stable web hostname whose WorkOS and Google callback URLs are registered. Native Worker Previews cannot consume Queues or run Cron, so Gmail testing needs a separately deployed test API Worker. See [Preview configuration](https://developers.cloudflare.com/workers/previews/configuration/) and [resource isolation](https://developers.cloudflare.com/workers/previews/resources/).
+## Private staging
 
-## Public demo host
+`https://preview.fud.monosodiums.com` serves `fud-web-staging`. Its Cloudflare service binding calls `fud-api-staging` without a public API hostname. Only the verified WorkOS Staging user in `FUD_STAGING_OWNER_ID` can open the record. Set this secret on both Workers. Use the ID from the staging environment. Sessions use a separate cookie password.
 
-`pnpm preview:web` also publishes each branch build to `fud-web-preview`, the `preview` environment in `wrangler.web.jsonc`, at `https://preview.fud.monosodiums.com`. The latest build wins. The host is public and has no Access gate. It has no runtime variables or secrets, so it cannot reach the API or sign anyone in; only `/demo` renders records, all fictional. Never add variables or secrets to `fud-web-preview`. `keep_vars` is top-level only, so a variable set in the dashboard would survive deploys.
-
-The first `wrangler deploy --config wrangler.web.jsonc --env preview` created the Worker and its custom domain. Builds then run `wrangler versions upload` and `wrangler versions deploy` against it, with Workers Builds' name and tag pins cleared. Those commands leave the custom domain alone, so the build token needs no zone permissions.
+- Web secrets include `WORKOS_API_KEY` from Staging and a random `WORKOS_COOKIE_PASSWORD`. Register the staging origin plus `/callback` and allow logout back to the origin.
+- API secrets include a fresh 32-byte base64url `TOKEN_ENCRYPTION_KEY`, `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`. Use a separate Google OAuth web client and register `https://preview.fud.monosodiums.com/api/fud/gmail/callback`. Keep the encryption key stable between releases.
+- Apply migrations with `pnpm exec wrangler d1 migrations apply fud-staging --remote --config wrangler.jsonc --env staging`. Run `pnpm verify`, then `pnpm deploy:staging` to publish the API and web Workers in order. The staging API uses `fud-staging` and `fud-jobs-staging`.
+- Staging syncs Gmail on connection and on a stale open or resume. Queued imports continue after closing the app. Staging checks for due maintenance on a fresh authenticated Home request. It has no independent Cron schedule.
 
 ## Production runtime
 
@@ -65,7 +90,7 @@ The first `wrangler deploy --config wrangler.web.jsonc --env preview` created th
 | `WORKOS_API_KEY`         | That environment's API key                      |
 | `WORKOS_COOKIE_PASSWORD` | 48 random bytes, base64url                      |
 
-Change one with `pnpm exec wrangler secret put <NAME> --config wrangler.web.jsonc`. Secrets persist across deploys and never reach branch Previews or `fud-web-preview`. A new cookie password signs every device out once. `workers_dev: false` keeps the `fud-web.<account>.workers.dev` hostname off. Keep backend Gmail and VAPID credentials on `fud-api`.
+Change one with `pnpm exec wrangler secret put <NAME> --config wrangler.web.jsonc`. Secrets persist across deploys and never reach branch Previews or staging. A new cookie password signs every device out once. `workers_dev: false` keeps the `fud-web.<account>.workers.dev` hostname off. Keep backend Gmail and VAPID credentials on `fud-api`.
 
 ## Cutover record
 

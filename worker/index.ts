@@ -1,8 +1,24 @@
-import type { MessageBatch } from "@cloudflare/workers-types";
-import { groups } from "../domain/groups";
+import type { ExecutionContext, MessageBatch } from "@cloudflare/workers-types";
+import { z } from "zod";
+import {
+  exportFormat,
+  exportPeriod,
+  formatCsvReport,
+  formatSvgCard,
+  formatWhatsAppReport,
+} from "../domain/export";
 import { readGmailSettings } from "../domain/gmail";
+import { groups } from "../domain/groups";
+import {
+  commitDraftInput,
+  draftInput,
+  draftStatus,
+  draftUpdateInput,
+  rejectDraftInput,
+} from "../domain/ingestion";
 import { readPreferencesInput } from "../domain/preferences";
-import { isMonth, validateToday } from "../domain/spendingRules";
+import { isMonth, jakartaDate, validateToday } from "../domain/spendingRules";
+import { stagingOrigin } from "../domain/staging";
 import { requireOwner } from "./auth";
 import type { Env, Job } from "./env";
 import { HttpError } from "./errors";
@@ -13,14 +29,19 @@ import {
   gmailStatus,
   importGmailPage,
   requestGmailImport,
+  requestGmailSync,
   resumeGmail,
 } from "./gmail";
 import { GoogleError } from "./google";
-import { Ledger } from "./ledger";
-import { deliverAlert, resumeAlerts } from "./push";
 import { GroupChanges } from "./group-changes";
+import { checkHome } from "./home-check";
+import { homeResponse } from "./home-response";
+import { Ingestion } from "./ingestion";
+import { Ledger } from "./ledger";
 import { mcp } from "./mcp";
-import { z } from "zod";
+import { ingestMediaUpload } from "./media-ingest";
+import { deliverAlert, resumeAlerts } from "./push";
+import { policySettings, restorePolicy } from "./spending-policy";
 
 async function body(request: Request): Promise<Record<string, unknown>> {
   if (request.headers.get("Content-Type")?.split(";")[0] !== "application/json")
@@ -79,31 +100,26 @@ function date(value: string | null) {
   return value;
 }
 
-async function route(request: Request, env: Env) {
+async function route(request: Request, env: Env, headers: Record<string, string>) {
   const owner = await requireOwner(request, env);
   const url = new URL(request.url);
   const ledger = new Ledger(env.DB, owner.userId);
+  const ingestion = new Ingestion(env.DB, owner.userId);
   if (request.method === "GET") {
+    if (url.pathname === "/history") return ledger.history(date(url.searchParams.get("today")));
+    if (url.pathname === "/home")
+      return homeResponse(
+        env,
+        owner.userId,
+        date(url.searchParams.get("today")),
+        url.searchParams.get("revision"),
+      );
     if (url.pathname === "/dashboard") {
       const month = url.searchParams.get("month");
       const today = date(url.searchParams.get("today"));
       if (month === null || !isMonth(month)) throw new HttpError(400, "Choose a valid month.");
-      const [data, trends, emails, latestEmailAt, preferences] = await Promise.all([
-        ledger.month({
-          month,
-          ...(month === today.slice(0, 7) ? { throughDay: Number(today.slice(8, 10)) } : {}),
-        }),
-        ledger.trends(today),
-        ledger.recentEmails(),
-        ledger.latestReceivedAt(),
-        ledger.preferences(),
-      ]);
       return {
-        data,
-        trends,
-        emails,
-        latestEmailAt,
-        preferences,
+        ...(await ledger.dashboard(month, today)),
         publicKey: env.VAPID_PUBLIC_KEY || null,
       };
     }
@@ -113,23 +129,108 @@ async function route(request: Request, env: Env) {
     if (url.pathname === "/ai")
       return {
         ...(await new GroupChanges(env.DB, owner.userId).settings()),
+        ...(await policySettings(env.DB, owner.userId)),
         mcpUrl: env.MCP_RESOURCE_URL ?? null,
       };
+    if (url.pathname === "/ingest/drafts") {
+      const parsedStatus = draftStatus.safeParse(url.searchParams.get("status") ?? "draft");
+      if (!parsedStatus.success) throw new HttpError(400, "Choose a valid draft status.");
+      return { drafts: await ingestion.listDrafts({ status: parsedStatus.data }) };
+    }
+    if (url.pathname === "/export") {
+      const parsedPeriod = exportPeriod.safeParse(url.searchParams.get("period") ?? "monthly");
+      if (!parsedPeriod.success) throw new HttpError(400, "Choose weekly, biweekly, or monthly.");
+      const parsedFormat = exportFormat.safeParse(url.searchParams.get("format") ?? "json");
+      if (!parsedFormat.success) throw new HttpError(400, "Choose whatsapp, csv, json, or svg.");
+      const anchorParam = url.searchParams.get("date");
+      const anchorDate = anchorParam ? date(anchorParam) : jakartaDate(Date.now());
+      const report = await ledger.exportReport({ period: parsedPeriod.data, anchorDate });
+      if (parsedFormat.data === "json") return report;
+      const filename = `fud-${report.period}-${report.through}`;
+      if (parsedFormat.data === "whatsapp") {
+        return new Response(formatWhatsAppReport(report), {
+          headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
+      if (parsedFormat.data === "csv") {
+        return new Response(formatCsvReport(report), {
+          headers: {
+            ...headers,
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${filename}.csv"`,
+          },
+        });
+      }
+      return new Response(formatSvgCard(report), {
+        headers: {
+          ...headers,
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Content-Disposition": `inline; filename="${filename}.svg"`,
+        },
+      });
+    }
     throw new HttpError(404, "Record not found.");
   }
   if (request.method !== "POST") throw new HttpError(405, "Use GET or POST.");
+  if (url.pathname === "/ingest/media") {
+    return Response.json(await ingestMediaUpload(request, env, owner.userId), {
+      status: 201,
+      headers,
+    });
+  }
   const input = await body(request);
+  if (url.pathname === "/ingest/draft") {
+    const parsed = draftInput.safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Provide valid transaction draft fields.");
+    return ingestion.createDraft(parsed.data);
+  }
+  if (url.pathname === "/ingest/update") {
+    const parsed = draftUpdateInput.safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Provide a valid draft update.");
+    return ingestion.updateDraft(parsed.data);
+  }
+  if (url.pathname === "/ingest/commit") {
+    const parsed = commitDraftInput.safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Choose a valid draft to commit.");
+    return ingestion.commitDraft(parsed.data.id, {
+      allowDuplicate: parsed.data.allowDuplicate,
+      groupId: parsed.data.groupId,
+    });
+  }
+  if (url.pathname === "/ingest/reject") {
+    const parsed = rejectDraftInput.safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Choose a valid draft to reject.");
+    return ingestion.rejectDraft(parsed.data.id);
+  }
+  if (url.pathname === "/ai/reset-rules" || url.pathname === "/ai/undo-rules") {
+    const parsed = z.strictObject({ expectedRevision: z.int().positive() }).safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Choose the current revision.");
+    return restorePolicy(
+      env.DB,
+      owner.userId,
+      parsed.data.expectedRevision,
+      url.pathname === "/ai/reset-rules" ? "reset" : "undo",
+    );
+  }
   if (url.pathname === "/ai/access") {
     const parsed = z
       .strictObject({
         consentId: z.string().min(1).max(200),
         access: z.enum(["read", "write", "revoked"]),
+        allowRules: z.boolean().optional(),
+        generation: z.int().nonnegative().optional(),
       })
       .safeParse(input);
-    if (!parsed.success) throw new HttpError(400, "Choose an AI connection and access level.");
+    if (
+      !parsed.success ||
+      (parsed.data.allowRules !== undefined && parsed.data.generation === undefined)
+    )
+      throw new HttpError(400, "Choose an AI connection and access level.");
     await new GroupChanges(env.DB, owner.userId).setAccess(
       parsed.data.consentId,
       parsed.data.access,
+      parsed.data.allowRules,
+      parsed.data.generation,
     );
     return { saved: true };
   }
@@ -140,16 +241,22 @@ async function route(request: Request, env: Env) {
   }
   if (url.pathname === "/preferences") {
     const preferences = readPreferencesInput(input);
-    if (preferences === null) throw new HttpError(400, "Choose a positive amount and Groups.");
+    if (preferences === null) throw new HttpError(400, "Choose Groups.");
     return ledger.savePreferences(preferences);
   }
   if (url.pathname === "/payee-group") {
-    fields(input, ["counterparty", "group"]);
+    fields(input, ["counterparty", "group", "onlyUnassigned"]);
     const counterparty = text(input.counterparty);
     const group = input.group === null ? null : groups.find(({ id }) => id === input.group)?.id;
     if (group === undefined) throw new HttpError(400, "Choose a Group.");
-    await ledger.setPayeeGroup({ counterparty, group });
-    return { saved: true };
+    if (input.onlyUnassigned !== undefined && input.onlyUnassigned !== true)
+      throw new HttpError(400, "Invalid request.");
+    const id = await ledger.setPayeeGroup({
+      counterparty,
+      group,
+      ...(input.onlyUnassigned ? { onlyUnassigned: true as const } : {}),
+    });
+    return { saved: true, id };
   }
   if (url.pathname === "/repeating-end") {
     fields(input, ["counterparty", "currency", "lastPaidAt"]);
@@ -205,6 +312,10 @@ async function route(request: Request, env: Env) {
       ...(input.error === undefined ? {} : { error: text(input.error, 200) }),
     });
   }
+  if (url.pathname === "/gmail/sync") {
+    fields(input, []);
+    return requestGmailSync(env, owner);
+  }
   if (url.pathname === "/gmail/import") {
     fields(input, []);
     return requestGmailImport(env, owner);
@@ -217,10 +328,11 @@ async function route(request: Request, env: Env) {
 }
 
 const worker = {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (
       path === "/mcp" ||
+      path === "/mcp/media" ||
       path === "/.well-known/oauth-protected-resource" ||
       path === "/.well-known/oauth-protected-resource/mcp"
     )
@@ -231,7 +343,17 @@ const worker = {
       "X-Content-Type-Options": "nosniff",
     };
     try {
-      return Response.json(await route(request, env), { headers });
+      const data = await route(request, env, headers);
+      if (data instanceof Response) return data;
+      if (
+        ctx &&
+        env.APP_ORIGIN === stagingOrigin &&
+        path === "/home" &&
+        !new URL(request.url).searchParams.has("revision")
+      ) {
+        ctx.waitUntil(maintainStaging(env).catch(() => console.error("fud_schedule_failed")));
+      }
+      return Response.json(data, { headers });
     } catch (error) {
       if (error instanceof HttpError)
         return Response.json({ error: error.message }, { status: error.status, headers });
@@ -265,11 +387,27 @@ const worker = {
       }
     }
   },
-  async scheduled(_controller: unknown, env: Env) {
-    const results = await Promise.allSettled([resumeGmail(env), resumeAlerts(env)]);
+  async scheduled(controller: { scheduledTime: number } | null, env: Env) {
+    const results = await Promise.allSettled([
+      resumeGmail(env),
+      resumeAlerts(env),
+      controller &&
+      (env.APP_ORIGIN === stagingOrigin || new Date(controller.scheduledTime).getUTCMinutes() === 0)
+        ? checkHome(env.DB, controller.scheduledTime)
+        : undefined,
+    ]);
     if (results.some((result) => result.status === "rejected"))
       console.error("fud_schedule_failed");
   },
 };
+
+// Staging has no Cron slot. Recover stuck imports on an authenticated open.
+async function maintainStaging(env: Env) {
+  const now = Date.now();
+  const due = await env.DB.prepare("SELECT 1 FROM ownerHomeState WHERE userId=? AND checkedAt<?")
+    .bind(env.FUD_STAGING_OWNER_ID, now - 55 * 60_000)
+    .first();
+  if (due) await worker.scheduled({ scheduledTime: now }, env);
+}
 
 export default worker;

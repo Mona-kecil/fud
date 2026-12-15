@@ -87,10 +87,19 @@ export function paceSelectionReducer(
   }
 }
 
-/**
- * One y scale for both lines, so they compare. Zero sits on the floor unless a refund
- * pulls Everyday below it; the top keeps a little headroom for the dots.
- */
+// Both charts anchor bars at zero, even when refunds outweigh all spending.
+export function spendingBars(values: number[]) {
+  const low = Math.min(0, ...values);
+  const range = Math.max(0, ...values) - low || 1;
+  const position = (value: number) => (value - low) / range;
+  return {
+    position,
+    bottom: (value: number) => `${position(Math.min(0, value)) * 100}%`,
+    height: (value: number) => `${(Math.abs(value) / range) * 100}%`,
+  };
+}
+
+// Keep both lines on the same scale with headroom for the dots.
 export function paceScale(values: number[], top: number, floor: number) {
   const max = Math.max(0, ...values) * 1.06 || 1;
   const min = Math.min(0, ...values);

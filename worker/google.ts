@@ -1,5 +1,7 @@
+import { boundedJson } from "./bounded-json";
 import type { EmailPayload } from "../domain/emailPayload";
-import { emailSources, type EmailSourceId } from "../domain/gmail";
+import { receiptTerms } from "../domain/receipt";
+import { emailSources, generalSubject, type EmailSourceId } from "../domain/gmail";
 
 export const gmailScope = "https://www.googleapis.com/auth/gmail.readonly";
 const api = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -30,32 +32,10 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 async function json(response: Response, limit: number): Promise<unknown> {
-  if (!response.body) throw new GoogleError("format");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) {
-        await reader.cancel();
-        throw new GoogleError("format");
-      }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return await boundedJson(response, limit);
   } catch {
     throw new GoogleError("format");
-  } finally {
-    reader.releaseLock();
   }
 }
 
@@ -167,6 +147,10 @@ function receiptQuery(filter: ReceiptFilter) {
       const subjects = source.subjects.map((subject) => `subject:"${subject}"`).join(" ");
       return `(${source.sender === null ? `in:sent from:${filter.mailbox}` : `from:${source.sender}`} {${subjects}})`;
     });
+  if (filter.sources.includes("receipts")) {
+    const terms = receiptTerms.map((term) => `subject:"${term}"`).join(" ");
+    branches.push(`({${terms}} -in:sent -in:drafts smaller:${maxBodyBytes + 1})`);
+  }
   // Widen second-grained search edges; metadata enforces the exact millisecond window.
   return `{${branches.join(" ")}} after:${Math.floor(filter.from / 1000) - 1} before:${Math.ceil(filter.through / 1000)} -in:spam -in:trash`;
 }
@@ -220,6 +204,39 @@ function senderAddress(value: string) {
   return (match?.[1] ?? match?.[2])?.toLowerCase() ?? null;
 }
 
+function authenticatedSender(items: Header[], address: string) {
+  if (
+    address.length > 254 ||
+    !/^[a-z\d.!#$%&'*+/=?^_`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(address)
+  )
+    return false;
+  const domain = address.split("@")[1];
+  const gmailResults = items.filter(
+    (h) => h.name === "authentication-results" && /^mx\.google\.com\s*;/i.test(h.value.trim()),
+  );
+  if (gmailResults.length !== 1) return false;
+  const result = gmailResults[0].value;
+  // Check the receiving MX's result for this From domain. A pass for another identity is insufficient.
+  const checks = result
+    .toLowerCase()
+    .split(";")
+    .map((part) => part.trim());
+  const dmarc = checks.find((part) => part.startsWith("dmarc="));
+  if (dmarc) {
+    const aligned = /\bheader\.from=([a-z\d.-]+)(?:\s|$)/.exec(dmarc)?.[1];
+    return (
+      /^dmarc=pass\b/.test(dmarc) &&
+      !!aligned &&
+      (domain === aligned || domain.endsWith("." + aligned))
+    );
+  }
+  return checks.some(
+    (check) =>
+      /^dkim=pass\b/.test(check) &&
+      /\bheader\.(?:i=[^@\s]*@|d=)([a-z\d.-]+)(?:\s|$)/.exec(check)?.[1] === domain,
+  );
+}
+
 function admitted(value: unknown, id: string, filter: ReceiptFilter): EmailPayload | null {
   const message = record(value);
   if (message.id !== id) return null;
@@ -250,7 +267,19 @@ function admitted(value: unknown, id: string, filter: ReceiptFilter): EmailPaylo
         ? address === filter.mailbox && labelIds.includes("SENT")
         : address === source.sender),
   );
-  if (!source) return null;
+  if (!source) {
+    if (
+      !filter.sources.includes("receipts") ||
+      !address ||
+      address === filter.mailbox ||
+      labelIds.includes("SENT") ||
+      labelIds.includes("DRAFT") ||
+      !generalSubject(subject) ||
+      !authenticatedSender(items, address)
+    )
+      return null;
+    return { gmailMessageId: id, from: address, subject, receivedAt };
+  }
   // Persist canonical receipt headers, not caller-controlled display names or other headers.
   return { gmailMessageId: id, from: source.sender ?? filter.mailbox, subject, receivedAt };
 }
@@ -310,11 +339,16 @@ export async function readReceipt(
   url.searchParams.set("fields", "id,internalDate,labelIds,sizeEstimate,payload(headers)");
   url.searchParams.append("metadataHeaders", "From");
   url.searchParams.append("metadataHeaders", "Subject");
+  if (filter.sources.includes("receipts"))
+    url.searchParams.append("metadataHeaders", "Authentication-Results");
   const metadata = await gmail(token, url);
   if (!metadata) return null;
   let email: EmailPayload | null;
+  let size: unknown;
   try {
-    email = admitted(await json(metadata, 64 * 1024), id, filter);
+    const info = record(await json(metadata, 64 * 1024));
+    email = admitted(info, id, filter);
+    size = info.sizeEstimate;
   } catch (error) {
     if (error instanceof GoogleError && error.code === "format") return null;
     throw error;
@@ -329,7 +363,15 @@ export async function readReceipt(
   if (!full) return null;
   try {
     const message = record(await json(full, 768 * 1024));
-    if (!admitted(message, id, filter)) return null;
+    const checked = admitted(message, id, filter);
+    if (
+      !checked ||
+      checked.from !== email.from ||
+      checked.subject !== email.subject ||
+      checked.receivedAt !== email.receivedAt ||
+      message.sizeEstimate !== size
+    )
+      return null;
     return { ...email, ...inlineBodies(message.payload) };
   } catch (error) {
     if (!(error instanceof GoogleError) || error.code === "format") return email;

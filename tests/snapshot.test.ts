@@ -62,7 +62,6 @@ test("snapshots stay Owner-scoped, keep the current and recent months, and clear
   const data = {
     data: monthData(),
     trends: { today: "2026-10-09", months: [], groups: [] },
-    emails: [],
     latestEmailAt: null,
     publicKey: null,
     preferences: { ...defaultPreferences, onboarded: true },
