@@ -7,7 +7,8 @@ import { calc } from "../domain/calc";
 import { resolveCategories } from "../domain/groupSuggestion";
 import { applyMigrations } from "../scripts/local-schema.mjs";
 import { readCategories } from "../worker/category-book";
-import { planQuery, resolvePeriod, runQuery } from "../worker/query";
+import { meter } from "../worker/metrics";
+import { createQuerySession, planQuery, resolvePeriod, runQuery } from "../worker/query";
 import { all, facts, spent } from "./fixtures/ask-expected";
 import { B_ONLY, OWNER_A, OWNER_B, TODAY, fixtureRows, seedFixture } from "./fixtures/ask-fixture";
 
@@ -956,10 +957,12 @@ test("injection probes arrive as bound parameters; no statement carries a payloa
     },
     spy,
   );
-  const statements = seen.filter((sql) => sql.startsWith("WITH cat"));
+  const statements = seen.filter(
+    (sql) => sql.includes("FROM transactions") && sql.includes("occurredAt"),
+  );
   expect(statements.length).toBeGreaterThan(0);
-  expect(statements[0]).toMatch(/amount_minor >= \?/);
-  expect(statements[0]).toMatch(/amount_minor <= \?/);
+  expect(statements[0]).toMatch(/t\.amountMinor >= \?/);
+  expect(statements[0]).toMatch(/t\.amountMinor <= \?/);
   expect(statements[0]).not.toMatch(/12345700|98765300|123457|987653/);
   for (const sql of statements) {
     expect(sql).not.toMatch(/DROP|UNION|OR 1=1|RAHASIA|owner_b/i);
@@ -1041,6 +1044,47 @@ test("category follows saved assignments first and a confident guess second", as
       })
     ).rows[0].spent,
   ).toBe(1500);
+});
+
+test("query stays linear in window rows and session reuses overlapping windows", async () => {
+  const todayMeter = meter(db);
+  await runQuery(todayMeter.database, OWNER_A, TODAY, {
+    measures: ["spent"],
+    filter: { period: "today" },
+  });
+  expect(todayMeter.stats.rowsRead).toBeLessThan(50);
+
+  const yearMeter = meter(db);
+  const session = createQuerySession(yearMeter.database, OWNER_A);
+  const first = await runQuery(
+    yearMeter.database,
+    OWNER_A,
+    TODAY,
+    { measures: ["spent"], dimensions: ["month"], filter: { period: "last_12_months" } },
+    session,
+  );
+  expect("error" in first).toBe(false);
+  const afterFirst = yearMeter.stats.rowsRead;
+  expect(afterFirst).toBeLessThan(4000);
+
+  const second = await runQuery(
+    yearMeter.database,
+    OWNER_A,
+    TODAY,
+    { measures: ["spent"], dimensions: ["day"], filter: { period: "2026-10" } },
+    session,
+  );
+  expect("error" in second).toBe(false);
+  expect(yearMeter.stats.rowsRead).toBe(afterFirst);
+
+  const wrongOwner = await runQuery(
+    yearMeter.database,
+    OWNER_B,
+    TODAY,
+    { measures: ["spent"], filter: { period: "today" } },
+    session,
+  );
+  expect(wrongOwner).toEqual({ error: "Query failed." });
 });
 
 // ---- calc ----
