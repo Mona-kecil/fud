@@ -12,6 +12,7 @@ import {
   shiftDate,
 } from "../domain/spendingSummary";
 import { evaluateAlert } from "../domain/alertRules";
+import { buildPeriodReport, periodWindow, type ExportPeriod } from "../domain/export";
 import type { EmailPayload } from "../domain/emailPayload";
 import { grabBookingCode, grabTrip, type GrabTrip } from "../domain/grab";
 import {
@@ -262,6 +263,29 @@ export class Ledger {
       ends,
       context,
       resolveCategories(rows, context.payees, context.hints),
+    );
+  }
+
+  async payeeMap() {
+    return (await this.categories()).payees;
+  }
+
+  async exportReport({ period, anchorDate }: { period: ExportPeriod; anchorDate: string }) {
+    const window = periodWindow(period, anchorDate);
+    const historyFrom =
+      period === "monthly" ? monthStart(shiftMonth(anchorDate.slice(0, 7), -6)) : window.fromMs;
+    const [rows, context] = await Promise.all([
+      this.transactions(historyFrom, window.beforeMs),
+      this.recordContext(),
+    ]);
+    return buildPeriodReport(
+      rows,
+      resolveCategories(rows, context.payees, context.hints).effective,
+      {
+        period,
+        anchorDate,
+        rules: context.rules,
+      },
     );
   }
 
