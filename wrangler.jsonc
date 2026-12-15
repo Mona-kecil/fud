@@ -4,6 +4,7 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-07-30",
   "compatibility_flags": ["nodejs_compat"],
+  "ai": { "binding": "AI" },
   "d1_databases": [
     {
       "binding": "DB",
@@ -56,6 +57,7 @@
           "migrations_dir": "migrations",
         },
       ],
+      "ai": { "binding": "AI" },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "fud-jobs-staging" }],
         "consumers": [
@@ -87,6 +89,7 @@
           "migrations_dir": "migrations",
         },
       ],
+      "ai": { "binding": "AI" },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "fud-jobs" }],
         "consumers": [
