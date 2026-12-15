@@ -19,11 +19,12 @@ export class GroupChanges {
   }
 
   async grant(caller: McpOwner) {
+    const initialAccess = caller.scopes?.includes("fud:write") ? "write" : "read";
     await this.db
       .prepare(
-        "INSERT INTO mcpGrants (userId, consentId, clientId, access, createdAt) VALUES (?, ?, ?, 'read', ?) ON CONFLICT DO NOTHING",
+        "INSERT INTO mcpGrants (userId, consentId, clientId, access, createdAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
       )
-      .bind(this.userId, caller.consentId, caller.clientId, Date.now())
+      .bind(this.userId, caller.consentId, caller.clientId, initialAccess, Date.now())
       .run();
     const row = aiGrant.parse(
       await this.db

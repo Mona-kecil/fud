@@ -2,7 +2,12 @@ import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
 
-export type McpOwner = Readonly<{ userId: string; clientId: string; consentId: string }>;
+export type McpOwner = Readonly<{
+  userId: string;
+  clientId: string;
+  consentId: string;
+  scopes?: readonly string[];
+}>;
 
 let cached: { origin: string; keys: ReturnType<typeof createRemoteJWKSet> } | undefined;
 
@@ -33,7 +38,14 @@ export async function requireMcpOwner(request: Request, env: Env): Promise<McpOw
       !payload.sid
     )
       throw new HttpError(401, "Use a Fud MCP user access token.");
-    return { userId: payload.sub, clientId: payload.client_id, consentId: payload.sid };
+    const scopes =
+      typeof payload.scope === "string"
+        ? payload.scope
+            .split(/\s+/)
+            .map((entry) => entry.trim())
+            .filter(Boolean)
+        : [];
+    return { userId: payload.sub, clientId: payload.client_id, consentId: payload.sid, scopes };
   } catch (error) {
     if (error instanceof HttpError) throw error;
     if (error instanceof errors.JOSEError)

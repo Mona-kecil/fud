@@ -58,9 +58,35 @@ beforeAll(async () => {
       FUD_AGENT_OWNER_ID: "alice",
       FUD_OPERATOR_IDS: "operator",
       FUD_SAMPLE_EVERY: "1",
+      GEMINI_API_KEY: "fixture-gemini-key",
     },
     outboundService: async (request: Request) => {
       calls.push(request.url);
+      if (request.url.includes("generativelanguage.googleapis.com")) {
+        return Response.json({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      amount: 45000,
+                      currency: "IDR",
+                      direction: "debit",
+                      counterparty: "Kopi Kenangan",
+                      occurredDate: "2026-09-10",
+                      suggestedGroupId: "food",
+                      paymentMethod: "QRIS",
+                      notes: "Es kopi susu",
+                      reference: null,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
       if (request.url === "https://ai.sumopod.com/v1/systemone") {
         if (request.headers.get("Authorization") !== "Bearer fixture-provider-key")
           return new Response(null, { status: 401 });
@@ -95,10 +121,11 @@ beforeEach(async () => {
     "merchantTypes",
     "aiUsage",
     "apiMetrics",
+    "transactions",
+    "ingestionSources",
     "groupChangeBatches",
     "mcpGrants",
     "ownerGroupVersions",
-    "transactions",
     "inboundEmails",
     "payees",
     "ownerPreferences",
@@ -154,11 +181,13 @@ async function token(
     expired?: boolean;
     client?: string;
     sid?: boolean;
+    scope?: string;
   } = {},
 ) {
   return new SignJWT({
     client_id: options.client ?? (options.app ? "client_fud" : "client_ai"),
     ...(options.sid === false ? {} : { sid: options.app ? "session" : `consent-${user}` }),
+    ...(options.scope ? { scope: options.scope } : {}),
   })
     .setProtectedHeader({ alg: "RS256", kid: "fixture" })
     .setSubject(user)
@@ -1035,4 +1064,180 @@ test("Operations captures failures that arrive inside a chat stream", async () =
       return report.routes.find((row) => row.endpoint === "chat");
     })
     .toMatchObject({ errors: 1, samples: 0 });
+});
+
+test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voice/CSV drafts, exports reports, and honors Settings revocation", async () => {
+  const metadata = await runtime.dispatchFetch(
+    `${origin}/.well-known/oauth-protected-resource/mcp`,
+  );
+  expect(await metadata.json()).toMatchObject({
+    resource: `${origin}/mcp`,
+    authorization_servers: [issuer],
+    scopes_supported: ["fud:read", "fud:write"],
+  });
+
+  const dadBearer = await token("dad", { scope: "fud:read fud:write" });
+  const status = data(await tool("get_account_status", {}, dadBearer));
+  expect(status).toMatchObject({
+    initialized: true,
+    onboarded: false,
+    gmailConnected: false,
+    access: "write",
+    allowRules: false,
+    pendingDrafts: 0,
+    mediaUploadUrl: `${origin}/mcp/media`,
+    spendingRules: defaultPolicy,
+    preferences: { onboarded: false },
+  });
+
+  expect(
+    (
+      await runtime.dispatchFetch(`${origin}/mcp/media`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${await token("dad", { app: true })}`,
+          "Content-Type": "audio/ogg",
+        },
+        body: new Uint8Array([1, 2, 3]),
+      })
+    ).status,
+  ).toBe(401);
+  expect(
+    (
+      await runtime.dispatchFetch(`${origin}/ingest/media`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${dadBearer}`,
+          "Content-Type": "audio/ogg",
+        },
+        body: new Uint8Array([1, 2, 3]),
+      })
+    ).status,
+  ).toBe(401);
+  expect(
+    (
+      await runtime.dispatchFetch(
+        `${origin}/export?period=weekly&date=2026-09-14&format=whatsapp`,
+        {
+          headers: { Authorization: `Bearer ${dadBearer}` },
+        },
+      )
+    ).status,
+  ).toBe(401);
+
+  const readOnlyBearer = await token("alice");
+  const geminiCallsBefore = calls.filter((url) => url.includes("generativelanguage")).length;
+  expect(
+    (
+      await runtime.dispatchFetch(`${origin}/mcp/media`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${readOnlyBearer}`,
+          "Content-Type": "audio/ogg",
+        },
+        body: new Uint8Array([1, 2, 3]),
+      })
+    ).status,
+  ).toBe(403);
+  expect(calls.filter((url) => url.includes("generativelanguage")).length).toBe(geminiCallsBefore);
+
+  const upload = await runtime.dispatchFetch(`${origin}/mcp/media`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${dadBearer}`,
+      "Content-Type": "audio/ogg; codecs=opus",
+      "X-Fud-Date": "2026-09-10",
+    },
+    body: new Uint8Array([79, 103, 103, 83]),
+  });
+  expect(upload.status).toBe(201);
+  const uploaded = z
+    .object({
+      draft: z.object({
+        id: z.string().uuid(),
+        kind: z.literal("voice"),
+        amountMinor: z.literal(4_500_000),
+        counterparty: z.literal("Kopi Kenangan"),
+        suggestedGroupId: z.literal("food"),
+      }),
+      duplicates: z.array(z.unknown()),
+    })
+    .parse(await upload.json());
+
+  const committed = data(
+    await tool("commit_draft", { id: uploaded.draft.id, groupId: "food" }, dadBearer),
+  );
+  expect(committed).toMatchObject({
+    alreadyCommitted: false,
+    draft: { status: "committed" },
+  });
+
+  expect(
+    data(await tool("suggest_payee_group", { counterparty: "Indomaret Kemang" }, dadBearer)),
+  ).toEqual({
+    payeeKey: "INDOMARET KEMANG",
+    groupId: "groceries",
+    source: "deterministic",
+    confidence: 1,
+  });
+
+  const csv = "Tanggal,Keterangan,Debit\n2026-09-11,Indomaret Kemang,132.400";
+  const preview = data(await tool("import_csv_preview", { csv }, dadBearer));
+  expect(preview).toMatchObject({
+    rows: [
+      { counterparty: "Indomaret Kemang", amountMinor: 13_240_000, occurredDate: "2026-09-11" },
+    ],
+  });
+  const imported = z
+    .object({
+      created: z.literal(1),
+      drafts: z.array(z.object({ draft: z.object({ id: z.string().uuid() }) })),
+    })
+    .parse(data(await tool("import_csv_drafts", { csv }, dadBearer)));
+  await tool("commit_draft", { id: imported.drafts[0].draft.id, groupId: "groceries" }, dadBearer);
+
+  const waExport = data(
+    await tool(
+      "export_report",
+      { period: "weekly", date: "2026-09-14", format: "whatsapp" },
+      dadBearer,
+    ),
+  );
+  expect(waExport).toMatchObject({
+    period: "weekly",
+    from: "2026-09-08",
+    through: "2026-09-14",
+    format: "whatsapp",
+  });
+  const waText = z.object({ content: z.string() }).parse(waExport).content;
+  expect(waText).toContain("Rp 177.400");
+  expect(waText).not.toContain("Big Payment");
+
+  const webCsv = await runtime.dispatchFetch(
+    `${origin}/export?period=weekly&date=2026-09-14&format=csv`,
+    { headers: { Authorization: `Bearer ${await token("dad", { app: true })}` } },
+  );
+  expect(webCsv.status).toBe(200);
+  expect(webCsv.headers.get("content-type")).toContain("text/csv");
+  const csvBytes = new Uint8Array(await webCsv.arrayBuffer());
+  expect([...csvBytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  const csvBody = new TextDecoder("utf-8").decode(csvBytes);
+  expect(csvBody).toContain("Kopi Kenangan");
+  expect(csvBody).toContain("Indomaret Kemang");
+
+  expect((await app("ai/access", { consentId: "consent-dad", access: "read" }, "dad")).status).toBe(
+    200,
+  );
+  expect(
+    await tool(
+      "draft_transaction",
+      {
+        kind: "manual",
+        amountMinor: 1_000_000,
+        counterparty: "Test",
+        occurredDate: "2026-09-12",
+      },
+      await token("dad", { scope: "fud:read fud:write" }),
+    ),
+  ).toMatchObject({ result: { isError: true } });
 });

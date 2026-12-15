@@ -131,7 +131,8 @@ export const payeeSchema: z.ZodType<PayeeData> = z.object({
   automaticGroup: group.optional(),
   transactions: z.array(
     transaction.extend({
-      emailId: z.string(),
+      emailId: z.string().nullable(),
+      sourceId: z.string().optional(),
       parserId: z.string(),
       reference: z.string().optional(),
     }),
