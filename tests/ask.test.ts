@@ -403,6 +403,25 @@ test("full mode writes through the Correction path and the batch undoes", async 
   expect(await group("STUDIO Ω")).toBeNull();
 });
 
+test("set_category invalidates the session category cache within the same question", async () => {
+  await setMode("full");
+  const entertainmentQuery = {
+    measures: ["spent"],
+    filter: { period: "2026-10", category: "Hiburan" },
+  };
+  replies.push(
+    call("query", entertainmentQuery, "q1"),
+    call("set_category", { merchant: "STUDIO Ω", category: "entertainment" }, "c1"),
+    call("query", entertainmentQuery, "q2"),
+    say("Sekarang Rp 1.500 di Hiburan."),
+  );
+  const result = await ask("cek hiburan lalu ubah studio jadi hiburan lalu cek lagi");
+  const queries = result.evidence.filter((item) => item.kind === "query");
+  expect(queries).toHaveLength(2);
+  expect((queries[0].rows[0] as { spent: number }).spent).toBe(0);
+  expect((queries[1].rows[0] as { spent: number }).spent).toBe(1500);
+});
+
 test("a merchant that matches several Payees returns candidates and writes nothing", async () => {
   await setMode("full");
   replies.push(call("set_category", { merchant: "maple", category: "Belanja" }), say("Yang mana?"));
