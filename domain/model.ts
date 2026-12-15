@@ -4,7 +4,8 @@ import type { ParsedTransaction } from "./parsers";
 export type Transaction = ParsedTransaction & {
   _id: string;
   _creationTime: number;
-  emailId: string;
+  emailId: string | null;
+  sourceId?: string;
   parserId: string;
 };
 
