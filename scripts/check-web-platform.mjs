@@ -190,9 +190,7 @@ try {
   assert.equal(privateReads, 0, "Public pages must not read private records");
   for (const path of ["/demo", "/demo/emails"]) {
     assert.equal((await runtime.dispatchFetch("https://fud.example" + path)).status, 404);
-    const local = await runtime.dispatchFetch("http://localhost:3100" + path);
-    assert.equal(local.status, 200);
-    if (path === "/demo") assert((await local.text()).includes("Maple Market"));
+    assert.equal((await runtime.dispatchFetch("http://localhost:3100" + path)).status, 404);
   }
   const signedIn = await runtime.dispatchFetch("https://preview.fud.example/sign-in", {
     redirect: "manual",
@@ -260,13 +258,6 @@ try {
     !html[0].includes("SSR FIXTURE BOB CAFE") && !html[1].includes("SSR FIXTURE ALICE CAFE"),
     "Concurrent Owners must stay isolated",
   );
-  const reads = privateReads;
-  await (
-    await runtime.dispatchFetch("https://fud.example/demo", {
-      headers: { Cookie: sessions.get("alice").cookie },
-    })
-  ).text();
-  assert.equal(privateReads, reads, "Demo must bypass private reads even with a session cookie");
   denied = true;
   const rejected = await runtime.dispatchFetch("https://fud.example/", {
     headers: { Cookie: sessions.get("alice").cookie },
@@ -372,7 +363,7 @@ try {
       redirect: "manual",
     });
     assert.equal(landing.status, 503, "Staging must fail closed without its secrets");
-    assert.equal((await preview.dispatchFetch(origin + "/demo", { headers })).status, 404);
+    assert.equal((await preview.dispatchFetch(origin + "/demo", { headers })).status, 503);
     const record = await preview.dispatchFetch("https://preview.example/", { headers });
     assert.equal(record.status, 200);
     const html = await record.text();
@@ -466,7 +457,7 @@ try {
     await staging.dispose();
   }
   console.log(
-    "Cloudflare platform check passed. SSR, PKCE, Owner, local demo, private staging and branch isolation passed.",
+    "Cloudflare platform check passed. SSR, PKCE, Owner, private staging and branch isolation passed.",
   );
 } finally {
   await runtime.dispose();

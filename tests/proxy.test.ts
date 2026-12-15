@@ -10,7 +10,7 @@ beforeEach(() => {
   mocks.authHandle.mockReturnValue(mocks.authenticate);
 });
 
-test("public app assets and demo bypass AuthKit while private and similar paths use it", async () => {
+test("public app assets bypass AuthKit while private and similar paths use it", async () => {
   const publicPaths = [
     "/icon.png?icon=fixture",
     "/mascot-hug-v1.png",
@@ -22,14 +22,13 @@ test("public app assets and demo bypass AuthKit while private and similar paths 
     "/manifest.webmanifest",
     "/sw.js",
     "/_app/immutable/app.js",
-    "/demo?month=2026-10",
-    "/demo/payee?name=fixture",
   ];
   const privatePaths = [
     "/",
     "/settings",
     "/payee?name=fixture",
     "/trends",
+    "/demo?month=2026-10",
     "/api/fud/dashboard?month=2026-10",
     "/api/fud/payee-group",
     "/api/fud/mascot-hug-v1.png",

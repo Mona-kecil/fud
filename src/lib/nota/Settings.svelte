@@ -10,9 +10,7 @@
   import styles from "../../../app/nota/nota.module.css";
   import ThemePicker from "./ThemePicker.svelte";
 
-  let props:
-    { onboarding: true; onDone: () => void } | { onboarding?: false; onStart: () => void } =
-    $props();
+  let props: { onboarding: true; onDone: () => void } | { onboarding?: false } = $props();
   const nota = getNota();
   let { live } = $derived(nota);
   let aiOpen = $state(false);
@@ -51,11 +49,7 @@
           class={styles.setupMascot}
         />
       </div>
-      {#if live.demo}
-        <p class={styles.lead}>Demo memakai transaksi contoh.</p>
-      {:else}
-        <GmailControl beforeConnect={finishSetup} />
-      {/if}
+      <GmailControl beforeConnect={finishSetup} />
       {#if failed}
         <p class={styles.failure} role="alert">Pengaturan belum tersimpan. Coba lagi.</p>
       {/if}
@@ -72,44 +66,28 @@
           }
         }}
       >
-        {live.demo ? "Buka demo" : "Lewati, buka Fud"}
+        Lewati, buka Fud
       </button>
     {:else}
       <h1 class={styles.screenTitle}>Pengaturan</h1>
       <ThemePicker />
-      {#if !live.demo}<GmailControl />{/if}
+      <GmailControl />
       <section class={styles.settingsSection}>
         <h2 class={styles.slipTitle}>Notifikasi</h2>
 
-        {#if live.demo}
-          <p class={styles.rule}>Demo tidak mengirim notifikasi.</p>
-        {:else if live.alerts}
+        {#if live.alerts}
           <PushControl {...live.alerts} />
         {/if}
       </section>
 
-      {#if !live.demo}
-        <details id="akses-ai" class={styles.settingsSection} bind:open={aiOpen}>
-          <summary class={styles.slipTitle}>Akses AI</summary>
-          {#if aiOpen}<AiControl embedded onUndo={() => void live.refresh?.()} />{/if}
-        </details>
-      {/if}
+      <details id="akses-ai" class={styles.settingsSection} bind:open={aiOpen}>
+        <summary class={styles.slipTitle}>Akses AI</summary>
+        {#if aiOpen}<AiControl embedded onUndo={() => void live.refresh?.()} />{/if}
+      </details>
 
-      {#if live.demo}
-        <div class={styles.settingsActions}>
-          <button class={styles.button} data-quiet="" onclick={live.demo.reset}>
-            Atur ulang demo
-          </button>
-
-          <button class={styles.button} data-quiet="" onclick={props.onStart}>
-            Coba pengenalan
-          </button>
-        </div>
-      {:else}
-        <a class={styles.chip} href={resolve("/sign-out")} onclick={signOut} onauxclick={signOut}>
-          Keluar
-        </a>
-      {/if}
+      <a class={styles.chip} href={resolve("/sign-out")} onclick={signOut} onauxclick={signOut}>
+        Keluar
+      </a>
     {/if}
   </div>
 {/if}

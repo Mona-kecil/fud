@@ -27,12 +27,7 @@
   const toggle = (key: string) =>
     (opened = opened.includes(key) ? opened.filter((open) => open !== key) : [...opened, key]);
   const full = $derived(
-    screenHref(
-      "inbox",
-      nota.live.month,
-      { page: 1, group: undefined, query: "" },
-      nota.live.demo ? "/demo" : "",
-    ),
+    screenHref("inbox", nota.live.month, { page: 1, group: undefined, query: "" }),
   );
 </script>
 

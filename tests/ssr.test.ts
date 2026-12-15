@@ -159,21 +159,9 @@ test.each(["server", "transport", "invalid"])(
   },
 );
 
-test("demo and signed-out pages read no private data", async () => {
+test("signed-out pages read no private data", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  await expect(loadBootstrap(request("/demo/settings"))).rejects.toMatchObject({ status: 404 });
-  const demo = await loadBootstrap(
-    event(new Request("http://localhost:3100/demo/settings?month=2026-08")),
-  );
-  expect(demo.bootstrap).toMatchObject({
-    kind: "demo",
-    now,
-    url: "http://localhost:3100/demo/settings?month=2026-08",
-  });
-  const chosen = event(new Request("http://localhost:3100/demo"));
-  chosen.cookies.set("demo.nota.view", "blocks", { path: "/" });
-  expect((await loadBootstrap(chosen)).bootstrap).not.toHaveProperty("initialView");
   expect(await loadBootstrap(event(new Request("https://fud.example/settings")))).toEqual({
     bootstrap: { kind: "signed-out" },
   });

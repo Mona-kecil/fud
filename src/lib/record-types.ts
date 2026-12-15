@@ -45,7 +45,6 @@ export type Live = {
   preferences?: OwnerPreferences;
   setPreferences?: (input: PreferencesInput) => Promise<OwnerPreferences>;
   alerts?: PushSettings;
-  demo?: { reset: () => void };
   refresh?: () => Promise<void>;
   refreshing?: boolean;
   refreshError?: boolean;

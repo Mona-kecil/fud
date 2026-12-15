@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { flushSync } from "svelte";
 import SignedOut from "../src/lib/SignedOut.svelte";
 import { act, createElement, createRoot } from "./fixtures/svelte-harness.svelte";
 import { renderSvelte } from "./fixtures/render-svelte";
 import { createResource } from "../src/lib/resource.svelte";
 import { createOwner } from "../src/lib/owner.svelte";
-import { createDemo } from "../src/lib/demo-controller.svelte";
 import { createSaves } from "../src/lib/nota/saves.svelte";
 import { defaultPreferences } from "../domain/preferences";
 import { monthData, liveData } from "./fixtures/nota";
@@ -139,25 +137,6 @@ test("a disposed Owner cannot save a late response into another Owner instance",
   expect(storage.save).not.toHaveBeenCalled();
   expect(second.live.unseen.size).toBe(0);
   second.dispose();
-});
-
-test("fictional demo data is ready before mount and edits persist and reset without API calls", async () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  const url = () => new URL("http://localhost/demo?month=2026-10");
-  const demo = createDemo(url);
-  expect(demo.live.data?.transactions.length).toBeGreaterThan(0);
-  expect(demo.live).not.toHaveProperty("emails");
-  demo.mount();
-  await demo.live.setPayeeGroup("NASI BLOSSOM", "food");
-  flushSync();
-  expect(demo.live.usePayee("NASI BLOSSOM", demo.live.today)?.group).toBe("food");
-  const reopened = createDemo(url);
-  reopened.mount();
-  expect(reopened.live.usePayee("NASI BLOSSOM", reopened.live.today)?.group).toBe("food");
-  reopened.live.demo!.reset();
-  expect(reopened.live.usePayee("NASI BLOSSOM", reopened.live.today)?.group).toBeNull();
-  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("optimistic Group saves block conflicting corrections and expose failed retries", async () => {
