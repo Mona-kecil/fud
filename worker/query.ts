@@ -97,7 +97,7 @@ function subtractIntervals(target: Interval, covered: readonly Interval[]): Inte
 
 export type QuerySession = {
   readonly owner: string;
-  categories: () => Promise<CategoryResolver>;
+  resolver: (full: boolean) => Promise<CategoryResolver>;
   invalidateCategories: () => void;
   readWindow: (from: number, to: number) => Promise<Raw[]>;
   readWindows: (windows: readonly Interval[]) => Promise<Raw[][]>;
@@ -105,20 +105,38 @@ export type QuerySession = {
 
 /** Request-local read cache for one verified Owner. Never store across requests. */
 export function createQuerySession(db: D1Database, owner: string): QuerySession {
-  let categories: Promise<CategoryResolver> | undefined;
+  let categoriesPromise: Promise<CategoryResolver> | undefined;
+  let ownPromise: Promise<CategoryResolver> | undefined;
   let covered: Interval[] = [];
   const rows: Raw[] = [];
   let pending: Promise<void> = Promise.resolve();
 
-  const loadCategories = (): Promise<CategoryResolver> => {
-    if (!categories) {
+  const loadFull = (): Promise<CategoryResolver> => {
+    if (!categoriesPromise) {
       const next = loadCategoryResolver(db, owner).catch((err) => {
-        if (categories === next) categories = undefined;
+        if (categoriesPromise === next) categoriesPromise = undefined;
         throw err;
       });
-      categories = next;
+      categoriesPromise = next;
     }
-    return categories;
+    return categoriesPromise;
+  };
+
+  const loadOwn = (): Promise<CategoryResolver> => {
+    if (!ownPromise) {
+      const next = loadOwnResolver(db, owner).catch((err) => {
+        if (ownPromise === next) ownPromise = undefined;
+        throw err;
+      });
+      ownPromise = next;
+    }
+    return ownPromise;
+  };
+
+  const resolver = (full: boolean): Promise<CategoryResolver> => {
+    if (full) return loadFull();
+    if (categoriesPromise) return categoriesPromise;
+    return loadOwn();
   };
 
   async function ensureCovered(windows: readonly Interval[]): Promise<void> {
@@ -152,13 +170,23 @@ export function createQuerySession(db: D1Database, owner: string): QuerySession 
 
   return {
     owner,
-    categories: loadCategories,
+    resolver,
     invalidateCategories: () => {
-      categories = undefined;
+      categoriesPromise = undefined;
+      ownPromise = undefined;
     },
     readWindow,
     readWindows,
   };
+}
+
+async function loadOwnResolver(db: D1Database, owner: string): Promise<CategoryResolver> {
+  const { results } = await db
+    .prepare(`SELECT name FROM payees WHERE userId = ? AND "group" = 'own'`)
+    .bind(owner)
+    .all<{ name: string }>();
+  const own = new Set(results.map((r) => r.name));
+  return (key) => (own.has(key) ? "own" : null);
 }
 
 export async function loadCategoryResolver(
@@ -686,6 +714,7 @@ const medianOf = (xs: number[]) => {
 type Plan = {
   statements: Statement[];
   windows: Interval[];
+  needsCategories: boolean;
   filterRow: (row: Raw) => boolean;
   finish: (results: Raw[][], categoryOf: CategoryResolver) => QueryResult;
 };
@@ -694,6 +723,10 @@ type Plan = {
 export function planQuery(raw: unknown, today: string): Plan | Failure {
   try {
     const p = validate(raw, today);
+    const needsCategories =
+      p.dimensions.includes("category") ||
+      p.dimensions.includes("transaction") ||
+      p.category !== undefined;
     const filterRow = (row: Raw) => matchesFilter(p, row);
     const period = {
       from: p.period.from,
@@ -730,6 +763,7 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
       return {
         statements: [scan(p, p.period)],
         windows: [windowInterval(p.period)],
+        needsCategories,
         filterRow,
         finish: ([rawRows], categoryOf) => {
           const total = emptyAcc();
@@ -844,6 +878,7 @@ export function planQuery(raw: unknown, today: string): Plan | Failure {
     return {
       statements,
       windows,
+      needsCategories,
       filterRow,
       finish: (results, categoryOf) => {
         const cur = rollup(results[0], categoryOf);
@@ -945,14 +980,16 @@ export async function runQuery(
       if (session.owner !== owner) return { error: "Query failed." };
       const [windows, categoryOf] = await Promise.all([
         session.readWindows(plan.windows),
-        session.categories(),
+        session.resolver(plan.needsCategories),
       ]);
       return plan.finish(
         windows.map((rows) => rows.filter(plan.filterRow)),
         categoryOf,
       );
     }
-    const categoryOf = await loadCategoryResolver(db, owner);
+    const categoryOf = await (plan.needsCategories
+      ? loadCategoryResolver(db, owner)
+      : loadOwnResolver(db, owner));
     const results = await db.batch<Raw>(
       plan.statements.map((s) => db.prepare(s.sql).bind(...scopedParams(s, owner))),
     );
