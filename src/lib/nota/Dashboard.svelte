@@ -23,17 +23,10 @@
   const scale = $derived(Math.max(data.spentMinor, usual ?? 0, 1) * 1.1);
   const mood = $derived(dailyMood(today, live.unseen, data.spentMinor, usual, data.rules));
   const amount = $derived(netAmount(current ? today.amountMinor : data.spentMinor));
-  const all = $derived(
-    screenHref(
-      "inbox",
-      live.month,
-      { page: 1, query: "", group: undefined },
-      live.demo ? "/demo" : "",
-    ),
-  );
+  const all = $derived(screenHref("inbox", live.month, { page: 1, query: "", group: undefined }));
   const connection = $derived(live.gmail?.status?.connection);
   const empty = $derived(!data.transactions.length);
-  const connect = $derived(!live.demo && !connection && live.gmail?.status?.configured);
+  const connect = $derived(!connection && live.gmail?.status?.configured);
   const awaitingFirst = $derived(
     empty && current && connection && connection.lastImportedAt === null,
   );

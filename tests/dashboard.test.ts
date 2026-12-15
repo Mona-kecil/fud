@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Component } from "svelte";
 import { renderSvelte } from "./fixtures/render-svelte";
 import Dashboard from "./fixtures/DashboardHarness.svelte";
-import Demo from "../src/lib/Demo.svelte";
 import ShellRoot from "../src/lib/Root.svelte";
 import type { Bootstrap } from "../src/lib/bootstrap";
 import { defaultPreferences, type OwnerPreferences } from "../domain/preferences";
@@ -758,39 +757,6 @@ test("Gmail errors stay private and failed Google revocation still leaves Fud di
   expect(button("Sambungkan Gmail").disabled).toBe(false);
 });
 
-test("demo edits survive reload, Reset restores samples, and navigation never calls private services", async () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  await mount(Demo, "/demo");
-  expect(container.querySelector("h1")?.textContent).toContain("Hari ini");
-  expect(container.textContent).toContain("Lantern Gate → Maple Court");
-  await mount(Demo, "/demo/payee?name=NASI%20BLOSSOM");
-  expect(container.textContent).not.toContain("Kategori otomatis");
-  expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
-  await correct("Rekening sendiri");
-  expect(sessionStorage.getItem("fud.demo.v1")).toContain('"NASI BLOSSOM","own"');
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await mount(Demo, "/demo/payee?name=NASI%20BLOSSOM&month=2026-08");
-  expect(container.textContent?.replace(/\s+/g, " ")).toContain(
-    "Rekening sendiri · tidak dihitung",
-  );
-  for (const link of container.querySelectorAll<HTMLAnchorElement>('a[href*="month="]'))
-    expect(link.getAttribute("href")).toMatch(/^\/demo(?:[/?])/);
-  await mount(Demo, "/demo/trends?month=2026-08");
-  expect(container.querySelector("h1")?.textContent).toBe("Tren");
-  await mount(Demo, "/demo/emails");
-  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
-  await mount(Demo, "/demo/settings");
-  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
-  expect(container.querySelector('a[href="/sign-out"]')).toBeNull();
-  await click(button("Atur ulang demo"));
-  expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
-  await mount(Demo, "/demo/payee?name=NASI%20BLOSSOM");
-  expect(container.textContent).not.toContain("Kategori otomatis");
-  expect(fetch).not.toHaveBeenCalled();
-});
-
 test("first-use consent preserves existing preferences and skips setup without connecting", async () => {
   let preferences: OwnerPreferences = { ...defaultPreferences };
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
@@ -825,32 +791,6 @@ test("first-use consent preserves existing preferences and skips setup without c
   expect(container.querySelector("input[type=checkbox]")).toBeNull();
   expect(fetch.mock.calls.filter(([path]) => path === "/api/fud/preferences")).toHaveLength(1);
   expect(fetch.mock.calls.some(([path]) => path.endsWith("/gmail/connect"))).toBe(false);
-});
-
-test("demo corrections recalculate the day and month and can be restored without setup", async () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  const amount = () =>
-    container.querySelector('[aria-label="Pengeluaran per hari"] strong')?.textContent;
-  await mount(Demo, "/demo");
-  expect(amount()).toBe("Rp 84.000");
-  await mount(Demo, "/demo/payee?name=KOPI%20LANTERN&section=daily");
-  await correct("Rekening sendiri");
-  expect(amount()).toBe("Rp 36.000");
-  expect(container.querySelector("[data-month-total]")?.textContent).toBe("Rp 3.149.000");
-  await correct("Tebakan Fud");
-  expect(amount()).toBe("Rp 84.000");
-  await mount(Demo, "/demo/settings");
-  await click(button("Atur ulang demo"));
-  expect(sessionStorage.getItem("fud.demo.v1")).toBeNull();
-  await mount(Demo, "/demo/settings?setup=1");
-  expect(container.querySelector("h1")?.textContent).toBe("Mulai dengan Fud");
-  expect(container.textContent).toContain("Demo memakai transaksi contoh");
-  await click(button("Buka demo"));
-  await mount(Demo, window.location.pathname + window.location.search);
-  expect(container.querySelector("[data-month-total]")).not.toBeNull();
-  expect(container.querySelector('a[href="/demo/settings?month=2026-10"]')).not.toBeNull();
-  expect(fetch).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -902,7 +842,7 @@ test.each([
   },
 );
 
-test("an Owner switch revokes the previous browser endpoint before Settings and the demo never checks private push state", async () => {
+test("an Owner switch revokes the previous browser endpoint before Settings", async () => {
   const subscription = {
     endpoint: "https://push.example.invalid/previous-owner",
     unsubscribe: vi.fn(async () => true),
@@ -945,11 +885,6 @@ test("an Owner switch revokes the previous browser endpoint before Settings and 
   expect(requestPermission).not.toHaveBeenCalled();
   expect(registration.pushManager.subscribe).not.toHaveBeenCalled();
   expect(fetch.mock.calls.some(([path]) => path === "/api/fud/push/subscribe")).toBe(false);
-  fetch.mockClear();
-  register.mockClear();
-  await mount(Demo, "/demo/settings");
-  expect(fetch).not.toHaveBeenCalled();
-  expect(register).not.toHaveBeenCalled();
 });
 
 test("a failed reload check can recover through Settings without losing the saved subscription", async () => {
@@ -1054,54 +989,6 @@ test("notification enable and disable preserve subscription payloads and only re
   expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
   expect(button("Aktifkan notifikasi")).toBeDefined();
   expect(container.textContent).not.toContain("Notifikasi aktif di perangkat ini.");
-});
-
-test("Demo keeps backfill under September payment dates and order across reload instead of October import dates", async () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  const days = [22, 21, 20, 18, 14, 11, 9, 7, 5, 2];
-  const checkMonth = (month: string, headingMonth: string, rowMonth: string) => {
-    expect(
-      container.querySelector<HTMLSelectElement>('[aria-label="Bulan transaksi"]')?.value,
-    ).toBe(month);
-    const rows = container.querySelector('[aria-label="Transaksi"]')!;
-    expect(
-      [...rows.querySelectorAll("h2 span:first-child")].map((heading) => heading.textContent),
-    ).toEqual(days.map((day) => `${day} ${headingMonth} 2026`));
-    expect(
-      [...rows.querySelectorAll("[data-transaction] time")].map((time) =>
-        time.textContent?.replace(/\s+/g, " ").trim(),
-      ),
-    ).toEqual(days.map((day) => `${day} ${rowMonth} 2026 · 12:00`));
-    expect(rows.querySelectorAll("[data-transaction]")).toHaveLength(10);
-    expect(rows.querySelector("[data-transaction]")?.textContent).toContain("Maple Market");
-    const backfill = rows.querySelector(`#nota-demo-${month}-0`)!;
-    expect(backfill.parentElement?.querySelector("h2 span:first-child")?.textContent).toBe(
-      `2 ${headingMonth} 2026`,
-    );
-    expect(backfill.querySelector("time")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
-      `2 ${rowMonth} 2026 · 12:00`,
-    );
-    return rows.textContent;
-  };
-  await mount(Demo, "/demo?month=2026-09");
-  const before = checkMonth("2026-09", "September", "Sep");
-  const total = container.querySelector("[data-month-total]")?.textContent;
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await mount(Demo, "/demo?month=2026-09");
-  expect(checkMonth("2026-09", "September", "Sep")).toBe(before);
-  expect(container.querySelector("[data-month-total]")?.textContent).toBe(total);
-  await mount(Demo, "/demo?month=2026-10");
-  const october = container.querySelector('[aria-label="Transaksi"]')!;
-  expect(
-    [...october.querySelectorAll("h2 span:first-child")].map((heading) => heading.textContent),
-  ).toEqual([24, 23, 22, 21, 20, 19, 18, 5, 2].map((day) => `${day} Oktober 2026`));
-  expect(october.querySelectorAll("[data-transaction]")).toHaveLength(11);
-  expect(october.textContent).toContain("uang masuk");
-  expect(october.querySelector("[data-transaction]")?.textContent).toContain("Kopi Lantern");
-  expect(october.querySelector("#nota-demo-2026-10-0 time")?.textContent).toContain("2 Okt 2026");
-  expect(fetch).not.toHaveBeenCalled();
 });
 
 test("an existing Gmail grant only expands when the Owner requests a new Google consent", async () => {

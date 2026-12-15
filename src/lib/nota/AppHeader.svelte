@@ -19,18 +19,13 @@
     href={resolve(nota.href("daily"))}
     onclick={inPlace(() => go(nota.href("daily")))}>fud</a
   >
-  {#if live.demo}<span>Demo</span>{/if}
   <div>
-    {#if !live.demo}
-      <button
-        class={styles.iconButton}
-        aria-label={live.refreshing ? "Memuat…" : "Muat ulang"}
-        disabled={live.refreshing}
-        onclick={() => void live.refresh?.()}><Icon name="RepeatIcon" /></button
-      >
-    {:else}
-      <a class={styles.chip} href={resolve("/sign-in")}>Masuk</a>
-    {/if}
+    <button
+      class={styles.iconButton}
+      aria-label={live.refreshing ? "Memuat…" : "Muat ulang"}
+      disabled={live.refreshing}
+      onclick={() => void live.refresh?.()}><Icon name="RepeatIcon" /></button
+    >
     {#if screen !== "settings"}
       <a
         aria-label="Pengaturan"
@@ -67,12 +62,6 @@
   }
   header > button {
     margin-left: -12px;
-  }
-  span {
-    color: var(--ink-2);
-    font-size: 12px;
-    font-weight: 600;
-    margin: 6px 0 0 10px;
   }
   div {
     margin-left: auto;

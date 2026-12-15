@@ -33,8 +33,7 @@
   const url = $derived(page.shallow?.url ?? page.url);
 
   const params = $derived(url.searchParams);
-  const base = $derived(live.demo ? "/demo" : "");
-  const routePath = $derived(base ? url.pathname.slice(base.length) || "/" : url.pathname);
+  const routePath = $derived(url.pathname);
   const payee = $derived(routePath === "/payee" ? (params.get("name") ?? "") : null);
   const screen = $derived(screenAt(routePath, params));
   let requiredOnboarding = $state(untrack(() => live.preferences?.onboarded === false));
@@ -44,8 +43,8 @@
   const onboarding = $derived(requiredOnboarding || params.get("setup") === "1");
   const selection = $derived(readInboxSelection(params));
   function href(id: Screen) {
-    if (id === "daily") return base || "/";
-    return screenHref(id, live.month, selection, base);
+    if (id === "daily") return "/";
+    return screenHref(id, live.month, selection);
   }
   const initialHref = untrack(() => url.href);
   function back() {
@@ -84,17 +83,17 @@
     if (key === inboxParams(live.month, selection).toString() && screen) screen.scrollTop = 0;
   }
   function monthHref(next: string) {
-    return screenHref("inbox", next, { ...selection, page: 1 }, base);
+    return screenHref("inbox", next, { ...selection, page: 1 });
   }
   function showMonth(next: string) {
     const changed = { ...selection, page: 1 };
     resetInboxScroll(next, changed);
-    go(screenHref("inbox", next, changed, base));
+    go(screenHref("inbox", next, changed));
   }
   function selectMonth(next: string) {
     const changed = { ...selection, page: 1 };
     resetInboxScroll(next, changed);
-    go(screenHref(screen, next, changed, base));
+    go(screenHref(screen, next, changed));
     monthScreen?.scrollTo({ top: 0 });
   }
   function changeInbox(change: InboxChange) {
@@ -116,7 +115,7 @@
     }
     resetInboxScroll(live.month, next);
     go(
-      screenHref("inbox", live.month, next, base),
+      screenHref("inbox", live.month, next),
       change.kind === "query" || change.kind === "clamp-page",
     );
   }
@@ -124,7 +123,7 @@
     const next = inboxParams(live.month, selection);
     if (screen !== "inbox") next.set("section", screen);
     next.set("name", name);
-    return `${base}/payee?${next}`;
+    return `/payee?${next}`;
   }
   let selectedTransaction = $state<Nota["selectedTransaction"]>();
   function openPayee(name: string, transaction?: Nota["selectedTransaction"]) {
@@ -148,7 +147,7 @@
       id,
     });
     if (next === null) return;
-    go(screenHref("inbox", live.month, { page: next, group: undefined, query: "" }, base));
+    go(screenHref("inbox", live.month, { page: next, group: undefined, query: "" }));
     targetTransaction = id;
   }
   $effect(() => {
@@ -232,7 +231,7 @@
         onboarding
         onDone={() => {
           requiredOnboarding = false;
-          go(base || "/", true);
+          go("/", true);
         }}
       />
     </main>
@@ -256,7 +255,7 @@
                 positions={inboxPositions}
               />
             {:else if screen === "settings"}
-              <Settings onStart={() => go(href("settings") + "&setup=1")} />
+              <Settings />
             {:else if screen === "reports" || screen === "trends" || screen === "repeating"}
               <Reports {screen} />
             {:else if !live.data && !(screen === "daily" && live.home)}

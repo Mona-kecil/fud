@@ -4,7 +4,6 @@ import { defaultPolicy } from "../domain/spendingPolicy";
 import { act, createElement, createRoot, type Root } from "./fixtures/svelte-harness.svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import Demo from "../src/lib/Demo.svelte";
 import AiControl from "../src/lib/nota/AiControl.svelte";
 import Nota from "../src/lib/nota/Nota.svelte";
 import { type Live, type PayeeData } from "../src/lib/nota/context";
@@ -143,31 +142,6 @@ test("a category chip previews its scope and the pressed chip is the current cat
     payeeData().counterparty,
     "entertainment",
   );
-});
-test("demo onboarding does not stay open after Back removes setup, and Forward reopens it", async () => {
-  window.history.replaceState(null, "", "/demo/settings?month=2026-10");
-  const render = () => act(async () => root.render(createElement(Demo)));
-  await render();
-  await click(button("Coba pengenalan"));
-  await render();
-  expect(window.location.search).toContain("setup=1");
-  expect(container.querySelector("h1")?.textContent).toBe("Mulai dengan Fud");
-  const travel = async (direction: "back" | "forward") => {
-    await act(async () => {
-      const changed = new Promise<void>((resolve) =>
-        window.addEventListener("popstate", () => resolve(), { once: true }),
-      );
-      window.history[direction]();
-      await changed;
-
-      root.render(createElement(Demo));
-    });
-  };
-  await travel("back");
-  expect(window.location.search).not.toContain("setup=1");
-  expect(container.querySelector("h1")?.textContent).toBe("Pengaturan");
-  await travel("forward");
-  expect(container.querySelector("h1")?.textContent).toBe("Mulai dengan Fud");
 });
 
 test("required Owner onboarding survives a URL without setup and keeps category setup optional", async () => {

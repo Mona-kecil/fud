@@ -1,5 +1,5 @@
 import { requestApi } from "./api";
-import { error, type RequestEvent } from "@sveltejs/kit";
+import { type RequestEvent } from "@sveltejs/kit";
 import { z } from "zod";
 import { jakartaDate, shownMonth } from "../../../app/month";
 import type { Bootstrap, Loaded } from "../bootstrap";
@@ -38,11 +38,7 @@ export async function loadBootstrap(event: BootstrapEvent): Promise<{ bootstrap:
   event.setHeaders(privateHeaders);
   const { url } = event;
   const now = Date.now();
-  const demo = url.pathname === "/demo" || url.pathname.startsWith("/demo/");
-
   const inputUrl = url.href;
-  if (demo && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) error(404);
-  if (demo) return { bootstrap: { kind: "demo", now, url: inputUrl } };
   const { user, accessToken } = event.locals.auth;
   if (!user || !accessToken) return { bootstrap: { kind: "signed-out" } };
   const today = jakartaDate(now);

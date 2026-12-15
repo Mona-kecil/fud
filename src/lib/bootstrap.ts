@@ -6,7 +6,6 @@ export type Loaded<T> =
 
 export type Bootstrap =
   | { kind: "signed-out" }
-  | { kind: "demo"; now: number; url: string }
   | {
       kind: "owner";
       owner: string;

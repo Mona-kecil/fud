@@ -6,8 +6,6 @@ import { privateHeaders } from "$lib/server/headers";
 
 export function isPublicPath(path: string) {
   return (
-    path === "/demo" ||
-    path.startsWith("/demo/") ||
     path.startsWith("/_app/") ||
     /^\/(?:icon\.png|apple-icon\.png|mascot-(?:hug|sorting|welcome)-v1\.png|mascot\.png|logo\.png|manifest\.webmanifest|sw\.js|favicon\.ico)$/.test(
       path,
