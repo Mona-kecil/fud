@@ -53,7 +53,7 @@ describe("categoryBook", () => {
   });
 });
 
-const MODEL = "gemini-decision-2/owner-examples-v1";
+const MODEL = "gemini-decision-2/owner-examples-v2";
 
 type DecisionRequest = {
   model: string;
@@ -102,8 +102,16 @@ describe("payeeAiGroups in D1", () => {
   const cached = async () =>
     (
       await db
-        .prepare('SELECT name, "group", confidence, model FROM payeeAiGroups ORDER BY name')
-        .all<{ name: string; group: string | null; confidence: number | null; model: string }>()
+        .prepare(
+          'SELECT name, "group", suggestion, confidence, model FROM payeeAiGroups ORDER BY name',
+        )
+        .all<{
+          name: string;
+          group: string | null;
+          suggestion: string | null;
+          confidence: number | null;
+          model: string;
+        }>()
     ).results;
   const revision = async (userId: string) =>
     (
@@ -208,7 +216,13 @@ describe("payeeAiGroups in D1", () => {
     await classifyUnknownPayees(env(), "alice", 10);
 
     expect(await cached()).toEqual([
-      { name: "ZETA GADGET", group: "shopping", confidence: 0.88, model: MODEL },
+      {
+        name: "ZETA GADGET",
+        group: "shopping",
+        suggestion: null,
+        confidence: 0.88,
+        model: MODEL,
+      },
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
@@ -273,27 +287,75 @@ describe("payeeAiGroups in D1", () => {
     ]);
   });
 
-  test("low-confidence and people answers cache a null group with confidence and are not asked again", async () => {
+  test("a middling answer caches its first choice as a suggestion, never as a group", async () => {
+    respond = answerAll("food", 0.4);
+    await seed("alice", "Opaque Trading");
+    await classifyUnknownPayees(env(), "alice", 10);
+    expect(await cached()).toEqual([
+      {
+        name: "OPAQUE TRADING",
+        group: null,
+        suggestion: "food",
+        confidence: 0.4,
+        model: MODEL,
+      },
+    ]);
+    const { hints, payees } = await readCategories(db, "alice");
+    expect(hints.automatic.size).toBe(0);
+    expect(payees.size).toBe(0);
+  });
+
+  test("an answer at the confidence line is grouped with no suggestion", async () => {
+    respond = answerAll("food", 0.9);
+    await seed("alice", "Opaque Trading");
+    await classifyUnknownPayees(env(), "alice", 10);
+    expect(await cached()).toEqual([
+      {
+        name: "OPAQUE TRADING",
+        group: "food",
+        suggestion: null,
+        confidence: 0.9,
+        model: MODEL,
+      },
+    ]);
+  });
+
+  test("weak and people answers cache neither group nor suggestion and are not asked again", async () => {
     respond = (req) =>
       Object.fromEntries(
         askedEntries(req).map(({ key, name }) => [
           key,
           name === "BUDI SANTOSO"
-            ? { choice: "people", confidence: 0.94 }
-            : { choice: "shopping", confidence: 0.42 },
+            ? { choice: "people", confidence: 0.8 }
+            : { choice: "shopping", confidence: 0.1 },
         ]),
       );
     await seed("alice", "Opaque Trading");
     await seed("alice", "Budi Santoso");
     await classifyUnknownPayees(env(), "alice", 10);
     expect(await cached()).toEqual([
-      { name: "BUDI SANTOSO", group: null, confidence: 0.94, model: MODEL },
-      { name: "OPAQUE TRADING", group: null, confidence: 0.42, model: MODEL },
+      { name: "BUDI SANTOSO", group: null, suggestion: null, confidence: 0.8, model: MODEL },
+      { name: "OPAQUE TRADING", group: null, suggestion: null, confidence: 0.1, model: MODEL },
     ]);
     expect((await readCategories(db, "alice")).hints.automatic.size).toBe(0);
 
     await classifyUnknownPayees(env(), "alice", 10);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("the hourly backfill asks again about answers cached under the previous prompt version", async () => {
+    await db
+      .prepare(
+        `INSERT INTO payeeAiGroups (userId, name, "group", confidence, model, createdAt)
+         VALUES ('alice', 'OLD ASK', NULL, 0.4, 'gemini-decision-2/owner-examples-v1', 1)`,
+      )
+      .run();
+    await seed("alice", "Old Ask");
+    respond = answerAll("food", 0.4);
+    await classifyUnknownPayees(env(), "alice", 10);
+    expect(await cached()).toEqual([
+      { name: "OLD ASK", group: null, suggestion: "food", confidence: 0.4, model: MODEL },
+    ]);
   });
 
   test("maps each parallel question key p_0..p_n to its matching Payee", async () => {
@@ -393,8 +455,8 @@ describe("payeeAiGroups in D1", () => {
     await classifyUnknownPayees(env(), "alice", 10);
 
     expect(await cached()).toEqual([
-      { name: "ABSTAINED", group: "transport", confidence: 0.81, model: MODEL },
-      { name: "WRONG", group: null, confidence: 0.35, model: MODEL },
+      { name: "ABSTAINED", group: "transport", suggestion: null, confidence: 0.81, model: MODEL },
+      { name: "WRONG", group: null, suggestion: "food", confidence: 0.35, model: MODEL },
     ]);
   });
 
@@ -408,7 +470,7 @@ describe("payeeAiGroups in D1", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(requests()[1].model).toBe("gemini-decision-1");
-    expect((await cached())[0].model).toBe("gemini-decision-1/owner-examples-v1");
+    expect((await cached())[0].model).toBe("gemini-decision-1/owner-examples-v2");
   });
 
   test("sends at most 300 names per call and respects the limit and the Owner", async () => {
@@ -474,14 +536,14 @@ describe("payeeAiGroups in D1", () => {
     const before = await revision("alice");
     await db
       .prepare(
-        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'NEGATIVE', NULL, 0.3, 'gemini-decision-2/owner-examples-v1', 1)",
+        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'NEGATIVE', NULL, 0.3, 'gemini-decision-2/owner-examples-v2', 1)",
       )
       .run();
     expect(await revision("alice")).toBe(before);
 
     await db
       .prepare(
-        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'POSITIVE', 'food', 0.9, 'gemini-decision-2/owner-examples-v1', 1)",
+        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'POSITIVE', 'food', 0.9, 'gemini-decision-2/owner-examples-v2', 1)",
       )
       .run();
     expect(await revision("alice")).toBe(before + 1);
