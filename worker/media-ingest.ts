@@ -68,7 +68,6 @@ export async function ingestMediaUpload(
 
   const jakartaToday = resolveAnchorDate(request.headers.get("X-Fud-Date"));
   const bytes = await readBoundedBytes(request, spec.maxBytes);
-  const draftId = crypto.randomUUID();
   const extracted = await extractWithGemini(
     env,
     { bytes, mimeType: spec.mimeType, kind: spec.kind },
@@ -96,14 +95,6 @@ export async function ingestMediaUpload(
     suggestionSource = suggestion.source === "clef" ? "clef" : null;
   }
 
-  let r2Key: string | null = null;
-  if (env.MEDIA) {
-    r2Key = `${userId}/sources/${draftId}`;
-    await env.MEDIA.put(r2Key, bytes, {
-      httpMetadata: { contentType: spec.mimeType },
-    });
-  }
-
   const ingestion = new Ingestion(env.DB, userId);
   return ingestion.createDraft(
     {
@@ -113,8 +104,6 @@ export async function ingestMediaUpload(
     },
     {
       caller: options.caller,
-      r2Key,
-      id: draftId,
     },
   );
 }
