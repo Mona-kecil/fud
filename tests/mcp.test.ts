@@ -3,7 +3,6 @@ import { applyMigrations } from "../scripts/local-schema.mjs";
 import { checkHome } from "../worker/home-check";
 import { defaultPolicy } from "../domain/spendingPolicy";
 import { updatePolicy } from "../worker/spending-policy";
-import { readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { build } from "esbuild";
 import { unzipSync } from "fflate";
@@ -21,34 +20,14 @@ let privateKey: CryptoKey;
 const origin = "https://api.fud.fixture";
 const issuer = "https://auth.fud.fixture";
 const appIssuer = "https://api.workos.com/user_management/client_fud";
+const reportSecret = "fixture-report-secret-0123456789abcdef";
 const calls: string[] = [];
 
 beforeAll(async () => {
   const pair = await generateKeyPair("RS256", { extractable: true });
   privateKey = pair.privateKey;
   const jwk = { ...(await exportJWK(pair.publicKey)), kid: "fixture", alg: "RS256", use: "sig" };
-  // Mirrors Wrangler's module rules: wasm and fonts stay outside the bundle as Miniflare modules.
-  const assets = new Map<string, { type: "CompiledWasm" | "Data"; path: string }>();
   const bundle = await build({
-    plugins: [
-      {
-        name: "worker-assets",
-        setup(esbuild) {
-          esbuild.onResolve({ filter: /\.(wasm|ttf)$/ }, async (args) => {
-            const resolved = await esbuild.resolve(args.path, {
-              kind: args.kind,
-              resolveDir: args.resolveDir,
-            });
-            const name = resolved.path.split("/").at(-1) ?? args.path;
-            assets.set(name, {
-              type: name.endsWith(".wasm") ? "CompiledWasm" : "Data",
-              path: resolved.path,
-            });
-            return { path: `./${name}`, external: true };
-          });
-        },
-      },
-    ],
     entryPoints: ["worker/index.ts"],
     bundle: true,
     write: false,
@@ -63,18 +42,13 @@ beforeAll(async () => {
   });
   runtime = new Miniflare({
     modules: true,
-    modules: [
-      { type: "ESModule", path: "index.mjs", contents: bundle.outputFiles[0].text },
-      ...[...assets].map(([name, { type, path }]) => ({
-        type,
-        path: name,
-        contents: readFileSync(path),
-      })),
-    ],
+    script: bundle.outputFiles[0].text,
     compatibilityDate: "2026-07-30",
     compatibilityFlags: ["nodejs_compat"],
     d1Databases: ["DB"],
+    r2Buckets: ["REPORTS"],
     bindings: {
+      REPORT_LINK_SECRET: reportSecret,
       WORKOS_CLIENT_ID: "client_fud",
       WORKOS_ISSUER: appIssuer,
       WORKOS_AUTHKIT_ORIGIN: issuer,
@@ -114,7 +88,7 @@ beforeAll(async () => {
   });
   db = await runtime.getD1Database("DB");
   await applyMigrations(db);
-}, 180_000);
+}, 30_000);
 afterAll(async () => runtime?.dispose());
 beforeEach(async () => {
   for (const table of [
@@ -129,6 +103,8 @@ beforeEach(async () => {
     "ownerSpendingRules",
   ])
     await db.prepare(`DELETE FROM ${table}`).run();
+  const reports = await runtime.getR2Bucket("REPORTS");
+  for (const { key } of (await reports.list()).objects) await reports.delete(key);
   await seed("alice", "Studio Ω", "tx-1", 10000, "2026-09-01");
   await seed("alice", "Studio Ω", "tx-2", 1000, "2026-09-02", "credit");
   await seed("alice", "Transfer", "tx-3", 999999, "2026-09-03");
@@ -463,80 +439,6 @@ test("AI category batches require write access, retain history/future scope, und
   expect(state).toMatchObject({
     batches: expect.arrayContaining([expect.objectContaining({ id: batch.id, status: "applied" })]),
   });
-});
-
-test("export files download from /mcp/export with MCP authentication and honor revoked grants", async () => {
-  const bearer = await enable();
-  const query = "period=weekly&date=2026-09-14&format=";
-  const fetchExport = (format: string, authorization?: string) =>
-    runtime.dispatchFetch(`${origin}/mcp/export?${query}${format}`, {
-      headers: authorization ? { Authorization: `Bearer ${authorization}` } : {},
-    });
-
-  expect((await fetchExport("png")).status).toBe(401);
-  expect(
-    (await fetchExport("png", await token("alice", { audience: "https://other" }))).status,
-  ).toBe(401);
-  expect((await fetchExport("tiff", bearer)).status).toBe(400);
-  expect(
-    (
-      await runtime.dispatchFetch(`${origin}/mcp/export?${query}pdf`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${bearer}` },
-      })
-    ).status,
-  ).toBe(405);
-
-  const expected = {
-    png: ["image/png", "fud-weekly-2026-09-14.png"],
-    xlsx: [
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "fud-weekly-2026-09-14.xlsx",
-    ],
-    pdf: ["application/pdf", "fud-weekly-2026-09-14.pdf"],
-  } as const;
-  for (const [format, [contentType, filename]] of Object.entries(expected)) {
-    const response = await fetchExport(format, bearer);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe(contentType);
-    expect(response.headers.get("content-disposition")).toBe(`attachment; filename="${filename}"`);
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    expect(bytes.byteLength).toBeGreaterThan(1000);
-    if (format === "pdf") expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("%PDF");
-    if (format === "png") expect([...bytes.slice(1, 4)]).toEqual([0x50, 0x4e, 0x47]);
-    if (format === "xlsx") expect([...bytes.slice(0, 2)]).toEqual([0x50, 0x4b]);
-  }
-
-  const aliceSheet = Object.keys(
-    unzipSync(new Uint8Array(await (await fetchExport("xlsx", bearer)).arrayBuffer())),
-  );
-  expect(aliceSheet).toContain("xl/worksheets/sheet3.xml");
-  const alicePdf = await (await fetchExport("csv", bearer)).text();
-  expect(alicePdf).toContain("Studio Ω");
-  expect(alicePdf).not.toContain("Bob private");
-
-  const reported = data(
-    await tool("export_report", { period: "weekly", date: "2026-09-14", format: "pdf" }, bearer),
-  );
-  expect(reported).toEqual({
-    format: "pdf",
-    downloadUrl: `${origin}/mcp/export?period=weekly&format=pdf&date=2026-09-14`,
-    filename: "fud-weekly-2026-09-14.pdf",
-    contentType: "application/pdf",
-  });
-  const linked = await runtime.dispatchFetch(
-    z.object({ downloadUrl: z.string() }).parse(reported).downloadUrl,
-    {
-      headers: { Authorization: `Bearer ${bearer}` },
-    },
-  );
-  expect(linked.status).toBe(200);
-
-  expect((await app("ai/access", { consentId: "consent-alice", access: "revoked" })).status).toBe(
-    200,
-  );
-  expect((await fetchExport("png", bearer)).status).toBe(403);
 });
 
 test("revocation, access generations, expiration and database failure cannot partly apply a category batch", async () => {
@@ -1092,25 +994,25 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
     .parse(data(await tool("import_csv_drafts", { csv }, dadBearer)));
   await tool("commit_draft", { id: imported.drafts[0].draft.id, groupId: "groceries" }, dadBearer);
 
-  const waExport = data(
-    await tool(
-      "export_report",
-      { period: "weekly", date: "2026-09-14", format: "whatsapp" },
-      dadBearer,
-    ),
-  );
-  expect(waExport).toMatchObject({
-    period: "weekly",
-    from: "2026-09-08",
-    through: "2026-09-14",
-    format: "whatsapp",
-  });
-  const waText = z.object({ content: z.string() }).parse(waExport).content;
-  expect(waText).toContain("Rp 177.400");
-  expect(waText).not.toContain("Big Payment");
+  const inline = z
+    .object({ label: z.string(), summaryText: z.string(), report: z.object({ from: z.string() }) })
+    .parse(
+      data(
+        await tool(
+          "export_report",
+          { period: "weekly", date: "2026-09-10", format: "json" },
+          dadBearer,
+        ),
+      ),
+    );
+  expect(inline).toMatchObject({ label: "Mingguan, 7–13 September 2026" });
+  expect(inline.report.from).toBe("2026-09-07");
+  expect(inline.summaryText).toContain("Rp 177.400");
+  expect(inline.summaryText).toContain("Kopi Kenangan");
+  expect(inline.summaryText).not.toContain("Big Payment");
 
   const webCsv = await runtime.dispatchFetch(
-    `${origin}/export?period=weekly&date=2026-09-14&format=csv`,
+    `${origin}/export?period=weekly&date=2026-09-10&format=csv`,
     { headers: { Authorization: `Bearer ${await token("dad", { app: true })}` } },
   );
   expect(webCsv.status).toBe(200);
@@ -1136,4 +1038,169 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
       await token("dad", { scope: "fud:read fud:write" }),
     ),
   ).toMatchObject({ result: { isError: true } });
+});
+
+const reportFile = z.object({
+  format: z.string(),
+  filename: z.string(),
+  contentType: z.string(),
+  url: z.string().startsWith(`${origin}/reports/`),
+  expiresAt: z.string(),
+});
+const reportResult = z.object({
+  period: z.string(),
+  from: z.string(),
+  through: z.string(),
+  label: z.string(),
+  summaryText: z.string(),
+  file: reportFile,
+});
+const download = (url: string, headers: Record<string, string> = {}) =>
+  runtime.dispatchFetch(url, { headers });
+
+test("export_report stores a file and returns a link that needs no Authorization header", async () => {
+  const bearer = await enable();
+  const result = reportResult.parse(
+    data(await tool("export_report", { period: "weekly", date: "2026-09-02" }, bearer)),
+  );
+  expect(result).toMatchObject({
+    period: "weekly",
+    from: "2026-08-31",
+    through: "2026-09-06",
+    label: "Mingguan, 31 Agustus – 6 September 2026",
+    file: {
+      format: "pdf",
+      filename: "fud-laporan-mingguan-2026-08-31.pdf",
+      contentType: "application/pdf",
+    },
+  });
+  expect(result.summaryText).toContain("*Daftar transaksi (3)*");
+  expect(result.summaryText).toContain("Studio Ω");
+  expect(result.summaryText).not.toContain("Bob private");
+  expect(result.summaryText).toContain("Rekening sendiri");
+  expect(Date.parse(result.file.expiresAt) - Date.now()).toBeGreaterThan(6.9 * 86_400_000);
+
+  const response = await download(result.file.url);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("application/pdf");
+  expect(response.headers.get("content-disposition")).toBe(
+    'attachment; filename="fud-laporan-mingguan-2026-08-31.pdf"',
+  );
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("%PDF");
+
+  const bucket = await runtime.getR2Bucket("REPORTS");
+  const [stored] = (await bucket.list({ prefix: "alice/", include: ["customMetadata"] })).objects;
+  expect(stored.key).toMatch(/^alice\/[\w-]{36}\/fud-laporan-mingguan-2026-08-31\.pdf$/);
+  expect(stored.customMetadata).toMatchObject({
+    period: "weekly",
+    from: "2026-08-31",
+    through: "2026-09-06",
+    format: "pdf",
+  });
+});
+
+test("export_report builds xlsx and csv files in the same way", async () => {
+  const bearer = await enable();
+  const xlsx = reportResult.parse(
+    data(
+      await tool(
+        "export_report",
+        { period: "monthly", date: "2026-09-15", format: "xlsx" },
+        bearer,
+      ),
+    ),
+  );
+  expect(xlsx.file.filename).toBe("fud-laporan-bulanan-2026-09-01.xlsx");
+  const sheets = unzipSync(new Uint8Array(await (await download(xlsx.file.url)).arrayBuffer()));
+  expect(Object.keys(sheets)).toContain("xl/worksheets/sheet3.xml");
+  const csv = reportResult.parse(
+    data(
+      await tool(
+        "export_report",
+        { period: "biweekly", date: "2026-09-02", format: "csv" },
+        bearer,
+      ),
+    ),
+  );
+  expect(csv.file.filename).toBe("fud-laporan-dua-mingguan-2026-08-24.csv");
+  const body = await (await download(csv.file.url)).text();
+  expect(body).toContain("Studio Ω");
+  expect(body).not.toContain("Bob private");
+});
+
+test("export_report ends a partial period at today and refuses a future date", async () => {
+  const bearer = await enable();
+  const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+  const result = data(await tool("export_report", { period: "monthly", format: "json" }, bearer));
+  expect(result).toMatchObject({ through: today });
+  expect(z.object({ label: z.string() }).parse(result).label).toContain(
+    "Bulan ini (sampai hari ini)",
+  );
+  expect(
+    await tool("export_report", { period: "weekly", date: "2999-01-01", format: "json" }, bearer),
+  ).toMatchObject({ result: { isError: true } });
+});
+
+test("a report link stops working when the AI connection is revoked or changed", async () => {
+  const bearer = await enable();
+  const { file } = reportResult.parse(
+    data(
+      await tool("export_report", { period: "weekly", date: "2026-09-02", format: "csv" }, bearer),
+    ),
+  );
+  expect((await download(file.url)).status).toBe(200);
+  expect((await app("ai/access", { consentId: "consent-alice", access: "read" })).status).toBe(200);
+  expect((await download(file.url)).status).toBe(404);
+  const fresh = reportResult.parse(
+    data(
+      await tool("export_report", { period: "weekly", date: "2026-09-02", format: "csv" }, bearer),
+    ),
+  );
+  expect((await download(fresh.file.url)).status).toBe(200);
+  expect((await app("ai/access", { consentId: "consent-alice", access: "revoked" })).status).toBe(
+    200,
+  );
+  expect((await download(fresh.file.url)).status).toBe(404);
+});
+
+test("list_reports returns the Owner's own files, newest first, with fresh links", async () => {
+  const bearer = await enable();
+  const bob = await enable("bob");
+  const first = reportResult.parse(
+    data(await tool("export_report", { period: "weekly", date: "2026-09-02" }, bearer)),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  const second = reportResult.parse(
+    data(
+      await tool(
+        "export_report",
+        { period: "monthly", date: "2026-09-02", format: "xlsx" },
+        bearer,
+      ),
+    ),
+  );
+  await tool("export_report", { period: "weekly", date: "2026-09-03", format: "csv" }, bob);
+
+  const listed = z
+    .object({
+      reports: z.array(
+        z.object({ period: z.string(), from: z.string(), through: z.string(), file: reportFile }),
+      ),
+    })
+    .parse(data(await tool("list_reports", {}, bearer)));
+  expect(listed.reports.map(({ file }) => file.filename)).toEqual([
+    second.file.filename,
+    first.file.filename,
+  ]);
+  expect(listed.reports[0]).toMatchObject({ period: "monthly", from: "2026-09-01" });
+  expect(listed.reports.every(({ file }) => file.url !== first.file.url)).toBe(true);
+  for (const { file } of listed.reports) expect((await download(file.url)).status).toBe(200);
+  expect(
+    z
+      .object({ reports: z.array(z.unknown()) })
+      .parse(data(await tool("list_reports", { limit: 1 }, bearer))).reports,
+  ).toHaveLength(1);
 });

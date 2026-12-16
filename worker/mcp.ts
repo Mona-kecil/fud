@@ -342,7 +342,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
                 from,
                 through,
                 label,
-                summaryText: formatWhatsAppReport(report),
+                summaryText: formatWhatsAppReport(report, { transactionRows: 40 }),
                 report,
               };
             const file = await storeReport(
