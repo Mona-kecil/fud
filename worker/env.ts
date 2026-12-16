@@ -1,4 +1,4 @@
-import type { Ai, D1Database, Queue } from "@cloudflare/workers-types";
+import type { Ai, D1Database, Queue, R2Bucket } from "@cloudflare/workers-types";
 
 export type Job =
   | { kind: "gmail"; userId: string; connectionId: string }
