@@ -29,7 +29,7 @@ export type ExportPeriod = z.infer<typeof exportPeriod>;
 
 /** Every period a stored report can carry: the three presets and a custom date range. */
 export const reportPeriods = [...exportPeriods, "custom"] as const;
-export type ReportPeriod = (typeof reportPeriods)[number];
+type ReportPeriod = (typeof reportPeriods)[number];
 
 export const reportFormat = z.enum(["pdf", "xlsx", "csv", "json"]);
 export type ReportFormat = z.infer<typeof reportFormat>;
