@@ -1643,3 +1643,66 @@ test("Home's own check reads a deleted Transaction as gone, so it repairs nothin
   expect((await counts())!.repairs).toBe(before!.repairs);
   expect((await dayRows()).map(({ date }) => date)).toEqual(["2026-09-02", "2026-09-03"]);
 });
+
+test("every tool has a display title, and the text the assistant reads stays out of engineer talk", async () => {
+  const bearer = await enable();
+  const tools = z
+    .object({
+      result: z.object({
+        tools: z.array(z.object({ name: z.string(), title: z.string(), description: z.string() })),
+      }),
+    })
+    .parse(await rpc("tools/list", {}, bearer)).result.tools;
+  expect(tools.length).toBeGreaterThan(20);
+  for (const { name, title, description } of tools) {
+    expect(title, name).not.toMatch(/_/);
+    // The model repeats these words back to the person.
+    expect(description, name).not.toMatch(
+      /\b(ledger|deterministic(ally)?|idempotent|query-bound|409)\b/i,
+    );
+  }
+  const instructions = z.object({ result: z.object({ instructions: z.string() }) }).parse(
+    await rpc(
+      "initialize",
+      {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "fixture", version: "1" },
+      },
+      bearer,
+    ),
+  ).result.instructions;
+  expect(instructions).toMatch(/Reply in the language they wrote in/);
+  expect(instructions).toMatch(/Save at once, without asking/);
+});
+
+test("a typed payment saves in two calls and answers with the line to send", async () => {
+  const bearer = await enable("dad");
+  const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+  const draft = z
+    .object({
+      draft: z.object({ id: z.string() }),
+      summaryText: z.string(),
+      duplicates: z.array(z.unknown()),
+    })
+    .parse(
+      data(
+        await tool(
+          "draft_transaction",
+          {
+            amountMinor: 19_700_000,
+            counterparty: "Guardian",
+            occurredDate: today,
+            occurredTime: "19:30",
+          },
+          bearer,
+        ),
+      ),
+    );
+  expect(draft.duplicates).toEqual([]);
+  expect(draft.summaryText).toMatch(/^Guardian · Rp 197\.000 · .+ · \d+ \w+ \d{4}, 19\.30$/);
+  const saved = z
+    .object({ summaryText: z.string() })
+    .parse(data(await tool("commit_draft", { id: draft.draft.id, groupId: "personal" }, bearer)));
+  expect(saved.summaryText).toMatch(/^Tercatat: Guardian · Rp 197\.000 · Perawatan diri · /);
+});

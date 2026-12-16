@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { groupId } from "./ai";
 import { payeeKey } from "./payee";
-import { formatDateRange } from "./reportText";
+import {
+  formatCurrency,
+  formatDateRange,
+  formatDay,
+  groupLabels,
+  ungroupedLabel,
+} from "./reportText";
 import { jakartaDate, validateToday } from "./spendingRules";
 
 const sourceKinds = ["voice", "receipt_image", "import", "manual"] as const;
@@ -138,6 +144,24 @@ export type DraftView = {
   confidence: number | null;
   hasMedia: boolean;
 };
+
+/**
+ * One Indonesian line the assistant forwards as is: "Guardian · Rp 197.000 · Perawatan diri ·
+ * 16 Des 2026, 19.30". Ready-made text keeps tool vocabulary out of the reply.
+ */
+export function draftLine(
+  draft: Pick<DraftView, "counterparty" | "amountMinor" | "currency" | "direction" | "occurredAt">,
+  group: z.infer<typeof groupId> | null,
+): string {
+  const amount = formatCurrency(draft.amountMinor, draft.currency);
+  const clock = new Date(draft.occurredAt + 7 * 3_600_000).toISOString().slice(11, 16);
+  return [
+    draft.counterparty,
+    draft.direction === "credit" ? `+${amount}` : amount,
+    group ? groupLabels[group] : ungroupedLabel,
+    `${formatDay(jakartaDate(draft.occurredAt))}, ${clock.replace(":", ".")}`,
+  ].join(" · ");
+}
 
 export type DateWarning = {
   occurredDate: string;
