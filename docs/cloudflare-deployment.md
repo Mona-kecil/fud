@@ -65,6 +65,8 @@ A web build never deploys the API.
 
 `.github/workflows/api.yml` runs `pnpm verify` on every pull request and every push to `main`. After a push to `main` passes, it applies D1 migrations to `fud-staging` and deploys `fud-api-staging`, then does the same for `fud` and `fud-api`. One deploy runs at a time.
 
+The workflow deploys `fud-gemini` first. Gemini answers HTTP 400 to some Cloudflare locations, and cron triggers and queue consumers run wherever Cloudflare has capacity. `fud-gemini` is placed in `gcp:asia-southeast1` and forwards Gemini requests only. It has no public URL and holds no key. The staging and production API Workers reach it through the `GEMINI_EGRESS` service binding. Local `wrangler dev` calls Gemini directly.
+
 A migration merged to `main` reaches both databases within minutes. Keep a migration that needs a coordinated cutover outside `migrations/` until its release, as with `docs/retire-payment-threshold.sql`.
 
 The workflow reads the repository secret `CLOUDFLARE_API_TOKEN` and the repository variable `CLOUDFLARE_ACCOUNT_ID`. Create the token under **My Profile → API Tokens** from the **Edit Cloudflare Workers** template, scoped to this account, and add **D1 Edit** and **Queues Edit**. Leave API branch previews off until a separate test backend, D1, Queue, and consent settings exist.
