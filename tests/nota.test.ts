@@ -123,6 +123,41 @@ test("choosing the saved category again clears the preview", async () => {
   expect(container.querySelector('[role="status"]')).toBeNull();
   expect(text(container)).not.toContain("Simpan");
 });
+test("an unsure first choice shows one tap that saves it, hides while saving, then offers undo", async () => {
+  const pending = Promise.withResolvers<string>();
+  const save = vi.fn().mockReturnValue(pending.promise);
+  await mount(
+    liveData({ setPayeeGroup: save, undoCorrection: vi.fn() }),
+    "/payee?name=GRAB&month=2026-10",
+  );
+  expect(save).not.toHaveBeenCalled();
+  await click(button("Jadikan Transportasi"));
+  expect(save).toHaveBeenCalledExactlyOnceWith(payeeData().counterparty, "transport");
+  expect(text(container)).not.toContain("Jadikan");
+  await act(async () => pending.resolve("saved-id"));
+  expect(button("Batalkan koreksi")).toBeDefined();
+});
+test("the first choice is hidden while the categories are open, once grouped, or without one", async () => {
+  const offer = () =>
+    [...container.querySelectorAll("button")].filter((b) => text(b)?.startsWith("Jadikan"));
+  await mount(liveData(), "/payee?name=GRAB&month=2026-10");
+  expect(offer()).toHaveLength(1);
+  await choose();
+  expect(offer()).toHaveLength(0);
+
+  await mount(liveData({ usePayee: () => payeeData("food") }), "/payee?name=GRAB&month=2026-10");
+  expect(offer()).toHaveLength(0);
+  await mount(
+    liveData({ usePayee: () => ({ ...payeeData(), automaticGroup: "transport" }) }),
+    "/payee?name=GRAB&month=2026-10",
+  );
+  expect(offer()).toHaveLength(0);
+  await mount(
+    liveData({ usePayee: () => payeeData(null, null) }),
+    "/payee?name=GRAB&month=2026-10",
+  );
+  expect(offer()).toHaveLength(0);
+});
 test("a category chip previews its scope and the pressed chip is the current category", async () => {
   const live = liveData();
   await mount(live, "/payee?name=GRAB&month=2026-10");

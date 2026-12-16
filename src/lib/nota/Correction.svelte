@@ -15,6 +15,9 @@
   );
   const shown = $derived(payee.group ?? payee.automaticGroup ?? null);
   const guessed = $derived(payee.group === null && !!payee.automaticGroup);
+  const offered = $derived(
+    payee.group === null && !payee.automaticGroup ? payee.suggestedGroup : null,
+  );
   const own = $derived(payee.group === "own");
   const name = $derived(displayName(payee.counterparty) || "penerima ini");
   const pressed = $derived(choice === undefined ? shown : choice);
@@ -45,6 +48,13 @@
   </span>
   <small class="change">{saving ? "Menyimpan…" : "Ubah"}</small>
 </button>
+{#if offered && !open && !saving}
+  <button
+    class="offer"
+    onclick={() => nota.saveGroup({ name: payee.name, counterparty: payee.counterparty }, offered)}
+    >Jadikan {groupLabel(offered)}</button
+  >
+{/if}
 {#if open && !saving}
   <div id="category-choices" class="choices">
     <div role="group" aria-label="Kategori" class="grid">
@@ -106,6 +116,26 @@
   .current:disabled {
     cursor: default;
     transform: none;
+  }
+  .offer {
+    display: block;
+    min-height: 44px;
+    margin: -6px 0 14px;
+    padding: 0 18px;
+    border-radius: 22px;
+    background: var(--yellow);
+    color: var(--on-yellow);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 650;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: transform 140ms var(--ease-out);
+  }
+  .offer:active {
+    transform: scale(0.97);
   }
   .label {
     flex: 1;
