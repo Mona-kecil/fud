@@ -1,8 +1,10 @@
+import type { ExportPeriod } from "../domain/export";
 import type { Ai, D1Database, Queue, R2Bucket } from "@cloudflare/workers-types";
 
 export type Job =
   | { kind: "gmail"; userId: string; connectionId: string }
-  | { kind: "alert"; userId: string; month: string };
+  | { kind: "alert"; userId: string; month: string }
+  | { kind: "report"; userId: string; period: ExportPeriod; through: string };
 
 export type Env = {
   DB: D1Database;
@@ -24,4 +26,6 @@ export type Env = {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  NOURIDE_WEBHOOK_URL?: string;
+  NOURIDE_WEBHOOK_SECRET?: string;
 };

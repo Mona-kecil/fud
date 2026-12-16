@@ -89,6 +89,8 @@ The zero database id in the checked-in config is a local placeholder. No remote 
 
 For spending Alerts, set the existing `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` as Worker secrets. Keep the existing VAPID pair when migrating devices. Alert rows hold a durable monthly dispatch intent. Cron recovers a failed enqueue. The sender claims an intent before external delivery, so a crash during delivery can lose an Alert but cannot trigger another attempt that month.
 
+For scheduled reports, set the `NOURIDE_WEBHOOK_URL` var and the `NOURIDE_WEBHOOK_SECRET` secret on `fud-api`. See `docs/nouride-webhook.md`.
+
 D1's paid per-database limit is 10 GB. Retained receipt metadata and Transactions still use storage even though bodies are discarded. See [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
 
 ## Deploy the web app

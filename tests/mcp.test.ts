@@ -97,6 +97,7 @@ beforeEach(async () => {
     "payees",
     "ownerPreferences",
     "ownerSpendingRules",
+    "reportSchedules",
   ])
     await db.prepare(`DELETE FROM ${table}`).run();
   await seed("alice", "Studio Ω", "tx-1", 10000, "2026-09-01");
@@ -1032,4 +1033,40 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
       await token("dad", { scope: "fud:read fud:write" }),
     ),
   ).toMatchObject({ result: { isError: true } });
+});
+
+test("report schedules need write access, bind to the caller's grant and report the Owner id", async () => {
+  const reader = await token("alice", { scope: "fud:read" });
+  expect(data(await tool("get_account_status", {}, reader))).toMatchObject({
+    ownerId: "alice",
+    access: "read",
+  });
+  const denied = await tool("set_report_schedule", { period: "weekly", enabled: true }, reader);
+  expect(denied).toMatchObject({ result: { isError: true } });
+  expect(await db.prepare("SELECT 1 FROM reportSchedules").first()).toBeNull();
+
+  const writer = await enable();
+  expect(
+    data(await tool("set_report_schedule", { period: "weekly", enabled: true }, writer)),
+  ).toEqual({ period: "weekly", enabled: true, deliveryConfigured: false });
+  await tool("set_report_schedule", { period: "monthly", enabled: true }, writer);
+  expect(
+    await db
+      .prepare(
+        "SELECT consentId, clientId, grantGeneration FROM reportSchedules WHERE userId='alice' AND period='weekly'",
+      )
+      .first(),
+  ).toEqual({ consentId: "consent-alice", clientId: "client_ai", grantGeneration: 1 });
+  expect(data(await tool("list_report_schedules", {}, writer))).toMatchObject({
+    schedules: [{ period: "monthly" }, { period: "weekly" }],
+  });
+  expect(
+    data(await tool("set_report_schedule", { period: "weekly", enabled: false }, writer)),
+  ).toMatchObject({ enabled: false });
+  expect(data(await tool("list_report_schedules", {}, writer))).toMatchObject({
+    schedules: [{ period: "monthly" }],
+  });
+  expect(
+    data(await tool("list_report_schedules", {}, await token("bob", { scope: "fud:read" }))),
+  ).toMatchObject({ schedules: [] });
 });

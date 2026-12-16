@@ -37,6 +37,7 @@ import { Ingestion } from "./ingestion";
 import { Ledger } from "./ledger";
 import { requireMcpOwner } from "./mcp-auth";
 import { ingestMediaUpload } from "./media-ingest";
+import { listReportSchedules, setReportSchedule } from "./reports";
 
 const policyInput = z.strictObject({
   expectedRevision: z
@@ -89,6 +90,7 @@ const exportInput = z.strictObject({
   date: exportDate,
   format: exportFormat.default("whatsapp"),
 });
+const reportScheduleInput = z.strictObject({ period: exportPeriod, enabled: z.boolean() });
 const output = z.object({ data: z.json() });
 const comparisonTool = {
   name: "compare_spending",
@@ -210,6 +212,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
             ]);
             return {
               initialized: true,
+              ownerId: owner.userId,
               onboarded: preferences.onboarded,
               preferences,
               spendingRules: policy.rules,
@@ -350,6 +353,27 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
               content,
             };
           },
+        );
+        tool(
+          "set_report_schedule",
+          "Turn a scheduled report on or off. Fud pushes it at 08:00 Asia/Jakarta: weekly and bi-weekly on Mondays, monthly on the 1st. Needs write access. Disconnecting this AI connection stops delivery.",
+          reportScheduleInput,
+          async (input) => {
+            if (grant.access !== "write")
+              throw new HttpError(
+                403,
+                "Enable write access for this AI connection in Fud Settings.",
+              );
+            const { period, enabled } = reportScheduleInput.parse(input);
+            return setReportSchedule(env, owner, grant.generation, period, enabled);
+          },
+          false,
+        );
+        tool(
+          "list_report_schedules",
+          "List the Owner's enabled scheduled reports and the last period each one sent.",
+          empty,
+          () => listReportSchedules(env, owner.userId),
         );
         tool(
           "get_spending_rules",

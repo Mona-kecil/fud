@@ -41,6 +41,7 @@ import { Ledger } from "./ledger";
 import { mcp } from "./mcp";
 import { ingestMediaUpload } from "./media-ingest";
 import { deliverAlert, resumeAlerts } from "./push";
+import { deliverReport, enqueueDueReports } from "./reports";
 import { policySettings, restorePolicy } from "./spending-policy";
 
 async function body(request: Request): Promise<Record<string, unknown>> {
@@ -380,7 +381,8 @@ const worker = {
       try {
         const job = message.body;
         if (job.kind === "gmail") await importGmailPage(env, job.userId, job.connectionId);
-        else await deliverAlert(env, job.userId, job.month);
+        else if (job.kind === "alert") await deliverAlert(env, job.userId, job.month);
+        else await deliverReport(env, job);
         message.ack();
       } catch {
         message.retry();
@@ -391,6 +393,7 @@ const worker = {
     const results = await Promise.allSettled([
       resumeGmail(env),
       resumeAlerts(env),
+      enqueueDueReports(env, controller?.scheduledTime),
       controller &&
       (env.APP_ORIGIN === stagingOrigin || new Date(controller.scheduledTime).getUTCMinutes() === 0)
         ? checkHome(env.DB, controller.scheduledTime)
