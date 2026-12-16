@@ -156,7 +156,7 @@
           }}
         >
           <option value="read">Baca transaksi</option>
-          <option value="write">Baca & ubah kategori</option>
+          <option value="write">Baca, tambah, hapus & ubah kategori</option>
           <option value="revoked">Putuskan akses</option>
         </select>
       </label>

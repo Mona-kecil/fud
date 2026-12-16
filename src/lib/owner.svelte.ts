@@ -88,10 +88,11 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
       throw error;
     }));
   function clearPayees(retain?: string) {
+    let retained: Promise<unknown> | undefined;
     for (const [key, resource] of payees) {
       if (key === retain) {
         // Keep an open correction and its focus during an automatic update.
-        if (!resource.loading) void resource.refresh(true);
+        if (!resource.loading) retained = resource.refresh(true);
       } else {
         resource.dispose();
         payees.delete(key);
@@ -99,6 +100,7 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
     }
     requestedPayees.clear();
     revision++;
+    return retained;
   }
   let refreshId = 0;
   let importTimer: number | undefined;
@@ -180,7 +182,7 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
         resumedAt !== undefined && !record.authFailed && url().pathname === "/payee"
           ? url().searchParams.get("name")
           : null;
-      clearPayees(name ? payeePath(name, today) : undefined);
+      await clearPayees(name ? payeePath(name, today) : undefined);
     }
     updateUnseen();
     watchImport();
@@ -314,7 +316,9 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
         await api.deleteTransaction(id);
         await dropSnapshots(bootstrap.owner).catch(() => {});
       } finally {
-        if (!disposed) await refresh();
+        // A background refresh keeps the open Payee page and its focus; the hidden
+        // row stays hidden until that page has reloaded.
+        if (!disposed) await refresh(false, Date.now());
       }
     },
     endRepeatingPayment: async (payment) => {

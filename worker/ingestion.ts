@@ -491,7 +491,10 @@ export class Ingestion {
           error.message,
         )
       ) {
-        throw new HttpError(409, "A Transaction with this reference already exists.");
+        throw new HttpError(
+          409,
+          "A Transaction with this reference exists or was deleted. Set reference to null with update_draft to save it.",
+        );
       }
       throw error;
     }

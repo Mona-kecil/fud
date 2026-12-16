@@ -43,6 +43,6 @@ export function hideDeleted(live: () => Live, hidden: () => ReadonlySet<string>)
     usePayee: () => usePayee,
   };
   return new Proxy({} as Live, {
-    get: (_, key) => (key in own ? own[key]() : Reflect.get(live(), key)),
+    get: (_, key) => (Object.hasOwn(own, key) ? own[key]() : Reflect.get(live(), key)),
   });
 }
