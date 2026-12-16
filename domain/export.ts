@@ -15,7 +15,6 @@ import { defaultPolicy, type SpendingPolicy } from "./spendingPolicy";
 import {
   countsInSpent,
   jakartaDate,
-  monthStart,
   signGap,
   signLevel,
   summarizeMonth,

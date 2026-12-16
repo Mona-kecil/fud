@@ -91,6 +91,29 @@ For spending Alerts, set the existing `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, a
 
 D1's paid per-database limit is 10 GB. Retained receipt metadata and Transactions still use storage even though bodies are discarded. See [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
 
+## Report files
+
+The `export_report` MCP tool builds an Indonesian spending report for a calendar period and returns a WhatsApp-ready summary with a download link. Reports are pull only. Nothing runs on a schedule.
+
+- `period` is `weekly` (Monday to Sunday), `biweekly` (that week plus the week before) or `monthly`. `date` is any date inside the period, default today in Jakarta. A period that holds today ends at today.
+- `format` is `pdf` (default), `xlsx`, `csv` or `json`. The first three store a file in R2. `json` returns the report inline and needs no storage.
+- `list_reports` lists stored files from the last 90 days with fresh links.
+- Download links are `GET /reports/<token>` on the API Worker. They need no Authorization header, expire after 7 days, and stop working when the AI connection that requested them is revoked or changes access. Every failure returns 404. Fud never serves or lists a file older than 90 days.
+- The PDF embeds Inter, which covers Latin scripts. Characters outside it, such as Japanese, print as `?` in the PDF. The XLSX, CSV and summary keep the original text.
+
+Set up storage once per environment. Create the buckets, add the 90-day expiry rule, then set the link secret as a Worker secret. Local `wrangler dev` uses a simulated bucket.
+
+```sh
+pnpm exec wrangler r2 bucket create fud-reports
+pnpm exec wrangler r2 bucket create fud-reports-staging
+pnpm exec wrangler r2 bucket lifecycle add fud-reports expire-reports-90d --expire-days 90
+pnpm exec wrangler r2 bucket lifecycle add fud-reports-staging expire-reports-90d --expire-days 90
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=' | pnpm exec wrangler secret put REPORT_LINK_SECRET --env production
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=' | pnpm exec wrangler secret put REPORT_LINK_SECRET --env staging
+```
+
+`REPORT_LINK_SECRET` must hold at least 32 characters. Without it or the `REPORTS` binding, file formats answer 503 and `json` still works. Rotating the secret invalidates every issued link.
+
 ## Deploy the web app
 
 For Cloudflare GitHub builds, branch previews, runtime secrets, and rollback, follow [Deploy Fud with Cloudflare](docs/cloudflare-deployment.md).
