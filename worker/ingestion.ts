@@ -2,16 +2,18 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { suggestGroup } from "../domain/groupSuggestion";
 import type { GroupId } from "../domain/groups";
 import {
+  dateWarning,
   draftInput,
   draftStatus,
   draftUpdateInput,
   findSoftDuplicates,
-  occurredAtFromDate,
+  resolveOccurredAt,
   sourceKind,
   storedDraftPayload,
   type DraftInput,
   type DraftStatus,
   type DraftUpdateInput,
+  type DateWarning,
   type DraftView,
   type DuplicateCandidate,
   type StoredDraftPayload,
@@ -63,6 +65,7 @@ function toDraftView(row: SourceRow): DraftView {
     direction: payload.direction,
     counterparty: payload.counterparty,
     occurredDate: payload.occurredDate,
+    occurredTime: payload.occurredTime,
     occurredAt: payload.occurredAt,
     suggestedGroupId: payload.suggestedGroupId,
     suggestionSource: payload.suggestionSource,
@@ -92,6 +95,12 @@ export async function pruneStaleDrafts(db: D1Database, now: number) {
     .bind(now)
     .run();
 }
+
+type DraftResult = {
+  draft: DraftView;
+  duplicates: DuplicateCandidate[];
+  dateWarning: DateWarning | null;
+};
 
 export class Ingestion {
   private readonly changes: GroupChanges;
@@ -153,7 +162,7 @@ export class Ingestion {
   async createDraft(
     rawInput: DraftInput,
     options: { caller?: McpOwner; id?: string; now?: number } = {},
-  ): Promise<{ draft: DraftView; duplicates: DuplicateCandidate[] }> {
+  ): Promise<DraftResult> {
     const input = draftInput.parse(rawInput);
     const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
     if (options.caller && input.suggestedGroupId === "own")
@@ -161,7 +170,10 @@ export class Ingestion {
 
     const now = options.now ?? Date.now();
     const id = options.id ?? crypto.randomUUID();
-    const occurredAt = input.occurredAt ?? occurredAtFromDate(input.occurredDate);
+    const occurredTime = input.occurredTime ?? null;
+    const occurredAt =
+      input.occurredAt ??
+      resolveOccurredAt({ date: input.occurredDate, time: occurredTime, receivedAt: now });
     let suggestedGroupId = input.suggestedGroupId ?? null;
     let suggestionSource = input.suggestionSource ?? (suggestedGroupId ? "owner" : null);
     if (suggestedGroupId === null) {
@@ -185,6 +197,7 @@ export class Ingestion {
       direction: input.direction,
       counterparty: input.counterparty,
       occurredDate: input.occurredDate,
+      occurredTime,
       occurredAt,
       suggestedGroupId,
       suggestionSource,
@@ -215,7 +228,7 @@ export class Ingestion {
 
     const row = await this.readRow(id);
     const duplicates = await this.checkDuplicates(payload);
-    return { draft: toDraftView(row), duplicates };
+    return { draft: toDraftView(row), duplicates, dateWarning: dateWarning(occurredAt, now) };
   }
 
   async listDrafts(
@@ -239,7 +252,7 @@ export class Ingestion {
   async updateDraft(
     rawInput: DraftUpdateInput,
     options: { caller?: McpOwner; now?: number } = {},
-  ): Promise<{ draft: DraftView; duplicates: DuplicateCandidate[] }> {
+  ): Promise<DraftResult> {
     const input = draftUpdateInput.parse(rawInput);
     const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
     if (options.caller && input.suggestedGroupId === "own")
@@ -253,9 +266,12 @@ export class Ingestion {
 
     const current = storedDraftPayload.parse(JSON.parse(row.extraction));
     const nextDate = input.occurredDate ?? current.occurredDate;
+    const nextTime = input.occurredTime ?? current.occurredTime;
     const nextOccurredAt =
       input.occurredAt ??
-      (input.occurredDate !== undefined ? occurredAtFromDate(nextDate) : current.occurredAt);
+      (input.occurredDate !== undefined || input.occurredTime !== undefined
+        ? resolveOccurredAt({ date: nextDate, time: nextTime, receivedAt: now })
+        : current.occurredAt);
     const nextCounterparty = input.counterparty ?? current.counterparty;
 
     let nextGroup =
@@ -283,6 +299,7 @@ export class Ingestion {
       direction: input.direction ?? current.direction,
       counterparty: nextCounterparty,
       occurredDate: nextDate,
+      occurredTime: nextTime,
       occurredAt: nextOccurredAt,
       suggestedGroupId: nextGroup,
       suggestionSource: nextSuggestionSource,
@@ -305,13 +322,18 @@ export class Ingestion {
 
     const refreshed = await this.readRow(input.id);
     const duplicates = await this.checkDuplicates(updated);
-    return { draft: toDraftView(refreshed), duplicates };
+    return {
+      draft: toDraftView(refreshed),
+      duplicates,
+      dateWarning: dateWarning(nextOccurredAt, now),
+    };
   }
 
   async commitDraft(
     id: string,
     options: {
       allowDuplicate?: boolean;
+      confirmDate?: boolean;
       groupId?: GroupId | null;
       caller?: McpOwner;
       now?: number;
@@ -331,6 +353,8 @@ export class Ingestion {
     requireCurrentGrant(row, grant);
 
     const payload = storedDraftPayload.parse(JSON.parse(row.extraction));
+    const warning = dateWarning(payload.occurredAt, now);
+    if (warning && !options.confirmDate) throw new HttpError(409, warning.message);
     const duplicates = await this.checkDuplicates(payload);
     if (duplicates.length > 0 && !options.allowDuplicate)
       throw new HttpError(

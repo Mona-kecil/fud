@@ -38,8 +38,8 @@ async function readBoundedBytes(request: Request, maxBytes: number): Promise<Uin
   }
 }
 
-function resolveAnchorDate(headerValue: string | null): string {
-  if (!headerValue) return jakartaDate(Date.now());
+function resolveAnchorDate(headerValue: string | null, receivedAt: number): string {
+  if (!headerValue) return jakartaDate(receivedAt);
   try {
     validateToday(headerValue.trim());
     return headerValue.trim();
@@ -67,12 +67,13 @@ export async function ingestMediaUpload(
       "Unsupported media type. Upload audio (ogg/mp3/m4a/wav/webm), image (jpeg/png/webp), or PDF.",
     );
 
-  const jakartaToday = resolveAnchorDate(request.headers.get("X-Fud-Date"));
+  const receivedAt = Date.now();
+  const jakartaToday = resolveAnchorDate(request.headers.get("X-Fud-Date"), receivedAt);
   const bytes = await readBoundedBytes(request, spec.maxBytes);
   const extracted = await extractWithGemini(
     env,
     { bytes, mimeType: spec.mimeType, kind: spec.kind },
-    { jakartaToday },
+    { jakartaToday, receivedAt },
   );
 
   const ledger = new Ledger(env.DB, userId);

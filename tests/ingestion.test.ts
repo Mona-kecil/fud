@@ -260,10 +260,11 @@ test("expired drafts leave the draft list and stale rows are deleted, committed 
   const alice = new Ingestion(db, "alice");
   const day = 24 * 60 * 60 * 1000;
   const old = now - 2 * day;
-  const expired = await alice.createDraft(grocery, { now: old });
-  const rejected = await alice.createDraft({ ...grocery, amountMinor: 1_000_000 }, { now: old });
+  const stale = { ...grocery, occurredDate: "2026-09-08" };
+  const expired = await alice.createDraft(stale, { now: old });
+  const rejected = await alice.createDraft({ ...stale, amountMinor: 1_000_000 }, { now: old });
   await alice.rejectDraft(rejected.draft.id, { now: old });
-  const committed = await alice.createDraft({ ...grocery, amountMinor: 2_000_000 }, { now: old });
+  const committed = await alice.createDraft({ ...stale, amountMinor: 2_000_000 }, { now: old });
   await alice.commitDraft(committed.draft.id, { now: old });
   const live = await alice.createDraft({ ...grocery, amountMinor: 3_000_000 }, { now });
 
@@ -327,6 +328,8 @@ test("parseCsvImport and mediaSpec parse Indonesian and US exports deterministic
       direction: "debit",
       counterparty: "Kopi Kenangan, GI",
       occurredDate: "2026-09-10",
+      occurredTime: null,
+      occurredAt: Date.parse("2026-09-10T12:00:00+07:00"),
       reference: "import:TRX-1",
     },
     {
@@ -336,8 +339,138 @@ test("parseCsvImport and mediaSpec parse Indonesian and US exports deterministic
       direction: "credit",
       counterparty: "Refund Tokopedia",
       occurredDate: "2026-09-11",
+      occurredTime: null,
+      occurredAt: Date.parse("2026-09-11T12:00:00+07:00"),
       reference: "import:TRX-2",
     },
   ]);
   expect(parsed.skipped).toEqual([{ rowNumber: 4, reason: "Unrecognized date." }]);
+});
+
+const received = Date.parse("2026-09-10T08:15:30+07:00");
+const oldReceipt = {
+  ...grocery,
+  counterparty: "Alfamart",
+  occurredDate: "2024-07-18",
+  occurredTime: "08:49",
+};
+
+test("a draft keeps the stated time, or takes the received time today and noon on another day", async () => {
+  const alice = new Ingestion(db, "alice");
+  const stated = await alice.createDraft({ ...grocery, occurredTime: "07:00" }, { now: received });
+  expect(stated.draft.occurredAt).toBe(Date.parse("2026-09-10T07:00:00+07:00"));
+  expect(stated.draft.occurredTime).toBe("07:00");
+
+  const live = await alice.createDraft(grocery, { now: received });
+  expect(live.draft.occurredAt).toBe(received);
+  expect(live.draft.occurredTime).toBeNull();
+
+  const yesterday = await alice.createDraft(
+    { ...grocery, occurredDate: "2026-09-09" },
+    { now: received },
+  );
+  expect(yesterday.draft.occurredAt).toBe(Date.parse("2026-09-09T12:00:00+07:00"));
+  expect(yesterday.dateWarning).toBeNull();
+});
+
+test("a date older than 7 days or after today carries a warning and needs confirmDate to commit", async () => {
+  const alice = new Ingestion(db, "alice");
+  const old = await alice.createDraft(oldReceipt, { now: received });
+  expect(old.draft.occurredAt).toBe(Date.parse("2024-07-18T08:49:00+07:00"));
+  expect(old.dateWarning).toEqual({
+    occurredDate: "2024-07-18",
+    today: "2026-09-10",
+    daysFromToday: -784,
+    message:
+      "⚠️ Tanggal transaksi ini 18 Juli 2024, bukan hari ini (10 September 2026). Simpan di tanggal itu, atau pakai tanggal hari ini?",
+  });
+
+  await expect(alice.commitDraft(old.draft.id, { now: received, caller })).rejects.toMatchObject({
+    status: 409,
+    message: old.dateWarning?.message,
+  });
+  const committed = await alice.commitDraft(old.draft.id, {
+    confirmDate: true,
+    now: received,
+    caller,
+  });
+  expect(committed.alreadyCommitted).toBe(false);
+  const saved = await db
+    .prepare("SELECT occurredAt FROM transactions WHERE userId = 'alice' AND _id = ?")
+    .bind(committed.transactionId)
+    .first<{ occurredAt: number }>();
+  expect(saved?.occurredAt).toBe(Date.parse("2024-07-18T08:49:00+07:00"));
+
+  const retry = await alice.commitDraft(old.draft.id, { now: received, caller });
+  expect(retry.alreadyCommitted).toBe(true);
+});
+
+test("the window is 7 days back and none ahead", async () => {
+  const alice = new Ingestion(db, "alice");
+  const warn = async (occurredDate: string) =>
+    (
+      await alice.createDraft(
+        { ...grocery, amountMinor: 1_000_000 + Number(occurredDate.slice(8)), occurredDate },
+        { now: received },
+      )
+    ).dateWarning?.daysFromToday ?? null;
+  expect(await warn("2026-09-03")).toBeNull();
+  expect(await warn("2026-09-02")).toBe(-8);
+  expect(await warn("2026-09-11")).toBe(1);
+});
+
+test("update_draft recomputes the time, and a date back to today clears the warning", async () => {
+  const alice = new Ingestion(db, "alice");
+  const old = await alice.createDraft(oldReceipt, { now: received });
+  expect(old.dateWarning).not.toBeNull();
+
+  const retimed = await alice.updateDraft(
+    { id: old.draft.id, occurredTime: "19:30" },
+    { now: received },
+  );
+  expect(retimed.draft.occurredAt).toBe(Date.parse("2024-07-18T19:30:00+07:00"));
+  expect(retimed.dateWarning?.occurredDate).toBe("2024-07-18");
+
+  const redated = await alice.updateDraft(
+    { id: old.draft.id, occurredDate: "2024-07-19" },
+    { now: received },
+  );
+  expect(redated.draft.occurredAt).toBe(Date.parse("2024-07-19T19:30:00+07:00"));
+
+  const today = await alice.updateDraft(
+    { id: old.draft.id, occurredDate: "2026-09-10" },
+    { now: received },
+  );
+  expect(today.draft.occurredAt).toBe(Date.parse("2026-09-10T19:30:00+07:00"));
+  expect(today.dateWarning).toBeNull();
+  await alice.commitDraft(old.draft.id, { now: received });
+
+  const noTime = await alice.createDraft(
+    { ...oldReceipt, occurredTime: undefined, amountMinor: 2_000_000 },
+    { now: received },
+  );
+  const cleared = await alice.updateDraft(
+    { id: noTime.draft.id, occurredDate: "2026-09-10" },
+    { now: received },
+  );
+  expect(cleared.draft.occurredAt).toBe(received);
+  expect(cleared.dateWarning).toBeNull();
+});
+
+test("a draft stored before occurredTime existed still reads and commits", async () => {
+  const alice = new Ingestion(db, "alice");
+  const created = await alice.createDraft(grocery, { now: received });
+  const stored = await db
+    .prepare("SELECT extraction FROM ingestionSources WHERE userId = 'alice' AND id = ?")
+    .bind(created.draft.id)
+    .first<{ extraction: string }>();
+  const { occurredTime: _dropped, ...legacy } = JSON.parse(stored?.extraction ?? "{}");
+  await db
+    .prepare("UPDATE ingestionSources SET extraction = ? WHERE userId = 'alice' AND id = ?")
+    .bind(JSON.stringify(legacy), created.draft.id)
+    .run();
+  expect((await alice.listDrafts({ now: received }))[0]?.occurredTime).toBeNull();
+  expect((await alice.commitDraft(created.draft.id, { now: received })).alreadyCommitted).toBe(
+    false,
+  );
 });
