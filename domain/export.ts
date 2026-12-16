@@ -203,6 +203,15 @@ function sourceLabel(parserId: string): string {
   return parserId;
 }
 
+function byAmountUngroupedLast(
+  a: { groupId: GroupId | null; amountMinor: number },
+  b: { groupId: GroupId | null; amountMinor: number },
+): number {
+  if (a.groupId === null) return 1;
+  if (b.groupId === null) return -1;
+  return b.amountMinor - a.amountMinor;
+}
+
 export function buildPeriodReport(
   allTransactions: readonly Transaction[],
   payees: ReadonlyMap<string, GroupId>,
@@ -279,11 +288,7 @@ export function buildPeriodReport(
     });
   }
 
-  const orderedGroups = [...groupMap.values()].sort((a, b) => {
-    if (a.groupId === null) return 1;
-    if (b.groupId === null) return -1;
-    return b.amountMinor - a.amountMinor;
-  });
+  const orderedGroups = [...groupMap.values()].sort(byAmountUngroupedLast);
 
   return {
     period: window.period,
@@ -305,6 +310,34 @@ export function buildPeriodReport(
     groups: orderedGroups,
     transactions: rows,
   };
+}
+
+/**
+ * What the PDF shows: IDR payments that count toward spending, nothing else. Refunds, incoming
+ * money, My accounts transfers and other currencies stay out of the total, the categories and the
+ * list. The other formats keep them.
+ */
+export function pdfView(report: PeriodReport): {
+  totalMinor: number;
+  groups: PeriodReport["groups"];
+  rows: PeriodReport["transactions"];
+} {
+  const rows = report.transactions.filter((row) => row.direction === "debit" && row.countsInSpent);
+  const groupMap = new Map<GroupId | null, PeriodReport["groups"][number]>();
+  let totalMinor = 0;
+  for (const row of rows) {
+    totalMinor += row.amountMinor;
+    const group = groupMap.get(row.groupId) ?? {
+      groupId: row.groupId,
+      label: row.groupLabel,
+      amountMinor: 0,
+      count: 0,
+    };
+    group.amountMinor += row.amountMinor;
+    group.count++;
+    groupMap.set(row.groupId, group);
+  }
+  return { totalMinor, groups: [...groupMap.values()].sort(byAmountUngroupedLast), rows };
 }
 
 function paceLine(report: PeriodReport): string | null {

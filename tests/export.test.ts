@@ -4,12 +4,14 @@ import {
   buildPeriodReport,
   formatCsvReport,
   formatWhatsAppReport,
+  pdfView,
   periodWindow,
   rangeWindow,
   reportFilename,
   type ExportPeriod,
 } from "../domain/export";
 import { groups, type GroupId } from "../domain/groups";
+import { payeeKey } from "../domain/payee";
 import { groupLabels } from "../domain/reportText";
 import type { Transaction } from "../domain/model";
 
@@ -370,4 +372,106 @@ test("buildPeriodReport computes net IDR Spent, refunds, incoming exclusions, My
   expect(csv).toContain("Uang masuk");
   expect(csv).toContain("Rekening sendiri");
   expect(csv).not.toContain("Big Payment");
+});
+
+test("pdfView keeps only IDR payments that count toward spending", () => {
+  const payees = new Map<string, GroupId>([
+    [payeeKey("Kopi Kenangan"), "food"],
+    [payeeKey("Rent"), "rent"],
+    [payeeKey("Tokopedia"), "shopping"],
+    [payeeKey("Tabungan"), "own"],
+  ]);
+  const day = "2026-09-10";
+  const report = buildPeriodReport(
+    [
+      tx({
+        _id: "coffee-1",
+        occurredDate: day,
+        counterparty: "Kopi Kenangan",
+        amountMinor: 3_000_000,
+      }),
+      tx({
+        _id: "coffee-2",
+        occurredDate: day,
+        counterparty: "Kopi Kenangan",
+        amountMinor: 2_000_000,
+      }),
+      tx({ _id: "rent", occurredDate: day, counterparty: "Rent", amountMinor: 90_000_000 }),
+      tx({ _id: "stall", occurredDate: day, counterparty: "Warung", amountMinor: 1_000_000 }),
+      tx({
+        _id: "refund",
+        occurredDate: day,
+        counterparty: "Tokopedia",
+        direction: "credit",
+        amountMinor: 50_000_000,
+      }),
+      tx({
+        _id: "salary",
+        occurredDate: day,
+        counterparty: "Gaji",
+        direction: "credit",
+        incoming: true,
+        amountMinor: 1_000_000_000,
+      }),
+      tx({ _id: "own", occurredDate: day, counterparty: "Tabungan", amountMinor: 500_000_000 }),
+      tx({
+        _id: "usd",
+        occurredDate: day,
+        counterparty: "Steam",
+        currency: "USD",
+        amountMinor: 1_999,
+      }),
+    ],
+    payees,
+    periodWindow("weekly", day, "2026-09-20"),
+  );
+
+  const view = pdfView(report);
+  expect(view.rows.map((row) => row.id).sort()).toEqual(["coffee-1", "coffee-2", "rent", "stall"]);
+  expect(view.totalMinor).toBe(96_000_000);
+  expect(view.totalMinor).toBe(report.idr.paymentsMinor);
+  // The report nets the refund. The PDF does not.
+  expect(report.idr.spentMinor).toBe(46_000_000);
+  expect(
+    view.groups.map(({ groupId, count, amountMinor }) => [groupId, count, amountMinor]),
+  ).toEqual([
+    ["rent", 1, 90_000_000],
+    ["food", 2, 5_000_000],
+    [null, 1, 1_000_000],
+  ]);
+});
+
+test("pdfView puts the ungrouped row last even when it is the largest", () => {
+  const report = buildPeriodReport(
+    [
+      tx({ _id: "a", occurredDate: "2026-09-10", counterparty: "Warung", amountMinor: 9_000_000 }),
+      tx({
+        _id: "b",
+        occurredDate: "2026-09-10",
+        counterparty: "Kopi Kenangan",
+        amountMinor: 1_000,
+      }),
+    ],
+    new Map([[payeeKey("Kopi Kenangan"), "food"]]),
+    periodWindow("weekly", "2026-09-10", "2026-09-20"),
+  );
+  expect(pdfView(report).groups.map((group) => group.groupId)).toEqual(["food", null]);
+});
+
+test("pdfView of a refund-only report is empty, not negative", () => {
+  const report = buildPeriodReport(
+    [
+      tx({
+        _id: "refund",
+        occurredDate: "2026-09-10",
+        counterparty: "Tokopedia",
+        direction: "credit",
+        amountMinor: 5_500_000,
+      }),
+    ],
+    new Map(),
+    periodWindow("weekly", "2026-09-10", "2026-09-20"),
+  );
+  expect(report.idr.spentMinor).toBeLessThan(0);
+  expect(pdfView(report)).toEqual({ totalMinor: 0, groups: [], rows: [] });
 });
