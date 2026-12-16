@@ -106,3 +106,107 @@ export async function ingestMediaUpload(
     },
   );
 }
+
+const UPLOAD_TTL_MS = 15 * 60_000;
+const linkHeaders = {
+  "Cache-Control": "private, no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+};
+
+function base64url(bytes: Uint8Array) {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
+async function tokenHash(token: string) {
+  return base64url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))),
+  );
+}
+
+/**
+ * A one-time upload link for clients that can POST a file but cannot attach the Owner's
+ * Bearer token, such as a WhatsApp assistant. D1 keeps only the token's hash.
+ */
+export async function createMediaUpload(
+  env: Env,
+  owner: McpOwner,
+  grant: { access: string; generation: number },
+  origin: string,
+  now = Date.now(),
+) {
+  if (grant.access !== "write")
+    throw new HttpError(403, "Enable write access for this AI connection in Fud Settings.");
+  const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const expiresAt = now + UPLOAD_TTL_MS;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM mediaUploads WHERE expiresAt <= ?").bind(now),
+    env.DB.prepare(
+      "INSERT INTO mediaUploads (tokenHash, userId, consentId, clientId, generation, expiresAt) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(
+      await tokenHash(token),
+      owner.userId,
+      owner.consentId,
+      owner.clientId,
+      grant.generation,
+      expiresAt,
+    ),
+  ]);
+  return {
+    uploadUrl: new URL(`/media/${token}`, origin).toString(),
+    expiresAt: new Date(expiresAt).toISOString(),
+  };
+}
+
+/** POST /media/<token>. The token is the credential, so every link failure answers the same 404. */
+export async function receiveMediaUpload(request: Request, env: Env, now = Date.now()) {
+  const token = /^\/media\/([\w-]{43})$/.exec(new URL(request.url).pathname)?.[1];
+  if (request.method !== "POST" || !token)
+    return Response.json(
+      { error: "Upload link not found." },
+      { status: 404, headers: linkHeaders },
+    );
+  const hash = await tokenHash(token);
+  // Claim before extraction so a replayed link cannot spend a second Gemini call.
+  const claimed = await env.DB.prepare(
+    `UPDATE mediaUploads SET usedAt = ?
+     WHERE tokenHash = ? AND usedAt IS NULL AND expiresAt > ?
+       AND EXISTS (SELECT 1 FROM mcpGrants g WHERE g.userId = mediaUploads.userId
+         AND g.consentId = mediaUploads.consentId AND g.clientId = mediaUploads.clientId
+         AND g.access = 'write' AND g.generation = mediaUploads.generation)
+     RETURNING userId, consentId, clientId`,
+  )
+    .bind(now, hash, now)
+    .first<McpOwner>();
+  if (!claimed)
+    return Response.json(
+      { error: "Upload link not found." },
+      { status: 404, headers: linkHeaders },
+    );
+  try {
+    const result = await ingestMediaUpload(request, env, claimed.userId, {
+      caller: { userId: claimed.userId, consentId: claimed.consentId, clientId: claimed.clientId },
+    });
+    return Response.json(result, { status: 201, headers: linkHeaders });
+  } catch (error) {
+    // No draft was written. Release the link so the client can fix the upload and retry.
+    await env.DB.prepare("UPDATE mediaUploads SET usedAt = NULL WHERE tokenHash = ? AND usedAt = ?")
+      .bind(hash, now)
+      .run()
+      .catch(() => undefined);
+    if (error instanceof HttpError)
+      return Response.json(
+        { error: error.message },
+        { status: error.status, headers: linkHeaders },
+      );
+    // The path holds the credential. Log a fixed message only.
+    console.error("fud_media_upload_failed");
+    return Response.json(
+      { error: "Your request could not be completed. Try again." },
+      { status: 503, headers: linkHeaders },
+    );
+  }
+}

@@ -120,6 +120,7 @@ beforeEach(async () => {
     "payees",
     "ownerPreferences",
     "ownerSpendingRules",
+    "mediaUploads",
   ])
     await db.prepare(`DELETE FROM ${table}`).run();
   const reports = await runtime.getR2Bucket("REPORTS");
@@ -1158,6 +1159,61 @@ test("a report link stops working when the AI connection is revoked or changed",
     200,
   );
   expect((await download(fresh.file.url)).status).toBe(404);
+});
+
+const mediaLink = z.object({
+  uploadUrl: z.string().regex(/^https:\/\/api\.fud\.fixture\/media\/[\w-]{43}$/),
+  expiresAt: z.string(),
+});
+const voiceNote = (url: string, contentType = "audio/ogg; codecs=opus") =>
+  runtime.dispatchFetch(url, {
+    method: "POST",
+    headers: { "Content-Type": contentType, "X-Fud-Date": "2026-09-10" },
+    body: new Uint8Array([79, 103, 103, 83]),
+  });
+const geminiCalls = () => calls.filter((url) => url.includes("generativelanguage")).length;
+
+test("a WhatsApp voice note posted to a one-time link with no Authorization header becomes the Owner's draft", async () => {
+  const bearer = await enable("dad");
+  const link = mediaLink.parse(data(await tool("create_media_upload", {}, bearer)));
+  const response = await voiceNote(link.uploadUrl);
+  expect(response.status).toBe(201);
+  const { draft } = z
+    .object({ draft: z.object({ id: z.string(), kind: z.literal("voice") }) })
+    .parse(await response.json());
+  expect(data(await tool("list_drafts", {}, bearer))).toMatchObject({
+    drafts: [{ id: draft.id, counterparty: "Kopi Kenangan" }],
+  });
+
+  const before = geminiCalls();
+  expect((await voiceNote(link.uploadUrl)).status).toBe(404);
+  expect(geminiCalls()).toBe(before);
+  const stored = JSON.stringify((await db.prepare("SELECT * FROM mediaUploads").all()).results);
+  expect(stored).not.toContain(link.uploadUrl.slice(-43));
+});
+
+test("a failed upload can retry the same link; expiry, access changes and read-only grants refuse it", async () => {
+  const bearer = await enable();
+  const link = mediaLink.parse(data(await tool("create_media_upload", {}, bearer)));
+  expect((await voiceNote(link.uploadUrl, "application/zip")).status).toBe(415);
+  expect((await voiceNote(link.uploadUrl)).status).toBe(201);
+
+  const expired = mediaLink.parse(data(await tool("create_media_upload", {}, bearer)));
+  await db.prepare("UPDATE mediaUploads SET expiresAt = 0 WHERE usedAt IS NULL").run();
+  const changed = mediaLink.parse(data(await tool("create_media_upload", {}, bearer)));
+  expect((await app("ai/access", { consentId: "consent-alice", access: "read" })).status).toBe(200);
+  const before = geminiCalls();
+  expect((await voiceNote(expired.uploadUrl)).status).toBe(404);
+  expect((await voiceNote(changed.uploadUrl)).status).toBe(404);
+  expect((await voiceNote(`${origin}/media/${"a".repeat(43)}`)).status).toBe(404);
+  expect(geminiCalls()).toBe(before);
+
+  expect(await tool("create_media_upload", {}, bearer)).toMatchObject({
+    result: {
+      isError: true,
+      content: [{ text: "Enable write access for this AI connection in Fud Settings." }],
+    },
+  });
 });
 
 test("list_reports returns the Owner's own files, newest first, with fresh links", async () => {

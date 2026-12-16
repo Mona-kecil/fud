@@ -25,6 +25,7 @@ import { homeResponse } from "./home-response";
 import { pruneStaleDrafts } from "./ingestion";
 import { Ledger } from "./ledger";
 import { mcp } from "./mcp";
+import { receiveMediaUpload } from "./media-ingest";
 import { downloadReport } from "./reports";
 import { backfillPayeeGroups } from "./payee-ai";
 import { deliverAlert, resumeAlerts } from "./push";
@@ -251,6 +252,7 @@ const worker = {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path.startsWith("/reports/")) return downloadReport(request, env);
+    if (path.startsWith("/media/")) return receiveMediaUpload(request, env);
     if (
       path === "/mcp" ||
       path === "/mcp/media" ||
