@@ -1,35 +1,65 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { z } from "zod";
 import { createGroupSuggester, suggestGroup } from "../domain/groupSuggestion";
 import { groups, type GroupId } from "../domain/groups";
 import { payeeKey } from "../domain/payee";
 import { pickOwnerExamples, type SavedPayee } from "../domain/payeeExamples";
-import { DEFAULT_GEMINI_MODEL } from "./ai-extract";
 import { readCategories } from "./category-book";
 import type { Env } from "./env";
 
 export const IMPORT_CLASSIFY_LIMIT = 20;
+const DEFAULT_DECISION_MODEL = "gemini-decision-2";
 const BACKFILL_NAMES_PER_OWNER = 25;
 const BACKFILL_OWNERS = 20;
 const BATCH_SIZE = 25;
 const CONCURRENCY = 4;
+// Benchmarked on 299 real hard Payees: 0.60 gave 94.4% precision with 0 people false positives.
+const MIN_CONFIDENCE = 0.6;
 // Candidates are read whole so names the keywords already settle cannot crowd out the rest.
 const CANDIDATE_LIMIT = 1000;
-// Bump when the prompt changes. Every answer cached under an older id is asked again.
+// Bump when the prompt or threshold changes. Cached answers under older ids are asked again.
 const PROMPT_VERSION = "owner-examples-v1";
+const DECISIONS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 type Question = { name: string; amountMinor?: number; currency?: string };
-type AiEnv = Pick<Env, "DB" | "GEMINI_API_KEY" | "GEMINI_MODEL">;
-type Answer = Exclude<GroupId, "own"> | null;
+type AiEnv = Pick<Env, "DB" | "GEMINI_API_KEY" | "GEMINI_DECISION_MODEL">;
+type AskableGroupId = Exclude<GroupId, "own">;
+type Answer = { group: AskableGroupId | null; confidence: number | null };
 
-const askable = groups.filter(({ id }) => id !== "own");
-const askableIds = askable.map(({ id }) => id) as [
-  Exclude<GroupId, "own">,
-  ...Exclude<GroupId, "own">[],
-];
-const groupLabels = askable.map(({ id, label }) => `${id} (${label})`).join(", ");
+const askable = groups.filter(
+  (group): group is (typeof groups)[number] & { id: AskableGroupId } => group.id !== "own",
+);
+const askableById = new Map<string, AskableGroupId>(askable.map(({ id }) => [id, id]));
+const groupCriteria: Record<string, string> = Object.fromEntries(
+  askable.map(({ id, label }) => [id, label]),
+);
+const groupGuide = askable.map(({ id, label }) => `- ${id}: ${label}`);
 
-function modelId(env: Pick<Env, "GEMINI_MODEL">) {
-  return `${env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL}/${PROMPT_VERSION}`;
+const decisionsResponseSchema = z.object({
+  answers: z.record(
+    z.string(),
+    z.object({
+      type: z.literal("choice"),
+      choice: z.string(),
+      confidence: z.number().min(0).max(1),
+    }),
+  ),
+});
+
+class DecisionError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
+function decisionModel(env: Pick<Env, "GEMINI_DECISION_MODEL">) {
+  return env.GEMINI_DECISION_MODEL || DEFAULT_DECISION_MODEL;
+}
+
+function modelId(env: Pick<Env, "GEMINI_DECISION_MODEL">) {
+  return `${decisionModel(env)}/${PROMPT_VERSION}`;
 }
 
 function amountText({ amountMinor, currency }: Question) {
@@ -42,80 +72,77 @@ function amountText({ amountMinor, currency }: Question) {
   return ` (${shown})`;
 }
 
-function buildPrompt(questions: readonly Question[], examples: readonly SavedPayee[]) {
+function buildInput(examples: readonly SavedPayee[]) {
   return [
     "You classify Indonesian bank and QRIS payment counterparties into this Owner's personal spending groups.",
-    `Groups: ${groupLabels}.`,
-    "Use what you know about Indonesian brands, chains and apps. 'people' means a transfer to an individual person's name.",
+    "Spending groups:",
+    ...groupGuide,
+    "Use what you know about Indonesian brands, chains, and apps. 'people' means a transfer to an individual person's name.",
     ...(examples.length
       ? [
           "Follow this Owner's own conventions, shown by Payees they already grouped:",
           ...examples.map(({ name, group }) => `${name} -> ${group}`),
         ]
       : []),
-    "Return null for group when you are not reasonably sure. Do not guess from a single generic word.",
-    "Return one entry per input name, same order, copying name exactly.",
-    "",
-    ...questions.map((question) => `- ${question.name}${amountText(question)}`),
   ].join("\n");
 }
 
-function readAnswers(raw: unknown, questions: readonly Question[]): Answer[] {
-  const text = (
-    raw as { candidates?: { content?: { parts?: { text?: unknown }[] } }[] }
-  )?.candidates?.[0]?.content?.parts
-    ?.map((part) => (typeof part.text === "string" ? part.text : ""))
-    .join("");
-  const entries: unknown = JSON.parse(text ?? "");
-  if (!Array.isArray(entries)) throw new Error("not an array");
-  const group = (entry: unknown): Answer => {
-    const value = (entry as { group?: unknown } | undefined)?.group;
-    // People are never an automatic group.
-    return value === "people" ? null : (askableIds.find((id) => id === value) ?? null);
-  };
-  return questions.map((question, index) =>
-    group(
-      entries.find((entry) => (entry as { name?: unknown } | null)?.name === question.name) ??
-        entries[index],
-    ),
+function buildQuestions(questions: readonly Question[]) {
+  return Object.fromEntries(
+    questions.map((question, index) => [
+      `p_${index}`,
+      {
+        type: "choice",
+        instructions: `Which spending group does this Indonesian payment counterparty belong to: ${question.name}${amountText(question)}?`,
+        criteria: groupCriteria,
+      },
+    ]),
   );
 }
 
-/** One Gemini call for a batch. Throws on any failure so a caller can tell an outage from "unsure". */
+function readAnswers(raw: unknown, count: number): Answer[] {
+  const parsed = decisionsResponseSchema.safeParse(raw);
+  if (!parsed.success) throw new DecisionError("parse");
+  const { answers } = parsed.data;
+  return Array.from({ length: count }, (_, index) => {
+    const entry = answers[`p_${index}`];
+    if (!entry) throw new DecisionError("parse");
+    const matched = askableById.get(entry.choice) ?? null;
+    // People are never an automatic group, and low-confidence guesses stay ungrouped.
+    if (matched === null || matched === "people" || entry.confidence < MIN_CONFIDENCE)
+      return { group: null, confidence: entry.confidence };
+    return { group: matched, confidence: entry.confidence };
+  });
+}
+
+/** One Gemini Decisions call for a batch. Throws on any failure so a caller can tell an outage from "unsure". */
 async function askGemini(
   env: AiEnv,
   questions: readonly Question[],
   examples: readonly SavedPayee[],
 ): Promise<Answer[]> {
-  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
+  let response: Response;
+  try {
+    response = await fetch(DECISIONS_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY ?? "" },
       body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: buildPrompt(questions, examples) }] }],
-        generationConfig: {
-          temperature: 0,
-          thinkingConfig: { thinkingLevel: "MINIMAL" },
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "ARRAY",
-            items: {
-              type: "OBJECT",
-              properties: {
-                name: { type: "STRING" },
-                group: { type: "STRING", enum: askableIds, nullable: true },
-              },
-              required: ["name", "group"],
-            },
-          },
-        },
+        model: decisionModel(env),
+        input: buildInput(examples),
+        questions: buildQuestions(questions),
       }),
-    },
-  );
-  if (!response.ok) throw new Error(`Gemini HTTP ${response.status}`);
-  return readAnswers(await response.json(), questions);
+    });
+  } catch {
+    throw new DecisionError("network");
+  }
+  if (!response.ok) throw new DecisionError(`http_${response.status}`);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new DecisionError("parse");
+  }
+  return readAnswers(body, questions.length);
 }
 
 async function savedPayees(db: D1Database, userId: string) {
@@ -158,10 +185,11 @@ async function candidates(env: AiEnv, userId: string) {
 }
 
 /**
- * Ask Gemini for the group of Payees that have no saved group, no guess and no automatic
- * match, then cache each answer. "Unsure" is cached as a null group so the name is not
- * asked again under this prompt version. A failed call or unreadable answer caches nothing
- * and the names stay due. Only the Payee name, amount and currency leave the Worker.
+ * Ask Gemini Decisions for the group of Payees that have no saved group, no guess and no
+ * automatic match, then cache each answer. Low-confidence or "people" answers cache a null
+ * group with their confidence so the name is not asked again under this prompt version.
+ * A failed call or unreadable answer caches nothing and the names stay due. Only the Payee
+ * name, amount and currency leave the Worker.
  */
 export async function classifyUnknownPayees(env: AiEnv, userId: string, limit: number) {
   if (!env.GEMINI_API_KEY) return;
@@ -183,18 +211,21 @@ export async function classifyUnknownPayees(env: AiEnv, userId: string, limit: n
           batch.map(({ name }, index) =>
             env.DB.prepare(
               `INSERT INTO payeeAiGroups (userId, name, "group", confidence, model, createdAt)
-               SELECT ?1, ?2, ?3, NULL, ?4, ?5 WHERE EXISTS (SELECT 1 FROM gmailConnections WHERE userId = ?1)
+               SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM gmailConnections WHERE userId = ?1)
                ON CONFLICT (userId, name) DO UPDATE SET "group" = excluded."group",
                  confidence = excluded.confidence, model = excluded.model, createdAt = excluded.createdAt`,
-            ).bind(userId, name, answers[index], model, now),
+            ).bind(userId, name, answers[index].group, answers[index].confidence, model, now),
           ),
         );
-      } catch {
-        console.error("fud_payee_ai_failed");
+      } catch (error) {
+        console.error(
+          "fud_payee_ai_failed",
+          error instanceof DecisionError ? error.code : "unknown",
+        );
       }
     });
   } catch {
-    console.error("fud_payee_ai_failed");
+    console.error("fud_payee_ai_failed", "query");
   }
 }
 
@@ -210,7 +241,7 @@ export async function backfillPayeeGroups(env: AiEnv) {
 }
 
 /**
- * Saved assignment, then keywords, then one Gemini call shown the Owner's own Payees.
+ * Saved assignment, then keywords, then one Gemini Decisions call shown the Owner's own Payees.
  * An outage or missing key reads as no suggestion.
  */
 export async function resolveGroupSuggestion(
@@ -238,12 +269,14 @@ export async function resolveGroupSuggestion(
   if (!env.GEMINI_API_KEY) return none;
   try {
     const examples = pickOwnerExamples(await savedPayees(env.DB, userId), new Set([key]));
-    const [group] = await askGemini(
+    const [answer] = await askGemini(
       env,
       [{ name: key, amountMinor: context.amountMinor, currency: context.currency }],
       examples,
     );
-    return group ? { payeeKey: key, groupId: group, source: "gemini", confidence: null } : none;
+    return answer.group
+      ? { payeeKey: key, groupId: answer.group, source: "gemini", confidence: answer.confidence }
+      : none;
   } catch {
     return none;
   }

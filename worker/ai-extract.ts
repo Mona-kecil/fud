@@ -5,7 +5,7 @@ import { validateToday } from "../domain/spendingRules";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 const spendingGroups = groups.filter(({ id }) => id !== "own");
 const spendingGroupIds = spendingGroups.map(({ id }) => id) as [

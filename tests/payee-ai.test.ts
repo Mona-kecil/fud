@@ -53,32 +53,51 @@ describe("categoryBook", () => {
   });
 });
 
-const MODEL = "gemini-3.5-flash-lite/owner-examples-v1";
+const MODEL = "gemini-decision-2/owner-examples-v1";
+
+type DecisionRequest = {
+  model: string;
+  input: string;
+  questions: Record<
+    string,
+    { type: string; instructions: string; criteria: Record<string, string> }
+  >;
+};
+type ChoiceSpec = { choice: string; confidence: number };
 
 describe("payeeAiGroups in D1", () => {
   let runtime: Miniflare;
   let db: D1Database;
-  type Reply = unknown | Response;
-  const reply = (entries: unknown): Response =>
-    Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(entries) }] } }] });
-  // The prompt lists each asked name as "- NAME (Rp 45.000)" after one blank line.
-  const asked = (prompt: string) =>
-    prompt
-      .split("\n\n")[1]
-      .split("\n")
-      .map((line) => line.replace(/^- /, "").replace(/ \(.*\)$/, ""));
-  const answerAll = (group: string | null) => (names: string[]) =>
-    names.map((name) => ({ name, group }));
-  let respond: (names: string[], prompt: string) => Reply;
+  type Reply = Record<string, ChoiceSpec> | Response;
+
+  const parseReq = (init: RequestInit) => JSON.parse(init.body as string) as DecisionRequest;
+  const askedEntries = (req: DecisionRequest) =>
+    Object.entries(req.questions).map(([key, q]) => {
+      const match = /: ([^?]+?)(?: \(.*\))?\?$/.exec(q.instructions);
+      return { key, name: match?.[1] ?? q.instructions, instructions: q.instructions };
+    });
+  const reply = (answers: Record<string, ChoiceSpec>): Response =>
+    Response.json({
+      answers: Object.fromEntries(
+        Object.entries(answers).map(([key, { choice, confidence }]) => [
+          key,
+          { type: "choice", choice, confidence, probabilities: { [choice]: confidence } },
+        ]),
+      ),
+      usage: { total_input_tokens: 100, total_output_tokens: 0, total_tokens: 100 },
+    });
+  const answerAll =
+    (choice: string, confidence = 0.85) =>
+    (req: DecisionRequest) =>
+      Object.fromEntries(askedEntries(req).map(({ key }) => [key, { choice, confidence }]));
+
+  let respond: (req: DecisionRequest) => Reply;
   const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-    const prompt = JSON.parse(init.body as string).contents[0].parts[0].text as string;
-    const out = respond(asked(prompt), prompt);
+    const req = parseReq(init);
+    const out = respond(req);
     return out instanceof Response ? out : reply(out);
   });
-  const prompts = () =>
-    fetchMock.mock.calls.map(
-      ([, init]) => JSON.parse(init.body as string).contents[0].parts[0].text as string,
-    );
+  const requests = () => fetchMock.mock.calls.map(([, init]) => parseReq(init));
   const env = () => ({ DB: db, GEMINI_API_KEY: "test-key" });
   const cached = async () =>
     (
@@ -176,7 +195,7 @@ describe("payeeAiGroups in D1", () => {
     );
     fetchMock.mockClear();
     vi.stubGlobal("fetch", fetchMock);
-    respond = answerAll("shopping");
+    respond = answerAll("shopping", 0.88);
     await connect("alice");
   });
 
@@ -184,25 +203,23 @@ describe("payeeAiGroups in D1", () => {
     vi.unstubAllGlobals();
   });
 
-  test("caches a group, sends only name, amount and currency, and feeds the category book", async () => {
+  test("caches a group and confidence via Decisions API, sends only name, amount and currency, and feeds the category book", async () => {
     await seed("alice", "Zeta Gadget");
     await classifyUnknownPayees(env(), "alice", 10);
 
     expect(await cached()).toEqual([
-      { name: "ZETA GADGET", group: "shopping", confidence: null, model: MODEL },
+      { name: "ZETA GADGET", group: "shopping", confidence: 0.88, model: MODEL },
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toContain("/models/gemini-3.5-flash-lite:generateContent");
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
     expect(new Headers(init.headers).get("x-goog-api-key")).toBe("test-key");
-    const body = JSON.parse(init.body as string);
-    expect(body.generationConfig).toMatchObject({
-      temperature: 0,
-      thinkingConfig: { thinkingLevel: "MINIMAL" },
-    });
-    expect(asked(prompts()[0])).toEqual(["ZETA GADGET"]);
-    expect(prompts()[0]).toContain("- ZETA GADGET (Rp 45.000)");
-    expect(prompts()[0]).not.toContain("alice");
+    const req = requests()[0];
+    expect(req.model).toBe("gemini-decision-2");
+    expect(askedEntries(req).map(({ name }) => name)).toEqual(["ZETA GADGET"]);
+    expect(req.questions.p_0.instructions).toContain("ZETA GADGET (Rp 45.000)");
+    expect(req.questions.p_0.criteria).not.toHaveProperty("own");
+    expect(req.input).not.toContain("alice");
     expect((await readCategories(db, "alice")).hints.automatic.get("ZETA GADGET")).toBe("shopping");
     expect((await readCategories(db, "bob")).hints.automatic.size).toBe(0);
   });
@@ -216,13 +233,13 @@ describe("payeeAiGroups in D1", () => {
     await seed("alice", "Fresh Name");
     await classifyUnknownPayees(env(), "alice", 10);
 
-    const [prompt] = prompts();
-    expect(prompt).toContain("KOPI SENJA -> food");
-    expect(prompt).toContain("KLINIK BUDI -> health");
-    expect(prompt).not.toContain("BCA TABUNGAN");
-    expect(prompt).not.toContain("BOB ONLY SHOP");
-    expect(prompt).not.toMatch(/FRESH NAME ->/);
-    expect(prompt).not.toContain("own (");
+    const [req] = requests();
+    expect(req.input).toContain("KOPI SENJA -> food");
+    expect(req.input).toContain("KLINIK BUDI -> health");
+    expect(req.input).not.toContain("BCA TABUNGAN");
+    expect(req.input).not.toContain("BOB ONLY SHOP");
+    expect(req.input).not.toMatch(/FRESH NAME ->/);
+    expect(req.input).not.toContain("- own:");
   });
 
   test("skips saved, keyword, voted, transfer, income and names already asked under this version", async () => {
@@ -233,7 +250,7 @@ describe("payeeAiGroups in D1", () => {
       .run();
     await db
       .prepare(
-        `INSERT INTO payeeAiGroups (userId, name, "group", confidence, model, createdAt) VALUES ('alice', 'OLD ASK', NULL, NULL, '${MODEL}', 1)`,
+        `INSERT INTO payeeAiGroups (userId, name, "group", confidence, model, createdAt) VALUES ('alice', 'OLD ASK', NULL, 0.35, '${MODEL}', 1)`,
       )
       .run();
     for (const name of [
@@ -251,18 +268,27 @@ describe("payeeAiGroups in D1", () => {
 
     await classifyUnknownPayees(env(), "alice", 10);
 
-    expect(prompts().flatMap(asked)).toEqual(["FRESH NAME"]);
+    expect(requests().flatMap((req) => askedEntries(req).map(({ name }) => name))).toEqual([
+      "FRESH NAME",
+    ]);
   });
 
-  test("unsure and people answers cache a null group and are not asked again", async () => {
-    respond = (names) =>
-      names.map((name) => ({ name, group: name === "BUDI SANTOSO" ? "people" : null }));
+  test("low-confidence and people answers cache a null group with confidence and are not asked again", async () => {
+    respond = (req) =>
+      Object.fromEntries(
+        askedEntries(req).map(({ key, name }) => [
+          key,
+          name === "BUDI SANTOSO"
+            ? { choice: "people", confidence: 0.94 }
+            : { choice: "shopping", confidence: 0.42 },
+        ]),
+      );
     await seed("alice", "Opaque Trading");
     await seed("alice", "Budi Santoso");
     await classifyUnknownPayees(env(), "alice", 10);
     expect(await cached()).toEqual([
-      { name: "BUDI SANTOSO", group: null, confidence: null, model: MODEL },
-      { name: "OPAQUE TRADING", group: null, confidence: null, model: MODEL },
+      { name: "BUDI SANTOSO", group: null, confidence: 0.94, model: MODEL },
+      { name: "OPAQUE TRADING", group: null, confidence: 0.42, model: MODEL },
     ]);
     expect((await readCategories(db, "alice")).hints.automatic.size).toBe(0);
 
@@ -270,18 +296,28 @@ describe("payeeAiGroups in D1", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  test("matches answers by exact name and falls back to position", async () => {
-    respond = () => [
-      { name: "BETA MART", group: "groceries" },
-      { name: "SOMETHING ELSE", group: "bills" },
-    ];
+  test("maps each parallel question key p_0..p_n to its matching Payee", async () => {
+    respond = (req) =>
+      Object.fromEntries(
+        askedEntries(req).map(({ key, name }) => [
+          key,
+          name === "BETA MART"
+            ? { choice: "groceries", confidence: 0.91 }
+            : { choice: "bills", confidence: 0.72 },
+        ]),
+      );
     await seed("alice", "Alpha Mart");
     await seed("alice", "Beta Mart");
     await classifyUnknownPayees(env(), "alice", 10);
     const rows = await cached();
-    expect(rows.find(({ name }) => name === "BETA MART")?.group).toBe("groceries");
-    // Newest first, so ALPHA MART sits at position 1 and has no entry by name.
-    expect(rows.find(({ name }) => name === "ALPHA MART")?.group).toBe("bills");
+    expect(rows.find(({ name }) => name === "BETA MART")).toMatchObject({
+      group: "groceries",
+      confidence: 0.91,
+    });
+    expect(rows.find(({ name }) => name === "ALPHA MART")).toMatchObject({
+      group: "bills",
+      confidence: 0.72,
+    });
   });
 
   test("an HTTP 500 caches nothing and the names stay due", async () => {
@@ -290,8 +326,9 @@ describe("payeeAiGroups in D1", () => {
     await seed("alice", "Bad Call");
     await expect(classifyUnknownPayees(env(), "alice", 10)).resolves.toBeUndefined();
     expect(await cached()).toEqual([]);
+    expect(error).toHaveBeenCalledWith("fud_payee_ai_failed", "http_500");
 
-    respond = answerAll("shopping");
+    respond = answerAll("shopping", 0.85);
     await classifyUnknownPayees(env(), "alice", 10);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect((await cached()).map(({ name }) => name)).toEqual(["BAD CALL"]);
@@ -299,12 +336,17 @@ describe("payeeAiGroups in D1", () => {
   });
 
   test.each([
+    ["a body with no answers", () => Response.json({})],
+    ["a missing question key", () => Response.json({ answers: {} })],
     [
-      "text that is not JSON",
-      () => Response.json({ candidates: [{ content: { parts: [{ text: "oops" }] } }] }),
+      "an answer with wrong type",
+      () => Response.json({ answers: { p_0: { type: "noul", noul: 0.8, confidence: 0.8 } } }),
     ],
-    ["JSON that is not a list", () => reply({ name: "BAD CALL", group: "food" })],
-    ["a body with no candidates", () => Response.json({})],
+    [
+      "a confidence out of bounds",
+      () =>
+        Response.json({ answers: { p_0: { type: "choice", choice: "food", confidence: 1.5 } } }),
+    ],
   ])("%s caches nothing", async (_label, bad) => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     respond = bad;
@@ -320,6 +362,7 @@ describe("payeeAiGroups in D1", () => {
     await seed("alice", "Bad Call");
     await expect(classifyUnknownPayees(env(), "alice", 10)).resolves.toBeUndefined();
     expect(await cached()).toEqual([]);
+    expect(error).toHaveBeenCalledWith("fud_payee_ai_failed", "network");
     error.mockRestore();
   });
 
@@ -333,28 +376,39 @@ describe("payeeAiGroups in D1", () => {
   test("asks again about answers cached under an older model id and overwrites them", async () => {
     await db
       .prepare(
-        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'ABSTAINED', NULL, NULL, '@cf/cloudflare/clef-flash', 1), ('alice', 'WRONG', 'food', 0.9, '@cf/cloudflare/clef-flash', 1)",
+        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'ABSTAINED', NULL, NULL, 'gemini-3.5-flash-lite/owner-examples-v1', 1), ('alice', 'WRONG', 'food', NULL, '@cf/cloudflare/clef-flash', 1)",
       )
       .run();
     await seed("alice", "Abstained");
     await seed("alice", "Wrong");
-    respond = (names) =>
-      names.map((name) => ({ name, group: name === "ABSTAINED" ? "transport" : null }));
+    respond = (req) =>
+      Object.fromEntries(
+        askedEntries(req).map(({ key, name }) => [
+          key,
+          name === "ABSTAINED"
+            ? { choice: "transport", confidence: 0.81 }
+            : { choice: "food", confidence: 0.35 },
+        ]),
+      );
     await classifyUnknownPayees(env(), "alice", 10);
 
     expect(await cached()).toEqual([
-      { name: "ABSTAINED", group: "transport", confidence: null, model: MODEL },
-      { name: "WRONG", group: null, confidence: null, model: MODEL },
+      { name: "ABSTAINED", group: "transport", confidence: 0.81, model: MODEL },
+      { name: "WRONG", group: null, confidence: 0.35, model: MODEL },
     ]);
   });
 
-  test("a changed GEMINI_MODEL asks again under its own id", async () => {
+  test("a changed GEMINI_DECISION_MODEL asks again under its own id", async () => {
     await seed("alice", "Alpha Mart");
     await classifyUnknownPayees(env(), "alice", 10);
-    await classifyUnknownPayees({ ...env(), GEMINI_MODEL: "gemini-next" }, "alice", 10);
+    await classifyUnknownPayees(
+      { ...env(), GEMINI_DECISION_MODEL: "gemini-decision-1" },
+      "alice",
+      10,
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[1][0]).toContain("/models/gemini-next:generateContent");
-    expect((await cached())[0].model).toBe("gemini-next/owner-examples-v1");
+    expect(requests()[1].model).toBe("gemini-decision-1");
+    expect((await cached())[0].model).toBe("gemini-decision-1/owner-examples-v1");
   });
 
   test("sends at most 25 names per call and respects the limit and the Owner", async () => {
@@ -362,8 +416,8 @@ describe("payeeAiGroups in D1", () => {
     await seed("bob", "Bob Only Shop");
     await classifyUnknownPayees(env(), "alice", 30);
     expect(
-      prompts()
-        .map((prompt) => asked(prompt).length)
+      requests()
+        .map((req) => Object.keys(req.questions).length)
         .sort((a, b) => a - b),
     ).toEqual([5, 25]);
     expect(await cached()).toHaveLength(30);
@@ -376,15 +430,14 @@ describe("payeeAiGroups in D1", () => {
     await seed("alice", "Extra Three");
     fetchMock.mockClear();
     await classifyUnknownPayees(env(), "alice", 2);
-    expect(prompts().flatMap(asked)).toHaveLength(2);
+    expect(requests().flatMap((req) => Object.keys(req.questions))).toHaveLength(2);
   });
 
   test("writes nothing after the Gmail connection is gone", async () => {
     await seed("alice", "Late Answer");
     fetchMock.mockImplementationOnce(async (_url, init) => {
       await db.prepare("DELETE FROM gmailConnections WHERE userId = 'alice'").run();
-      const prompt = JSON.parse(init.body as string).contents[0].parts[0].text as string;
-      return reply(answerAll("shopping")(asked(prompt)));
+      return reply(answerAll("shopping", 0.9)(parseReq(init)));
     });
     await classifyUnknownPayees(env(), "alice", 10);
     expect(await cached()).toEqual([]);
@@ -397,14 +450,14 @@ describe("payeeAiGroups in D1", () => {
     const before = await revision("alice");
     await db
       .prepare(
-        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'NEGATIVE', NULL, NULL, 'clef-flash', 1)",
+        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'NEGATIVE', NULL, 0.3, 'gemini-decision-2/owner-examples-v1', 1)",
       )
       .run();
     expect(await revision("alice")).toBe(before);
 
     await db
       .prepare(
-        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'POSITIVE', 'food', 0.9, 'clef-flash', 1)",
+        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'POSITIVE', 'food', 0.9, 'gemini-decision-2/owner-examples-v1', 1)",
       )
       .run();
     expect(await revision("alice")).toBe(before + 1);
@@ -433,13 +486,13 @@ describe("payeeAiGroups in D1", () => {
     const payees = new Map<string, GroupId>();
     const known = new Map<string, GroupId>([["KOPI KENANGAN", "food"]]);
 
-    test("asks Gemini with the Owner's examples and reports source gemini", async () => {
+    test("asks Gemini Decisions with the Owner's examples and reports source gemini plus confidence", async () => {
       await db
         .prepare(
           "INSERT INTO payees (userId, name, \"group\", ownerConfirmed) VALUES ('alice', 'KLINIK BUDI', 'health', 1)",
         )
         .run();
-      respond = answerAll("food");
+      respond = answerAll("food", 0.92);
       const out = await resolveGroupSuggestion(env(), "alice", "Bakmi GM Plaza", known, {
         amountMinor: 4500000,
         currency: "IDR",
@@ -448,10 +501,10 @@ describe("payeeAiGroups in D1", () => {
         payeeKey: "BAKMI GM PLAZA",
         groupId: "food",
         source: "gemini",
-        confidence: null,
+        confidence: 0.92,
       });
-      expect(prompts()[0]).toContain("KLINIK BUDI -> health");
-      expect(prompts()[0]).toContain("- BAKMI GM PLAZA (Rp 45.000)");
+      expect(requests()[0].input).toContain("KLINIK BUDI -> health");
+      expect(requests()[0].questions.p_0.instructions).toContain("BAKMI GM PLAZA (Rp 45.000)");
     });
 
     test("prefers a saved or keyword match without calling Gemini", async () => {
@@ -467,11 +520,11 @@ describe("payeeAiGroups in D1", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    test("an unsure answer, an outage or a missing key gives no suggestion", async () => {
+    test("a low-confidence answer, people answer, outage or missing key gives no suggestion", async () => {
       const none = { payeeKey: "BAKMI GM PLAZA", groupId: null, source: "none", confidence: null };
-      respond = answerAll(null);
+      respond = answerAll("food", 0.59);
       expect(await resolveGroupSuggestion(env(), "alice", "Bakmi GM Plaza", payees)).toEqual(none);
-      respond = answerAll("people");
+      respond = answerAll("people", 0.96);
       expect(await resolveGroupSuggestion(env(), "alice", "Bakmi GM Plaza", payees)).toEqual(none);
       respond = () => new Response("boom", { status: 500 });
       expect(await resolveGroupSuggestion(env(), "alice", "Bakmi GM Plaza", payees)).toEqual(none);
