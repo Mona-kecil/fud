@@ -4,6 +4,7 @@ import type { GroupId } from "../domain/groups";
 import {
   dateWarning,
   draftInput,
+  draftLine,
   draftStatus,
   draftUpdateInput,
   findSoftDuplicates,
@@ -85,7 +86,7 @@ function requireCurrentGrant(
     row.consentId !== null &&
     (row.consentId !== grant.consentId || row.grantGeneration !== grant.generation)
   )
-    throw new HttpError(403, "This draft belongs to an older AI grant.");
+    throw new HttpError(403, "AI access changed after this draft was made. Make a new draft.");
 }
 
 // Committed rows stay: transactions cascade-delete with their source.
@@ -100,7 +101,21 @@ type DraftResult = {
   draft: DraftView;
   duplicates: DuplicateCandidate[];
   dateWarning: DateWarning | null;
+  summaryText: string;
 };
+
+function draftResult(
+  draft: DraftView,
+  duplicates: DuplicateCandidate[],
+  warning: DateWarning | null,
+): DraftResult {
+  return {
+    draft,
+    duplicates,
+    dateWarning: warning,
+    summaryText: draftLine(draft, draft.suggestedGroupId),
+  };
+}
 
 export class Ingestion {
   private readonly changes: GroupChanges;
@@ -228,7 +243,7 @@ export class Ingestion {
 
     const row = await this.readRow(id);
     const duplicates = await this.checkDuplicates(payload);
-    return { draft: toDraftView(row), duplicates, dateWarning: dateWarning(occurredAt, now) };
+    return draftResult(toDraftView(row), duplicates, dateWarning(occurredAt, now));
   }
 
   async listDrafts(
@@ -324,11 +339,21 @@ export class Ingestion {
 
     const refreshed = await this.readRow(input.id);
     const duplicates = await this.checkDuplicates(updated);
-    return {
-      draft: toDraftView(refreshed),
-      duplicates,
-      dateWarning: dateWarning(nextOccurredAt, now),
-    };
+    return draftResult(toDraftView(refreshed), duplicates, dateWarning(nextOccurredAt, now));
+  }
+
+  private async committed(
+    draft: DraftView,
+    transactionId: string,
+    alreadyCommitted: boolean,
+    unsaved: GroupId | null = draft.suggestedGroupId,
+  ) {
+    const saved = await this.db
+      .prepare('SELECT "group" FROM payees WHERE userId = ? AND name = ?')
+      .bind(this.userId, draft.payeeKey)
+      .first<{ group: GroupId }>();
+    const line = draftLine(draft, saved?.group ?? unsaved);
+    return { draft, transactionId, alreadyCommitted, summaryText: `Tercatat: ${line}` };
   }
 
   async commitDraft(
@@ -340,7 +365,12 @@ export class Ingestion {
       caller?: McpOwner;
       now?: number;
     } = {},
-  ): Promise<{ draft: DraftView; transactionId: string; alreadyCommitted: boolean }> {
+  ): Promise<{
+    draft: DraftView;
+    transactionId: string;
+    alreadyCommitted: boolean;
+    summaryText: string;
+  }> {
     const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
     if (options.caller && options.groupId === "own")
       throw new HttpError(403, "My accounts can only be changed in Fud.");
@@ -357,7 +387,7 @@ export class Ingestion {
         .bind(this.userId, row.transactionId)
         .first();
       if (deleted) throw new HttpError(409, "This draft's Transaction was deleted.");
-      return { draft: toDraftView(row), transactionId: row.transactionId, alreadyCommitted: true };
+      return this.committed(toDraftView(row), row.transactionId, true);
     }
     if (row.status === "rejected") throw new HttpError(409, "This draft was already rejected.");
     if (row.expiresAt <= now) throw new HttpError(409, "This draft expired. Create a new one.");
@@ -473,16 +503,12 @@ export class Ingestion {
       if (!claimed || !inserted) {
         const latest = await this.readRow(id);
         if (latest.status === "committed" && latest.transactionId) {
-          return {
-            draft: toDraftView(latest),
-            transactionId: latest.transactionId,
-            alreadyCommitted: true,
-          };
+          return this.committed(toDraftView(latest), latest.transactionId, true);
         }
         throw new HttpError(409, "Draft could not be committed. Check access or expiration.");
       }
       const committed = await this.readRow(id);
-      return { draft: toDraftView(committed), transactionId, alreadyCommitted: false };
+      return this.committed(toDraftView(committed), transactionId, false, assignGroup);
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (

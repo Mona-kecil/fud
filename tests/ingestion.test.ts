@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { Miniflare } from "miniflare";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { mediaSpec, parseCsvImport } from "../domain/ingestion";
+import { draftLine, mediaSpec, parseCsvImport } from "../domain/ingestion";
 import { payeeKey } from "../domain/payee";
 import { applyMigrations, migrations } from "../scripts/local-schema.mjs";
 import { checkHome } from "../worker/home-check";
@@ -557,4 +557,47 @@ test("the prune keeps a deleted source Transaction and its deletion mark", async
       .bind(transactionId)
       .first("deletedBy"),
   ).toBe("owner");
+});
+
+test("draftLine reads as one Indonesian line in Jakarta time", () => {
+  const base = {
+    counterparty: "Guardian",
+    amountMinor: 19_700_000,
+    currency: "IDR",
+    direction: "debit",
+    // 16:30 UTC is already the next day in Jakarta.
+    occurredAt: Date.parse("2026-12-16T16:30:00Z"),
+  } as const;
+  expect(draftLine(base, "personal")).toBe(
+    "Guardian · Rp 197.000 · Perawatan diri · 16 Des 2026, 23.30",
+  );
+  expect(draftLine({ ...base, occurredAt: Date.parse("2026-12-16T17:05:00Z") }, null)).toBe(
+    "Guardian · Rp 197.000 · Belum dikelompokkan · 17 Des 2026, 00.05",
+  );
+  expect(
+    draftLine({ ...base, direction: "credit", currency: "USD", amountMinor: 1250 }, "shopping"),
+  ).toBe("Guardian · +USD 12,50 · Belanja · 16 Des 2026, 23.30");
+});
+
+test("draft and save results carry the line to send, and saving names the category that was saved", async () => {
+  const alice = new Ingestion(db, "alice");
+  const created = await alice.createDraft(
+    { ...grocery, counterparty: "Toko Roti", occurredTime: "07:15" },
+    { now },
+  );
+  expect(created.summaryText).toBe(
+    "Toko Roti · Rp 64.000 · Belum dikelompokkan · 10 Sep 2026, 07.15",
+  );
+  const saved = await alice.commitDraft(created.draft.id, { now, groupId: "food" });
+  expect(saved.summaryText).toBe(
+    "Tercatat: Toko Roti · Rp 64.000 · Makan & minum · 10 Sep 2026, 07.15",
+  );
+  const retried = await alice.commitDraft(created.draft.id, { now });
+  expect(retried).toMatchObject({ alreadyCommitted: true, summaryText: saved.summaryText });
+  const bare = await alice.createDraft(
+    { ...grocery, counterparty: "Warung Tanpa", amountMinor: 1_500_000 },
+    { now },
+  );
+  const unsaved = await alice.commitDraft(bare.draft.id, { now, groupId: null });
+  expect(unsaved.summaryText).toContain("· Belum dikelompokkan ·");
 });
