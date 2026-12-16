@@ -1,4 +1,4 @@
-export type FontFace = "main" | "fallback";
+type FontFace = "main" | "fallback";
 export type FontRun = { face: FontFace; text: string };
 type Has = (codePoint: number) => boolean;
 
