@@ -10,7 +10,6 @@ import {
 import { formatXlsxReport } from "../domain/export-xlsx";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
-import { formatPdfReport } from "./export-pdf";
 
 const DAY_MS = 86_400_000;
 const RETENTION_MS = 90 * DAY_MS;
@@ -24,7 +23,11 @@ const fileFormats: Record<
   FileFormat,
   { contentType: string; render: (report: PeriodReport) => Promise<Uint8Array> | Uint8Array }
 > = {
-  pdf: { contentType: "application/pdf", render: formatPdfReport },
+  pdf: {
+    contentType: "application/pdf",
+    // pdf-lib, fontkit and the fonts add ~60 ms to every cold start; load them only for a PDF.
+    render: async (report) => (await import("./export-pdf")).formatPdfReport(report),
+  },
   xlsx: {
     contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     render: formatXlsxReport,
