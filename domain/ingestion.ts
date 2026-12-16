@@ -10,6 +10,7 @@ const draftStatuses = ["draft", "committed", "rejected"] as const;
 export const draftStatus = z.enum(draftStatuses);
 export type DraftStatus = z.infer<typeof draftStatus>;
 
+// "clef" stays readable: committed drafts keep their extraction JSON. Nothing writes it now.
 const suggestionSource = z.enum(["deterministic", "clef", "gemini", "owner"]);
 
 const jakartaDateString = z.string().refine((value) => {

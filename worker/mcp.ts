@@ -14,7 +14,6 @@ import {
   rejectDraftInput,
 } from "../domain/ingestion";
 import { jakartaDate, validateToday } from "../domain/spendingRules";
-import { resolveGroupSuggestion } from "./ai-extract";
 import {
   AiRecord,
   categoryQuery,
@@ -31,6 +30,7 @@ import { Ingestion } from "./ingestion";
 import { Ledger } from "./ledger";
 import { requireMcpOwner } from "./mcp-auth";
 import { ingestMediaUpload } from "./media-ingest";
+import { resolveGroupSuggestion } from "./payee-ai";
 import { listReports, storeReport } from "./reports";
 
 const policyInput = z.strictObject({
@@ -219,14 +219,12 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
         );
         tool(
           "suggest_payee_group",
-          "Suggest a spending Group for a Payee using deterministic history/keywords first, falling back to @cf/cloudflare/clef-flash when available. Never assigns a Group automatically and never returns My accounts.",
+          "Suggest a spending Group for a Payee using deterministic history/keywords first, falling back to Gemini shown the Owner's own Payees when available. Never assigns a Group automatically and never returns My accounts.",
           suggestInput,
           async (input) => {
             const parsed = suggestInput.parse(input);
             const payees = await ledger.payeeMap();
-            return resolveGroupSuggestion(env, parsed.counterparty, payees, {
-              notes: parsed.notes,
-              paymentMethod: parsed.paymentMethod,
+            return resolveGroupSuggestion(env, owner.userId, parsed.counterparty, payees, {
               amountMinor: parsed.amountMinor,
               currency: parsed.currency,
               allowOwn: false,

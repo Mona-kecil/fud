@@ -1,4 +1,4 @@
-import type { Ai, D1Database, Queue, R2Bucket } from "@cloudflare/workers-types";
+import type { D1Database, Queue, R2Bucket } from "@cloudflare/workers-types";
 
 export type Job =
   | { kind: "gmail"; userId: string; connectionId: string }
@@ -7,7 +7,6 @@ export type Job =
 export type Env = {
   DB: D1Database;
   JOBS: Queue<Job>;
-  AI?: Ai;
   REPORTS?: R2Bucket;
   REPORT_LINK_SECRET?: string;
   GEMINI_API_KEY?: string;
