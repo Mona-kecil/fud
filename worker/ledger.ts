@@ -11,7 +11,7 @@ import {
   shiftDate,
 } from "../domain/spendingSummary";
 import { evaluateAlert } from "../domain/alertRules";
-import { buildPeriodReport, periodWindow, type ExportPeriod } from "../domain/export";
+import { buildPeriodReport, periodWindow, rangeWindow, type ExportPeriod } from "../domain/export";
 import type { EmailPayload } from "../domain/emailPayload";
 import { grabBookingCode, grabTrip, type GrabTrip } from "../domain/grab";
 import {
@@ -59,6 +59,24 @@ export type PushSubscription = { endpoint: string; p256dh: string; auth: string 
 const transactionFields =
   "_id, _creationTime, emailId, amountMinor, currency, direction, counterparty, occurredAt, parserId, reference, bankTransfer, incoming";
 const emailFields = '_id, _creationTime, gmailMessageId, "from", subject, receivedAt, parse';
+
+type ReportRequest = (
+  { period: ExportPeriod; anchorDate: string } | { from: string; through: string }
+) & {
+  today?: string;
+};
+
+// The MCP client sees only an HttpError message; a RangeError would read as a server fault.
+function reportWindow(request: ReportRequest, today: string) {
+  try {
+    return "period" in request
+      ? periodWindow(request.period, request.anchorDate, today)
+      : rangeWindow(request.from, request.through, today);
+  } catch (error) {
+    if (error instanceof RangeError) throw new HttpError(400, error.message);
+    throw error;
+  }
+}
 
 function parseStatus(json: string): ParseStatus {
   const value: unknown = JSON.parse(json);
@@ -269,19 +287,14 @@ export class Ledger {
     return (await this.categories()).payees;
   }
 
-  async exportReport({
-    period,
-    anchorDate,
-    today = jakartaDate(Date.now()),
-  }: {
-    period: ExportPeriod;
-    anchorDate: string;
-    today?: string;
-  }) {
-    if (anchorDate > today) throw new HttpError(400, "Choose a date that is not in the future.");
-    const window = periodWindow(period, anchorDate, today);
+  async exportReport(request: ReportRequest) {
+    const today = request.today ?? jakartaDate(Date.now());
+    const window = reportWindow(request, today);
+    // Only the monthly report states a pace, so only it reads the six months before.
     const historyFrom =
-      period === "monthly" ? monthStart(shiftMonth(window.from.slice(0, 7), -6)) : window.fromMs;
+      window.period === "monthly"
+        ? monthStart(shiftMonth(window.from.slice(0, 7), -6))
+        : window.fromMs;
     const [rows, context] = await Promise.all([
       this.transactions(historyFrom, window.beforeMs),
       this.recordContext(),
@@ -289,12 +302,8 @@ export class Ledger {
     return buildPeriodReport(
       rows,
       resolveCategories(rows, context.payees, context.hints).effective,
-      {
-        period,
-        anchorDate,
-        today,
-        rules: context.rules,
-      },
+      window,
+      context.rules,
     );
   }
 

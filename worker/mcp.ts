@@ -69,22 +69,31 @@ const csvImportInput = z.strictObject({
     .default("IDR"),
   maxRows: z.number().int().min(1).max(50).default(50),
 });
-const exportDate = z
-  .string()
-  .refine((value) => {
-    try {
-      validateToday(value);
-      return true;
-    } catch {
-      return false;
-    }
-  }, "Use YYYY-MM-DD.")
-  .optional();
-const exportInput = z.strictObject({
-  period: exportPeriod,
-  date: exportDate,
-  format: reportFormat.default("pdf"),
-});
+const exportDate = z.string().refine((value) => {
+  try {
+    validateToday(value);
+    return true;
+  } catch {
+    return false;
+  }
+}, "Use YYYY-MM-DD.");
+const exportInput = z
+  .strictObject({
+    period: exportPeriod.optional(),
+    date: exportDate.optional(),
+    from: exportDate.optional(),
+    through: exportDate.optional(),
+    format: reportFormat.default("pdf"),
+  })
+  .refine(
+    ({ period, date, from, through }) =>
+      period !== undefined
+        ? from === undefined && through === undefined
+        : from !== undefined && date === undefined,
+    "Give either period (with an optional date) or from (with an optional through). Not both, not neither.",
+  );
+// The most data a tool result may carry. A bigger one fails with 413.
+const RESULT_LIMIT = 65_536;
 const listReportsInput = z.strictObject({ limit: z.number().int().min(1).max(50).default(10) });
 const output = z.object({ data: z.json() });
 const comparisonTool = {
@@ -192,7 +201,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
             async (input): Promise<CallToolResult> => {
               try {
                 const data = z.json().parse(await run(input));
-                if (new TextEncoder().encode(JSON.stringify(data)).byteLength > 65_536)
+                if (new TextEncoder().encode(JSON.stringify(data)).byteLength > RESULT_LIMIT)
                   throw new HttpError(
                     413,
                     "Result is too large. Reduce the page limit or narrow the query.",
@@ -386,19 +395,19 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
         tool(
           "export_report",
           "Buat laporan",
-          "Build the Owner's spending report for a calendar period in Asia/Jakarta, store it, and return everything needed to forward it. Weekly is Monday to Sunday, biweekly is that week plus the week before it, monthly is the calendar month. `date` is any date inside the period the Owner means, YYYY-MM-DD, default today. This week: omit date. Last week: today minus 7 days with weekly. The last two weeks: omit date with biweekly. This month: omit date with monthly. Last month: any date in the previous month, such as the 1st of this month minus 1 day. A period that includes today stops at today, and its label says so. Formats: pdf (default, A4), xlsx (Summary, Groups, Transactions sheets for Excel), csv, json (the report inline, no file). Result: { period, from, through, label, summaryText, file: { format, filename, contentType, url, expiresAt } }. Send summaryText to the Owner as the WhatsApp message. Then GET file.url with no Authorization header and attach the bytes under file.filename. The link works until expiresAt. Check label, from and through against what the Owner asked for before sending. Reports are Indonesian.",
+          "Build the Owner's spending report for a calendar period in Asia/Jakarta, store it, and return everything needed to forward it. Weekly is Monday to Sunday, biweekly is that week plus the week before it, monthly is the calendar month. `date` is any date inside the period the Owner means, YYYY-MM-DD, default today. This week: omit date. Last week: today minus 7 days with weekly. The last two weeks: omit date with biweekly. This month: omit date with monthly. Last month: any date in the previous month, such as the 1st of this month minus 1 day. A period that includes today stops at today, and its label says so. For any other span, such as 5 or 21 days, pass `from` and optionally `through` instead of period and date. Both are inclusive YYYY-MM-DD Jakarta dates, `through` defaults to today and the span is at most 366 days. The last 5 days: from = today minus 4, omit through. Give period or from, never both. Formats: pdf (default, A4, lists the newest 1,000 transactions and points to xlsx or csv for more), xlsx (Summary, Groups, Transactions sheets for Excel), csv, json (the report inline, no file; a long report leaves its transactions out and says so, so ask for xlsx or csv to get the list). Result: { period, from, through, label, summaryText, file: { format, filename, contentType, url, expiresAt } }. Send summaryText to the Owner as the WhatsApp message. Then GET file.url with no Authorization header and attach the bytes under file.filename. The link works until expiresAt. Check label, from and through against what the Owner asked for before sending. Reports are Indonesian.",
           exportInput,
           async (input) => {
             const parsed = exportInput.parse(input);
             const today = jakartaDate(Date.now());
-            const report = await ledger.exportReport({
-              period: parsed.period,
-              anchorDate: parsed.date ?? today,
-              today,
-            });
+            const report = await ledger.exportReport(
+              parsed.period === undefined
+                ? { from: parsed.from!, through: parsed.through ?? today, today }
+                : { period: parsed.period, anchorDate: parsed.date ?? today, today },
+            );
             const { period, from, through, label } = report;
-            if (parsed.format === "json")
-              return {
+            if (parsed.format === "json") {
+              const inline = {
                 period,
                 from,
                 through,
@@ -406,6 +415,15 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
                 summaryText: formatWhatsAppReport(report, { transactionRows: 40 }),
                 report,
               };
+              if (new TextEncoder().encode(JSON.stringify(inline)).byteLength <= RESULT_LIMIT)
+                return inline;
+              const { transactions, ...summary } = report;
+              return {
+                ...inline,
+                report: summary,
+                note: `The ${transactions.length} transactions are left out because they exceed the size limit. Ask for xlsx or csv to get the full list.`,
+              };
+            }
             const file = await storeReport(
               env,
               resource.origin,

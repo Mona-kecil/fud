@@ -1139,6 +1139,177 @@ test("export_report ends a partial period at today and refuses a future date", a
   ).toMatchObject({ result: { isError: true } });
 });
 
+const failure = (value: unknown) =>
+  z
+    .object({
+      result: z.object({
+        isError: z.literal(true),
+        content: z.array(z.object({ text: z.string() })),
+      }),
+    })
+    .parse(value).result.content[0].text;
+const jakartaToday = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+const daysAgo = (days: number) =>
+  new Date(Date.parse(`${jakartaToday()}T00:00:00Z`) - days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+
+test("export_report takes a period or a date range, never both and never neither", async () => {
+  const bearer = await enable();
+  const listed = z
+    .object({
+      result: z.object({
+        tools: z.array(
+          z.object({ name: z.string(), inputSchema: z.record(z.string(), z.unknown()) }),
+        ),
+      }),
+    })
+    .parse(await rpc("tools/list", {}, bearer))
+    .result.tools.find(({ name }) => name === "export_report")?.inputSchema;
+  expect(listed).toMatchObject({
+    type: "object",
+    properties: { period: {}, date: {}, from: {}, through: {}, format: {} },
+  });
+
+  for (const accepted of [
+    { period: "weekly" },
+    { period: "monthly", date: "2026-09-15" },
+    // The default `through` is the real today, so a fixed `from` would pass 366 days one day.
+    { from: daysAgo(30) },
+    { from: "2026-09-01", through: "2026-09-03" },
+  ])
+    expect(await tool("export_report", { ...accepted, format: "json" }, bearer)).not.toMatchObject({
+      result: { isError: true },
+    });
+  for (const rejected of [
+    {},
+    { format: "json" },
+    { period: "weekly", from: "2026-09-01" },
+    { period: "weekly", through: "2026-09-03" },
+    { from: "2026-09-01", date: "2026-09-02" },
+    { through: "2026-09-03" },
+  ])
+    expect(
+      await tool("export_report", { format: "json", ...rejected }, bearer),
+      JSON.stringify(rejected),
+    ).toMatchObject({
+      result: { isError: true, content: [{ text: expect.stringContaining("Give either period") }] },
+    });
+  expect(await tool("export_report", { from: "2026-02-30", format: "json" }, bearer)).toMatchObject(
+    { result: { isError: true, content: [{ text: expect.stringContaining("YYYY-MM-DD") }] } },
+  );
+});
+
+test("export_report builds a custom range file with both dates in its name", async () => {
+  const bearer = await enable();
+  const result = reportResult.parse(
+    data(
+      await tool(
+        "export_report",
+        { from: "2026-09-01", through: "2026-09-03", format: "csv" },
+        bearer,
+      ),
+    ),
+  );
+  expect(result).toMatchObject({
+    period: "custom",
+    from: "2026-09-01",
+    through: "2026-09-03",
+    label: "3 hari, 1–3 September 2026",
+    file: { filename: "fud-laporan-3-hari-2026-09-01-sampai-2026-09-03.csv" },
+  });
+  const body = await (await download(result.file.url)).text();
+  expect(body).toContain("Studio Ω");
+  expect(body).not.toContain("Bob private");
+
+  const [{ period, from, through }] = z
+    .object({
+      reports: z.array(z.object({ period: z.string(), from: z.string(), through: z.string() })),
+    })
+    .parse(data(await tool("list_reports", {}, bearer))).reports;
+  expect({ period, from, through }).toEqual({
+    period: "custom",
+    from: "2026-09-01",
+    through: "2026-09-03",
+  });
+});
+
+test("export_report ends an open range at today and says what is wrong with a bad one", async () => {
+  const bearer = await enable();
+  const today = jakartaToday();
+  const open = z
+    .object({ period: z.string(), from: z.string(), through: z.string(), label: z.string() })
+    .parse(data(await tool("export_report", { from: daysAgo(4), format: "json" }, bearer)));
+  expect(open).toMatchObject({ period: "custom", from: daysAgo(4), through: today });
+  expect(open.label).toMatch(/^5 hari, /);
+
+  const call = async (args: object) =>
+    failure(await tool("export_report", { format: "json", ...args }, bearer));
+  expect(await call({ from: daysAgo(1), through: "2999-01-01" })).toContain(today);
+  expect(await call({ from: "2026-09-03", through: "2026-09-01" })).toMatch(/after through/);
+  expect(await call({ from: daysAgo(366) })).toMatch(/367 days.*at most 366/);
+  expect(
+    await tool("export_report", { from: daysAgo(365), format: "json" }, bearer),
+  ).not.toMatchObject({ result: { isError: true } });
+});
+
+test("export_report json leaves the transactions out when the report would exceed the result limit", async () => {
+  const bearer = await enable();
+  const rows = Array.from({ length: 300 }, (_, i) => i);
+  await db.batch(
+    rows.flatMap((i) => [
+      db
+        .prepare(
+          `INSERT INTO inboundEmails (userId,_id,_creationTime,gmailMessageId,mailbox,"from",subject,receivedAt,parse) VALUES ('alice', ?, 0, ?, 'm', 's', 's', 0, '{"status":"unrecognized"}')`,
+        )
+        .bind(`email-bulk-${i}`, `gmail-bulk-${i}`),
+      db
+        .prepare(
+          "INSERT INTO transactions (userId,_id,_creationTime,emailId,amountMinor,currency,direction,counterparty,payeeKey,occurredAt,parserId) VALUES ('alice', ?, 0, ?, 1000, 'IDR', 'debit', ?, ?, ?, 'fixture')",
+        )
+        .bind(
+          `bulk-${i}`,
+          `email-bulk-${i}`,
+          `Warung ${i}`,
+          payeeKey(`Warung ${i}`),
+          Date.parse("2026-09-10T00:00:00+07:00") + i,
+        ),
+    ]),
+  );
+  const large = z
+    .object({
+      summaryText: z.string(),
+      note: z.string(),
+      report: z.object({ idr: z.object({ count: z.number() }) }).passthrough(),
+    })
+    .parse(
+      data(
+        await tool(
+          "export_report",
+          { from: "2026-09-01", through: "2026-09-30", format: "json" },
+          bearer,
+        ),
+      ),
+    );
+  expect(large.report.idr.count).toBe(302);
+  expect(large.report).not.toHaveProperty("transactions");
+  expect(large.note).toMatch(/303 transactions.*xlsx or csv/);
+  expect(large.summaryText).toContain("+263 transaksi lainnya di file");
+
+  const small = z
+    .object({ report: z.object({ transactions: z.array(z.unknown()) }) })
+    .parse(
+      data(
+        await tool(
+          "export_report",
+          { from: "2026-09-01", through: "2026-09-03", format: "json" },
+          bearer,
+        ),
+      ),
+    );
+  expect(small.report.transactions).toHaveLength(3);
+});
+
 test("a report link stops working when the AI connection is revoked or changed", async () => {
   const bearer = await enable();
   const { file } = reportResult.parse(
