@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { groupId } from "./ai";
 import { payeeKey } from "./payee";
+import { formatDateRange } from "./reportText";
 import { jakartaDate, validateToday } from "./spendingRules";
 
 const sourceKinds = ["voice", "receipt_image", "import", "manual"] as const;
@@ -22,6 +23,9 @@ const jakartaDateString = z.string().refine((value) => {
   }
 }, "Use YYYY-MM-DD.");
 
+// 24-hour Jakarta clock time, as an agent or a form sends it.
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM in 24-hour time.");
+
 const currencyCode = z
   .string()
   .trim()
@@ -35,6 +39,7 @@ export const draftInput = z.strictObject({
   direction: z.enum(["debit", "credit"]).default("debit"),
   counterparty: z.string().trim().min(1).max(200),
   occurredDate: jakartaDateString,
+  occurredTime: clockTime.nullable().optional(),
   occurredAt: z.number().int().min(0).max(8.64e15).optional(),
   suggestedGroupId: groupId.nullable().optional(),
   suggestionSource: suggestionSource.nullable().optional(),
@@ -51,6 +56,8 @@ export const storedDraftPayload = z.object({
   direction: z.enum(["debit", "credit"]),
   counterparty: z.string().trim().min(1).max(200),
   occurredDate: jakartaDateString,
+  // The time the receipt or the Owner stated. Drafts saved before this field have none.
+  occurredTime: clockTime.nullable().default(null),
   occurredAt: z.number().int().min(0).max(8.64e15),
   suggestedGroupId: groupId.nullable(),
   suggestionSource: suggestionSource.nullable(),
@@ -69,6 +76,7 @@ export const draftUpdateInput = z
     direction: z.enum(["debit", "credit"]).optional(),
     counterparty: z.string().trim().min(1).max(200).optional(),
     occurredDate: jakartaDateString.optional(),
+    occurredTime: clockTime.optional(),
     occurredAt: z.number().int().min(0).max(8.64e15).optional(),
     suggestedGroupId: groupId.nullable().optional(),
     paymentMethod: z.string().trim().min(1).max(80).nullable().optional(),
@@ -84,6 +92,7 @@ export type DraftUpdateInput = z.infer<typeof draftUpdateInput>;
 export const commitDraftInput = z.strictObject({
   id: z.string().uuid(),
   allowDuplicate: z.boolean().default(false),
+  confirmDate: z.boolean().default(false),
   groupId: groupId.nullable().optional(),
 });
 
@@ -115,6 +124,7 @@ export type DraftView = {
   direction: "debit" | "credit";
   counterparty: string;
   occurredDate: string;
+  occurredTime: string | null;
   occurredAt: number;
   suggestedGroupId: z.infer<typeof groupId> | null;
   suggestionSource: z.infer<typeof suggestionSource> | null;
@@ -124,9 +134,56 @@ export type DraftView = {
   hasMedia: boolean;
 };
 
-export function occurredAtFromDate(occurredDate: string): number {
-  validateToday(occurredDate);
-  return Date.parse(`${occurredDate}T12:00:00+07:00`);
+export type DateWarning = {
+  occurredDate: string;
+  today: string;
+  daysFromToday: number;
+  message: string;
+};
+
+/** "08:49" from "8:49" or "08:49:12". Anything else is null. */
+export function parseClockTime(raw: string | null | undefined): string | null {
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(raw?.trim() ?? "");
+  if (!match) return null;
+  const [hour, minute] = [Number(match[1]), Number(match[2])];
+  if (hour > 23 || minute > 59) return null;
+  return `${String(hour).padStart(2, "0")}:${match[2]}`;
+}
+
+/**
+ * When a draft happened. A stated time wins. With none, today's draft takes the moment the
+ * request arrived and any other day takes noon. Pass receivedAt null for rows that are
+ * never "now", such as a CSV import.
+ */
+export function resolveOccurredAt(input: {
+  date: string;
+  time?: string | null;
+  receivedAt: number | null;
+}): number {
+  validateToday(input.date);
+  const time = parseClockTime(input.time);
+  if (time) return Date.parse(`${input.date}T${time}:00+07:00`);
+  if (input.receivedAt !== null && jakartaDate(input.receivedAt) === input.date)
+    return input.receivedAt;
+  return Date.parse(`${input.date}T12:00:00+07:00`);
+}
+
+const OLD_DATE_DAYS = 7;
+
+/** Flags a draft dated more than a week back or after today, in Jakarta days. */
+export function dateWarning(occurredAt: number, now: number): DateWarning | null {
+  const occurredDate = jakartaDate(occurredAt);
+  const today = jakartaDate(now);
+  const daysFromToday = Math.round(
+    (Date.parse(`${occurredDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000,
+  );
+  if (daysFromToday >= -OLD_DATE_DAYS && daysFromToday <= 0) return null;
+  return {
+    occurredDate,
+    today,
+    daysFromToday,
+    message: `⚠️ Tanggal di struk ${formatDateRange(occurredDate, occurredDate)}, bukan hari ini (${formatDateRange(today, today)}). Simpan di tanggal itu, atau pakai tanggal hari ini?`,
+  };
 }
 
 function significantWords(name: string): Set<string> {
@@ -219,6 +276,7 @@ export function mediaSpec(
 
 export type CsvColumnMapping = {
   dateCol: number;
+  timeCol: number | null;
   counterpartyCol: number;
   amountCol: number | null;
   debitCol: number | null;
@@ -235,6 +293,8 @@ export type CsvParsedRow = {
   direction: "debit" | "credit";
   counterparty: string;
   occurredDate: string;
+  occurredTime: string | null;
+  occurredAt: number;
   reference: string | null;
 };
 
@@ -305,8 +365,11 @@ function detectCsvMapping(headers: readonly string[]): CsvColumnMapping | null {
   const amountCol = findHeader(normalized, [/^amount$/, /nominal/, /jumlah/, /total/, /value/]);
   if (dateCol === null || counterpartyCol === null) return null;
   if (amountCol === null && debitCol === null && creditCol === null) return null;
+  const timeCol = findHeader(normalized, [/^time$/, /^waktu$/, /^jam$/, /time/, /waktu/, /\bjam\b/]);
   return {
     dateCol,
+    // "Date/Time" is one column: its time rides in the date cell.
+    timeCol: timeCol === dateCol ? null : timeCol,
     counterpartyCol,
     amountCol,
     debitCol,
@@ -438,6 +501,9 @@ export function parseCsvImport(
     const rawCurrency =
       mapping.currencyCol !== null ? (cells[mapping.currencyCol] ?? "").trim().toUpperCase() : "";
     const currency = /^[A-Z]{3}$/.test(rawCurrency) ? rawCurrency : defaultCurrency;
+    const occurredTime =
+      parseClockTime(mapping.timeCol !== null ? cells[mapping.timeCol] : null) ??
+      parseClockTime(/[T\s](\d{1,2}:\d{2}(?::\d{2})?)/.exec(cells[mapping.dateCol] ?? "")?.[1]);
     const rawRef = mapping.referenceCol !== null ? (cells[mapping.referenceCol] ?? "").trim() : "";
     rows.push({
       rowNumber,
@@ -446,6 +512,8 @@ export function parseCsvImport(
       direction,
       counterparty: counterparty.slice(0, 200),
       occurredDate,
+      occurredTime,
+      occurredAt: resolveOccurredAt({ date: occurredDate, time: occurredTime, receivedAt: null }),
       reference: rawRef ? `import:${rawRef.slice(0, 140)}` : null,
     });
   }

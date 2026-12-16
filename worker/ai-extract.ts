@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { groups, type GroupId } from "../domain/groups";
-import type { DraftInput } from "../domain/ingestion";
+import { parseClockTime, resolveOccurredAt, type DraftInput } from "../domain/ingestion";
 import { validateToday } from "../domain/spendingRules";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
@@ -26,6 +26,7 @@ const geminiExtractionSchema = z.object({
   direction: z.enum(["debit", "credit"]).nullable().optional(),
   counterparty: z.string().trim().min(1).max(200).nullable(),
   occurredDate: z.string().trim().nullable().optional(),
+  occurredTime: z.string().trim().nullable().optional(),
   suggestedGroupId: spendingGroupSchema.nullable().optional(),
   paymentMethod: z.string().trim().min(1).max(80).nullable().optional(),
   notes: z.string().trim().min(1).max(240).nullable().optional(),
@@ -69,8 +70,9 @@ function normalizeDate(candidate: string | null | undefined, fallback: string): 
 export async function extractWithGemini(
   env: Pick<Env, "GEMINI_API_KEY" | "GEMINI_MODEL">,
   media: { bytes: Uint8Array; mimeType: string; kind: "voice" | "receipt_image" },
-  options: { jakartaToday: string; fetchImpl?: typeof fetch },
+  options: { jakartaToday: string; receivedAt?: number; fetchImpl?: typeof fetch },
 ): Promise<DraftInput> {
+  const receivedAt = options.receivedAt ?? Date.now();
   if (!env.GEMINI_API_KEY) throw new HttpError(503, "Media extraction is not configured.");
   validateToday(options.jakartaToday);
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
@@ -79,6 +81,7 @@ export async function extractWithGemini(
   const prompt = [
     "Extract one financial transaction from this Indonesian or English voice note, receipt photo, or PDF invoice.",
     `Reference date in Asia/Jakarta (WIB): ${options.jakartaToday}. Resolve relative dates like "hari ini" or "kemarin" against this date; if no date is spoken or printed, return "${options.jakartaToday}".`,
+    'Return occurredTime as 24-hour HH:MM (e.g. "08:49", "19:30") when the receipt or invoice prints a time or the voice note states one ("jam 7 pagi" is "07:00"). Return null when no time is printed or spoken. Never guess a time.',
     "Return amount in major currency units (e.g. 45000 for Rp 45.000, not hundredths). Default currency to IDR and direction to debit unless a refund/credit/income is clear.",
     "For ride-hailing or transport trips (Grab, GrabCar, Gojek, Bluebird), set counterparty to the transport brand (e.g. GrabCar), never the pickup or destination street name.",
     `Optionally pick suggestedGroupId from: ${groupList}. Return null if uncertain.`,
@@ -112,6 +115,7 @@ export async function extractWithGemini(
           direction: { type: "STRING", enum: ["debit", "credit"], nullable: true },
           counterparty: { type: "STRING", nullable: true },
           occurredDate: { type: "STRING", nullable: true },
+          occurredTime: { type: "STRING", nullable: true },
           suggestedGroupId: { type: "STRING", enum: spendingGroupIds, nullable: true },
           paymentMethod: { type: "STRING", nullable: true },
           notes: { type: "STRING", nullable: true },
@@ -158,13 +162,18 @@ export async function extractWithGemini(
   if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0)
     throw new HttpError(422, "Extracted amount is invalid.");
 
+  const occurredDate = normalizeDate(extracted.data.occurredDate, options.jakartaToday);
+  const occurredTime = parseClockTime(extracted.data.occurredTime);
+
   return {
     kind: media.kind,
     amountMinor,
     currency: extracted.data.currency ?? "IDR",
     direction: extracted.data.direction ?? "debit",
     counterparty: extracted.data.counterparty,
-    occurredDate: normalizeDate(extracted.data.occurredDate, options.jakartaToday),
+    occurredDate,
+    occurredTime,
+    occurredAt: resolveOccurredAt({ date: occurredDate, time: occurredTime, receivedAt }),
     suggestedGroupId: extracted.data.suggestedGroupId ?? null,
     suggestionSource: extracted.data.suggestedGroupId ? "gemini" : null,
     paymentMethod: extracted.data.paymentMethod ?? null,
