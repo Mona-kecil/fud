@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { clearSnapshots } from "../../app/snapshot";
   import styles from "../../app/nota/nota.module.css";
+  import LegalLinks from "./legal/LegalLinks.svelte";
   const notice = $derived(
     {
       failed: "Login gagal. Coba lagi.",
@@ -29,5 +30,6 @@
     </h1>
     {#if notice}<p class={styles.muted} role="alert" style="margin: 0 0 16px">{notice}</p>{/if}
     <a class={styles.button} href={resolve("/sign-in")}>Masuk</a>
+    <div style="display: flex; justify-content: center; margin-top: 12px"><LegalLinks /></div>
   </div>
 </main>
