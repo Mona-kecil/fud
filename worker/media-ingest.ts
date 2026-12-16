@@ -83,16 +83,15 @@ export async function ingestMediaUpload(
     allowOwn: options.caller === undefined,
   });
 
-  // Deterministic Payee history/keywords take priority; otherwise keep Gemini's suggestion.
-  let suggestedGroupId = extracted.suggestedGroupId ?? null;
-  let suggestionSource = extracted.suggestionSource ?? null;
-  if (suggestion.source === "deterministic" && suggestion.groupId !== null) {
-    suggestedGroupId = suggestion.groupId;
-    suggestionSource = "deterministic";
-  } else if (suggestedGroupId === null && suggestion.groupId !== null) {
-    suggestedGroupId = suggestion.groupId;
-    suggestionSource = "gemini";
-  }
+  // The Owner's saved Payees and keywords win, then the guess shown the Owner's own examples,
+  // then the extractor's guess, which knows nothing of the Owner's conventions.
+  const suggestedGroupId = suggestion.groupId ?? extracted.suggestedGroupId ?? null;
+  const suggestionSource =
+    suggestion.groupId !== null
+      ? suggestion.source === "deterministic"
+        ? "deterministic"
+        : "gemini"
+      : (extracted.suggestionSource ?? null);
 
   const ingestion = new Ingestion(env.DB, userId);
   return ingestion.createDraft(
