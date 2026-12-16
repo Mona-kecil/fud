@@ -6,13 +6,13 @@ The web app uses `fud-web` with SvelteKit SSR and Workers Static Assets. The exi
 
 Use Node 24 and pnpm 10.28.2. `pnpm build:cloudflare` installs the frozen lockfile, then runs lint, app and Worker type checks, Knip, tests, the production web build, both Worker bundle checks, and the built-Worker platform check. It does not deploy or apply database migrations.
 
-| Command                     | Target                                                      |
-| --------------------------- | ----------------------------------------------------------- |
-| `pnpm build:cloudflare`     | Verify the repository and build the web Worker              |
-| `pnpm deploy:web`           | Check Access, then upload and promote a `fud-web` version   |
-| `pnpm check:preview-access` | Check the account's Preview Access policy without deploying |
-| `pnpm preview:web`          | Check Access, then publish a branch Preview                 |
-| `pnpm deploy:worker`        | Deploy `fud-api` to its existing production environment     |
+| Command                     | Target                                                             |
+| --------------------------- | ------------------------------------------------------------------ |
+| `pnpm build:cloudflare`     | Verify the repository and build the web Worker                     |
+| `pnpm deploy:web`           | Check Access, then upload and promote a `fud-web` version          |
+| `pnpm check:preview-access` | Check the account's Preview Access policy without deploying        |
+| `pnpm preview:web`          | Check Access, then publish a branch Preview                        |
+| `pnpm deploy:worker`        | Deploy `fud-api` to production (CI runs it after a push to `main`) |
 
 The commands select their Wrangler config explicitly. A bare `wrangler deploy` selects the API config in this repository.
 
@@ -59,7 +59,15 @@ Use a custom build token with **Workers Scripts Edit** and **Access Apps and Pol
 
 Build settings and runtime settings are separate. The [Builds configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) and [build image](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/) describe these settings. The [Builds API](https://developers.cloudflare.com/workers/ci-cd/builds/api-reference/) requires a user-scoped token with Workers Builds Configuration Edit, separate from the token used to deploy builds. An account-scoped API token fails the Builds API, even when it is active. Use a user token under **My Profile** with the required account permissions. The current connection uses the existing Workers Builds token. GitHub App authorization is a separate prerequisite. If the API creates a legacy non-production trigger, call `POST /accounts/{account_id}/builds/workers/{worker_tag}/migrate_to_previews` with `deploy_command` set to `pnpm preview:web`. Confirm that the returned `previews_enabled` is `true`.
 
-To automate backend releases later, connect the same repository to the existing `fud-api` Worker as a second Builds project. Use the same build command and `pnpm deploy:worker` as its deploy command. Leave API branch previews off until a separate test backend, D1, Queue, and consent settings exist. A web build never deploys the API.
+A web build never deploys the API.
+
+## Deploy the API from GitHub Actions
+
+`.github/workflows/api.yml` runs `pnpm verify` on every pull request and every push to `main`. After a push to `main` passes, it applies D1 migrations to `fud-staging` and deploys `fud-api-staging`, then does the same for `fud` and `fud-api`. One deploy runs at a time.
+
+A migration merged to `main` reaches both databases within minutes. Keep a migration that needs a coordinated cutover outside `migrations/` until its release, as with `docs/retire-payment-threshold.sql`.
+
+The workflow reads the repository secret `CLOUDFLARE_API_TOKEN` and the repository variable `CLOUDFLARE_ACCOUNT_ID`. Create the token under **My Profile → API Tokens** from the **Edit Cloudflare Workers** template, scoped to this account, and add **D1 Edit** and **Queues Edit**. Leave API branch previews off until a separate test backend, D1, Queue, and consent settings exist.
 
 ## Protect previews with Cloudflare Access
 
