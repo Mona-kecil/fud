@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fud-gemini",
+  "main": "worker/gemini-egress.ts",
+  "compatibility_date": "2026-07-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Placement applies to fetch handlers only, so fud-api's cron and queue reach Gemini through here.
+  "placement": { "region": "gcp:asia-southeast1" },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "invocation_logs": false },
+  },
+}
