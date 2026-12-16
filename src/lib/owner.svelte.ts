@@ -308,6 +308,10 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
       await api.undoCorrection(id);
       if (!disposed) await refresh();
     },
+    deleteTransaction: async (id) => {
+      await api.deleteTransaction(id);
+      if (!disposed) await refresh();
+    },
     endRepeatingPayment: async (payment) => {
       await api.endRepeatingPayment(payment);
       if (!disposed) await refresh();

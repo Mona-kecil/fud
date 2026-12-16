@@ -12,6 +12,7 @@
   } from "../../../app/month";
   import { clock, cx, ink, getNota, type PayeeData } from "./context";
   import Correction from "./Correction.svelte";
+  import DeleteTransaction from "./DeleteTransaction.svelte";
   import Slip from "./Slip.svelte";
   import SlipHead from "./SlipHead.svelte";
   import styles from "../../../app/nota/nota.module.css";
@@ -37,6 +38,10 @@
   const selected = $derived(
     payee.transactions.find((row) => row._id === nota.selectedTransaction?._id),
   );
+  // The tapped Transaction is gone and nothing else is left: leave the empty page.
+  $effect(() => {
+    if (nota.selectedTransaction && payee.transactions.length === 0) nota.closePayee();
+  });
   let visible = $state(3);
   let revealed = $state<string | null>(null);
   function revealHeading(element: HTMLHeadingElement, selected: boolean) {
@@ -101,6 +106,7 @@
       )}</b
     >
   </section>
+  <DeleteTransaction transaction={selected} />
 {/if}
 {#if !onlyIncoming}<Correction {payee} />{/if}
 

@@ -116,6 +116,7 @@ test("browser identity headers and arbitrary paths cannot escape the cookie-auth
     "preferences",
     "payee-group",
     "repeating-end",
+    "transaction/delete",
     "push/subscribe",
     "push/unsubscribe",
     "gmail/connect",

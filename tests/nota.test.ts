@@ -1110,3 +1110,108 @@ test("an incoming transfer has a positive amount and never offers to classify a 
   expect(text(panel)).toContain("Masuk di Oktober Rp 50.000");
   expect(text(panel)).not.toMatch(/Ubah|Rata-rata pembayaran|Pengeluaran tiap bulan/);
 });
+
+const panel = () => container.querySelector<HTMLElement>('[role="dialog"]')!;
+const render = (live: Live) => act(async () => root.render(createElement(Nota, { live })));
+async function pickRide(live: Live) {
+  await mount(live, "/?month=2026-10");
+  await click(button(/Lantern Gate → Maple Court/));
+  await render(live);
+  expect(window.location.pathname).toBe("/payee");
+}
+
+test("a tapped Transaction is deleted only after a confirmation that names it", async () => {
+  const pending = Promise.withResolvers<void>();
+  const remove = vi.fn(() => pending.promise);
+  const live = liveData({ deleteTransaction: remove });
+  await pickRide(live);
+
+  const picked = panel().querySelector('[aria-label="Transaksi yang dipilih"]')!;
+  expect(text(picked)).toContain("Lantern Gate → Maple Court");
+  await click(button(/^Hapus transaksi Lantern Gate → Maple Court Rp\s101$/, panel()));
+  const ask = panel().querySelector('[role="group"]')!;
+  expect(text(ask)).toBe(
+    "Hapus transaksi ini? Lantern Gate → Maple Court · Rp 101 Tidak bisa dibatalkan. Hapus Batal",
+  );
+  expect(document.activeElement && text(document.activeElement)).toBe("Batal");
+  expect(remove).not.toHaveBeenCalled();
+
+  await click(button("Batal", panel()));
+  expect(panel().querySelector('[role="group"]')).toBeNull();
+  expect(remove).not.toHaveBeenCalled();
+
+  await click(button(/^Hapus transaksi /, panel()));
+  await click(button("Hapus", panel()));
+  expect(remove).toHaveBeenCalledExactlyOnceWith("ride");
+  const busy = button("Menghapus…", panel());
+  expect(busy).toHaveProperty("disabled", true);
+  expect(button("Batal", panel())).toHaveProperty("disabled", true);
+  await click(busy);
+  expect(remove).toHaveBeenCalledOnce();
+  await act(async () => pending.resolve());
+});
+
+test("Escape in the confirmation cancels it and keeps the panel open", async () => {
+  const remove = vi.fn(async () => {});
+  const live = liveData({ deleteTransaction: remove });
+  await pickRide(live);
+  await click(button(/^Hapus transaksi /, panel()));
+  await act(async () =>
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(panel().querySelector('[role="group"]')).toBeNull();
+  expect(button(/^Hapus transaksi /, panel())).toBe(document.activeElement);
+  expect(window.location.pathname).toBe("/payee");
+  expect(remove).not.toHaveBeenCalled();
+});
+
+test("a failed delete says so, keeps the Transaction, and retries", async () => {
+  const remove = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("private"))
+    .mockResolvedValueOnce(undefined);
+  const live = liveData({ deleteTransaction: remove });
+  await pickRide(live);
+  await click(button(/^Hapus transaksi /, panel()));
+  await click(button("Hapus", panel()));
+
+  const failure = container.querySelector('[role="alert"]')!;
+  expect(text(failure)).toBe("Gagal menghapus transaksi Grab. Coba lagi");
+  expect(panel().querySelector('[aria-label="Transaksi yang dipilih"]')).not.toBeNull();
+  await click(button("Coba lagi"));
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("after a delete the Payee page drops the row, and an emptied Payee closes", async () => {
+  const live = liveData({ deleteTransaction: vi.fn(async () => {}) });
+  await pickRide(live);
+  const full = payeeData();
+  const rest = full.transactions.filter(({ _id }) => _id !== "ride");
+  live.usePayee = () => ({
+    ...full,
+    ...summarizePayee(rest, null, "2026-10-09"),
+    transactions: rest,
+  });
+  await render(live);
+  expect(panel().querySelector('[aria-label="Transaksi yang dipilih"]')).toBeNull();
+  expect(panel().querySelector('[aria-label="Transaksi penerima"]')!.textContent).not.toContain(
+    "Lantern Gate",
+  );
+  expect(window.location.pathname).toBe("/payee");
+
+  live.usePayee = () => ({ ...full, ...summarizePayee([], null, "2026-10-09"), transactions: [] });
+  const back = vi.spyOn(window.history, "back");
+  await render(live);
+  expect(back).toHaveBeenCalledOnce();
+});
+
+test("opening a Payee from a Suggestion or report offers no delete", async () => {
+  await mount(liveData(), "/payee?name=GRAB&month=2026-10");
+  expect(panel().querySelector('[aria-label="Transaksi yang dipilih"]')).toBeNull();
+  expect(
+    [...panel().querySelectorAll("button")].some((item) => /^Hapus/.test(text(item) ?? "")),
+  ).toBe(false);
+});

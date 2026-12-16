@@ -495,6 +495,38 @@ export class Ledger {
       .run();
   }
 
+  async deleteTransaction(
+    id: string,
+    grant?: { consentId: string; clientId: string; generation: number },
+  ) {
+    // An MCP delete re-checks the live grant inside the batch, so an Owner who
+    // lowers access mid-request stops it.
+    const guard = grant
+      ? "AND EXISTS (SELECT 1 FROM mcpGrants g WHERE g.userId = ? AND g.consentId = ? AND g.clientId = ? AND g.access = 'write' AND g.generation = ?)"
+      : "";
+    const guardArgs = grant ? [this.userId, grant.consentId, grant.clientId, grant.generation] : [];
+    // The Inbound Email keeps its parsed status so Gmail Sync skips the receipt.
+    // A source Transaction retires its source, so commit_draft cannot name a dead id.
+    const [, deleted] = await this.db.batch<{ _id: string }>([
+      this.db
+        .prepare(
+          `UPDATE ingestionSources SET status = 'rejected', transactionId = NULL, updatedAt = ?
+           WHERE userId = ? AND transactionId = ? ${guard}`,
+        )
+        .bind(Date.now(), this.userId, id, ...guardArgs),
+      this.db
+        .prepare(`DELETE FROM transactions WHERE userId = ? AND _id = ? ${guard} RETURNING _id`)
+        .bind(this.userId, id, ...guardArgs),
+    ]);
+    if (deleted.results.length > 0) return { deleted: true as const, id };
+    const exists = await this.db
+      .prepare("SELECT 1 FROM transactions WHERE userId = ? AND _id = ?")
+      .bind(this.userId, id)
+      .first();
+    if (exists) throw new HttpError(403, "AI access changed. Check Fud Settings and try again.");
+    throw new HttpError(404, "Transaction not found. Refresh your record.");
+  }
+
   async receive(
     email: EmailPayload,
     connectionId: string,

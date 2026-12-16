@@ -34,6 +34,7 @@ export function liveData(fields: Partial<Live> = {}): Live {
     unseen: new Set(),
     markSeen: vi.fn(),
     setPayeeGroup: vi.fn(async () => {}),
+    deleteTransaction: vi.fn(async () => {}),
     endRepeatingPayment: vi.fn(async () => {}),
     ...fields,
   };

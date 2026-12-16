@@ -1,6 +1,6 @@
 import { getContext, setContext } from "svelte";
 import type { GroupId } from "../../../domain/groups";
-import type { createSaves } from "./saves.svelte";
+import type { createSaves, TransactionDelete } from "./saves.svelte";
 import type { MonthData, RepeatingPaymentEnd } from "../../../app/month";
 import { standing as standingOf } from "../../../app/standing";
 import { formatUnsignedAmount } from "../../../app/money";
@@ -23,6 +23,9 @@ export type Nota = {
   payeeHref: (name: string) => string;
   saveGroup: ReturnType<typeof createSaves>["save"];
   undo: ReturnType<typeof createSaves>["undo"];
+  deleteTransaction: (transaction: TransactionDelete) => void;
+  deleting: (id: string) => boolean;
+  closePayee: () => void;
   endPayment: (payment: RepeatingPaymentEnd) => void;
   ending: (payment: RepeatingPaymentEnd) => boolean;
 };

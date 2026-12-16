@@ -197,6 +197,9 @@
     payeeHref,
     saveGroup: saves.save,
     undo: saves.undo,
+    deleteTransaction: (transaction) => void saves.deletions.submit(transaction),
+    deleting: (id) => saves.deletions.pending.some((save) => save.id === id),
+    closePayee,
     endPayment: saves.endings.submit,
     ending: (payment) => saves.endings.pending.some((save) => sameEnd(save, payment)),
   };
@@ -282,6 +285,10 @@
       errors={saves.endings.errors}
       onRetry={saves.endings.submit}
       action="mengakhiri pembayaran rutin ke"
+    /><SaveErrors
+      errors={saves.deletions.errors}
+      onRetry={saves.deletions.submit}
+      action="menghapus transaksi"
     />
   </div>
   <Notifications {showTransaction} />

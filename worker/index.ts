@@ -2,6 +2,7 @@ import type { ExecutionContext, MessageBatch } from "@cloudflare/workers-types";
 import { z } from "zod";
 import { readGmailSettings } from "../domain/gmail";
 import { groups } from "../domain/groups";
+import { deleteTransactionInput } from "../domain/ingestion";
 import { readPreferencesInput } from "../domain/preferences";
 import { isMonth, validateToday } from "../domain/spendingRules";
 import { stagingOrigin } from "../domain/staging";
@@ -159,6 +160,11 @@ async function route(request: Request, env: Env) {
     const parsed = z.strictObject({ id: z.string().uuid() }).safeParse(input);
     if (!parsed.success) throw new HttpError(400, "Choose a category change.");
     return new GroupChanges(env.DB, owner.userId).undo(parsed.data.id);
+  }
+  if (url.pathname === "/transaction/delete") {
+    const parsed = deleteTransactionInput.safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Choose a transaction.");
+    return ledger.deleteTransaction(parsed.data.id);
   }
   if (url.pathname === "/preferences") {
     const preferences = readPreferencesInput(input);

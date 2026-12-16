@@ -1473,3 +1473,40 @@ test("a grant that changed after the tool read it cannot delete, and the live ge
   ).resolves.toMatchObject({ id: "tx-1" });
   expect(await txCount()).toBe(2);
 });
+
+test("the web route deletes only the signed-in Owner's Transaction, and Home, the month and history drop it", async () => {
+  const path = "home?today=2026-09-03";
+  const before = (await (await app(path)).json()) as { revision: string };
+  const check = "&revision=" + encodeURIComponent(before.revision);
+
+  expect((await app("transaction/delete", { id: "bob-tx" })).status).toBe(404);
+  for (const body of [{}, { id: "" }, { id: "tx-1", userId: "bob" }, { id: 7 }]) {
+    expect((await app("transaction/delete", body)).status, JSON.stringify(body)).toBe(400);
+  }
+  expect(await txCount("bob")).toBe(1);
+  expect(await txCount()).toBe(3);
+
+  expect(await (await app("transaction/delete", { id: "tx-1" })).json()).toEqual({
+    deleted: true,
+    id: "tx-1",
+  });
+  expect((await app("transaction/delete", { id: "tx-1" })).status).toBe(404);
+
+  const home = (await (await app(path + check)).json()) as {
+    data: { spentMinor: number; transactions: { _id: string }[] };
+  };
+  expect(home.data.spentMinor).toBe(-1000);
+  expect(home.data.transactions.map(({ _id }) => _id)).not.toContain("tx-1");
+  const month = (await (await app("dashboard?month=2026-09&today=2026-09-03")).json()) as {
+    data: { transactions: { _id: string }[] };
+  };
+  expect(month.data.transactions.map(({ _id }) => _id)).not.toContain("tx-1");
+  const history = (await (await app("history?today=2026-09-03")).json()) as { _id: string }[];
+  expect(history.map(({ _id }) => _id)).not.toContain("tx-1");
+  const payee = (await (await app("payee?name=STUDIO%20%CE%A9&today=2026-09-03")).json()) as {
+    count: number;
+    transactions: { _id: string }[];
+  };
+  expect(payee.transactions.map(({ _id }) => _id)).toEqual(["tx-2"]);
+  expect(payee.count).toBe(1);
+});
