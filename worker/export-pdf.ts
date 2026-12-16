@@ -2,8 +2,11 @@ import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { periodName, rowStatus, type PeriodReport } from "../domain/export";
 import { formatCurrency, formatDay } from "../domain/reportText";
-import boldBase64 from "./fonts/inter-bold";
-import regularBase64 from "./fonts/inter-regular";
+import interBold from "./fonts/inter-bold";
+import interRegular from "./fonts/inter-regular";
+import jakartaBold from "./fonts/plus-jakarta-sans-bold";
+import jakartaRegular from "./fonts/plus-jakarta-sans-regular";
+import { fontRuns } from "./pdf-text";
 
 const decode = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
@@ -18,6 +21,7 @@ const MUTED = rgb(0.435, 0.416, 0.38);
 const RULE = rgb(0.894, 0.867, 0.824);
 const STRIPE = rgb(0.969, 0.957, 0.933);
 
+type Weight = "regular" | "bold";
 type Column = { title: string; x: number; width: number; align?: "right" };
 const transactionColumns: Column[] = [
   { title: "Tanggal", x: MARGIN, width: 58 },
@@ -38,31 +42,48 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
   doc.setTitle(`Laporan Fud, ${report.label}`);
   doc.setProducer("Fud");
   doc.setCreator("Fud");
-  const [regular, bold] = await Promise.all([
-    doc.embedFont(decode(regularBase64), { subset: true }),
-    doc.embedFont(decode(boldBase64), { subset: true }),
+  const embed = (base64: string) => doc.embedFont(decode(base64), { subset: true });
+  const [mainRegular, mainBold, fallbackRegular, fallbackBold] = await Promise.all([
+    embed(jakartaRegular),
+    embed(jakartaBold),
+    embed(interRegular),
+    embed(interBold),
   ]);
-  const supported = new Map([
-    [regular, new Set(regular.getCharacterSet())],
-    [bold, new Set(bold.getCharacterSet())],
-  ]);
+  const charset = (font: PDFFont) => {
+    const known = new Set(font.getCharacterSet());
+    return (codePoint: number) => known.has(codePoint);
+  };
+  const face = (main: PDFFont, fallback: PDFFont) => ({
+    main,
+    fallback,
+    hasMain: charset(main),
+    hasFallback: charset(fallback),
+  });
+  const faces: Record<Weight, ReturnType<typeof face>> = {
+    regular: face(mainRegular, fallbackRegular),
+    bold: face(mainBold, fallbackBold),
+  };
 
-  // Merchant names are any Unicode. The subset font lacks CJK, so those glyphs print as "?".
-  function clean(text: string, font: PDFFont): string {
-    const known = supported.get(font);
-    let out = "";
-    for (const char of text.replace(/\s+/g, " ")) {
-      out += known?.has(char.codePointAt(0) ?? 0) ? char : "?";
-    }
-    return out;
+  function runs(value: string, weight: Weight) {
+    const { main, fallback, hasMain, hasFallback } = faces[weight];
+    return fontRuns(value.replace(/\s+/g, " ").trim(), hasMain, hasFallback).map((run) => ({
+      text: run.text,
+      font: run.face === "main" ? main : fallback,
+    }));
   }
 
-  function fit(text: string, font: PDFFont, size: number, width: number): string {
-    let value = clean(text, font);
-    if (font.widthOfTextAtSize(value, size) <= width) return value;
-    while (value.length > 1 && font.widthOfTextAtSize(`${value}…`, size) > width)
-      value = value.slice(0, -1);
-    return `${value.trimEnd()}…`;
+  function measure(value: string, size: number, weight: Weight): number {
+    return runs(value, weight).reduce(
+      (sum, run) => sum + run.font.widthOfTextAtSize(run.text, size),
+      0,
+    );
+  }
+
+  function fit(value: string, size: number, width: number, weight: Weight): string {
+    if (measure(value, size, weight) <= width) return value;
+    let cut = value;
+    while (cut.length > 1 && measure(`${cut}…`, size, weight) > width) cut = cut.slice(0, -1);
+    return `${cut.trimEnd()}…`;
   }
 
   let page: PDFPage = doc.addPage([PAGE.width, PAGE.height]);
@@ -74,16 +95,25 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
     baseline: number,
     size: number,
     options: {
-      font?: PDFFont;
+      weight?: Weight;
       color?: ReturnType<typeof rgb>;
       right?: boolean;
       width?: number;
     } = {},
   ) {
-    const font = options.font ?? regular;
-    const shown = options.width ? fit(value, font, size, options.width) : clean(value, font);
-    const left = options.right ? x - font.widthOfTextAtSize(shown, size) : x;
-    page.drawText(shown, { x: left, y: baseline, size, font, color: options.color ?? INK });
+    const weight = options.weight ?? "regular";
+    const shown = options.width ? fit(value, size, options.width, weight) : value;
+    let left = options.right ? x - measure(shown, size, weight) : x;
+    for (const run of runs(shown, weight)) {
+      page.drawText(run.text, {
+        x: left,
+        y: baseline,
+        size,
+        font: run.font,
+        color: options.color ?? INK,
+      });
+      left += run.font.widthOfTextAtSize(run.text, size);
+    }
   }
 
   function room(height: number, onBreak?: () => void) {
@@ -97,7 +127,7 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
     for (const column of columns) {
       const edge = column.align === "right" ? column.x + column.width : column.x;
       text(column.title.toUpperCase(), edge, y, 7.5, {
-        font: bold,
+        weight: "bold",
         color: MUTED,
         right: column.align === "right",
       });
@@ -141,13 +171,13 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
 
   const { idr } = report;
   text(`LAPORAN ${periodName(report).toUpperCase()} · FUD`, MARGIN, y, 9, {
-    font: bold,
+    weight: "bold",
     color: MUTED,
   });
   y -= 22;
-  text(report.label, MARGIN, y, 13, { font: bold, width: RIGHT - MARGIN });
+  text(report.label, MARGIN, y, 13, { weight: "bold", width: RIGHT - MARGIN });
   y -= 40;
-  text(formatCurrency(idr.spentMinor, "IDR"), MARGIN, y, 30, { font: bold });
+  text(formatCurrency(idr.spentMinor, "IDR"), MARGIN, y, 30, { weight: "bold" });
   y -= 18;
   text(`Pengeluaran · ${idr.count} transaksi Rupiah · ${report.timeZone}`, MARGIN, y, 9.5, {
     color: MUTED,
@@ -178,13 +208,13 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
       color: STRIPE,
     });
     text(label ?? "", x + 8, top - 4, 7.5, { color: MUTED, width: statWidth - 24 });
-    text(value ?? "", x + 8, top - 18, 10.5, { font: bold, width: statWidth - 24 });
+    text(value ?? "", x + 8, top - 18, 10.5, { weight: "bold", width: statWidth - 24 });
   });
   y -= Math.ceil(stats.length / 4) * 36 + 14;
 
   if (report.groups.length > 0) {
     room(ROW * 3);
-    text("Grup", MARGIN, y, 12, { font: bold });
+    text("Grup", MARGIN, y, 12, { weight: "bold" });
     y -= 20;
     table(
       groupColumns,
@@ -199,7 +229,7 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
 
   room(ROW * 4);
   const { transactions } = report;
-  text(`Daftar transaksi (${transactions.length})`, MARGIN, y, 12, { font: bold });
+  text(`Daftar transaksi (${transactions.length})`, MARGIN, y, 12, { weight: "bold" });
   y -= 20;
   if (transactions.length === 0) {
     text("Tidak ada transaksi.", MARGIN, y, 9.5, { color: MUTED });
