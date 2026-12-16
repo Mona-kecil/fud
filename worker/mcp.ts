@@ -233,7 +233,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
         );
         tool(
           "draft_transaction",
-          "Stage a new Transaction draft (manual, voice, receipt_image, or import) without writing to the ledger yet. Returns the draft, Group suggestion, any soft duplicate warnings, and dateWarning. occurredDate is YYYY-MM-DD in Asia/Jakarta. Pass occurredTime as 24-hour HH:MM when the Owner states a time (\"tadi jam 7\" is \"07:00\", \"jam 19.30\" is \"19:30\"). Without a time, today's draft takes the time of this request and another day takes 12:00. dateWarning is null, or { occurredDate, today, daysFromToday, message } when the date is more than 7 days before today or after it: show message (Indonesian) to the Owner before commit_draft. Confirm with the Owner before calling commit_draft.",
+          'Stage a new Transaction draft (manual, voice, receipt_image, or import) without writing to the ledger yet. Returns the draft, Group suggestion, any soft duplicate warnings, and dateWarning. occurredDate is YYYY-MM-DD in Asia/Jakarta. Pass occurredTime as 24-hour HH:MM when the Owner states a time ("tadi jam 7" is "07:00", "jam 19.30" is "19:30"). Without a time, today\'s draft takes the time of this request and another day takes 12:00. dateWarning is null, or { occurredDate, today, daysFromToday, message } when the date is more than 7 days before today or after it: show message (Indonesian) to the Owner before commit_draft. Confirm with the Owner before calling commit_draft.',
           draftInput,
           (input) => ingestion.createDraft(draftInput.parse(input), { caller: owner }),
           false,

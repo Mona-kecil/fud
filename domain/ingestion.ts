@@ -365,7 +365,14 @@ function detectCsvMapping(headers: readonly string[]): CsvColumnMapping | null {
   const amountCol = findHeader(normalized, [/^amount$/, /nominal/, /jumlah/, /total/, /value/]);
   if (dateCol === null || counterpartyCol === null) return null;
   if (amountCol === null && debitCol === null && creditCol === null) return null;
-  const timeCol = findHeader(normalized, [/^time$/, /^waktu$/, /^jam$/, /time/, /waktu/, /\bjam\b/]);
+  const timeCol = findHeader(normalized, [
+    /^time$/,
+    /^waktu$/,
+    /^jam$/,
+    /time/,
+    /waktu/,
+    /\bjam\b/,
+  ]);
   return {
     dateCol,
     // "Date/Time" is one column: its time rides in the date cell.

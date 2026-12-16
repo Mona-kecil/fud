@@ -357,10 +357,7 @@ const oldReceipt = {
 
 test("a draft keeps the stated time, or takes the received time today and noon on another day", async () => {
   const alice = new Ingestion(db, "alice");
-  const stated = await alice.createDraft(
-    { ...grocery, occurredTime: "07:00" },
-    { now: received },
-  );
+  const stated = await alice.createDraft({ ...grocery, occurredTime: "07:00" }, { now: received });
   expect(stated.draft.occurredAt).toBe(Date.parse("2026-09-10T07:00:00+07:00"));
   expect(stated.draft.occurredTime).toBe("07:00");
 

@@ -59,6 +59,24 @@ beforeAll(async () => {
     outboundService: async (request: Request) => {
       calls.push(request.url);
       if (request.url.includes("generativelanguage.googleapis.com")) {
+        // A test steers the extraction by uploading JSON bytes. Other bytes get the default.
+        const sent = z
+          .object({
+            contents: z.array(
+              z.object({
+                parts: z.array(z.object({ inlineData: z.object({ data: z.string() }).optional() })),
+              }),
+            ),
+          })
+          .parse(await request.json());
+        let override: object = {};
+        try {
+          override = z
+            .record(z.string(), z.unknown())
+            .parse(JSON.parse(atob(sent.contents[0].parts[1].inlineData?.data ?? "")));
+        } catch {
+          // Not JSON.
+        }
         return Response.json({
           candidates: [
             {
@@ -75,6 +93,7 @@ beforeAll(async () => {
                       paymentMethod: "QRIS",
                       notes: "Es kopi susu",
                       reference: null,
+                      ...override,
                     }),
                   },
                 ],
@@ -941,7 +960,11 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
     .parse(await upload.json());
 
   const committed = data(
-    await tool("commit_draft", { id: uploaded.draft.id, groupId: "food" }, dadBearer),
+    await tool(
+      "commit_draft",
+      { id: uploaded.draft.id, groupId: "food", confirmDate: true },
+      dadBearer,
+    ),
   );
   expect(committed).toMatchObject({
     alreadyCommitted: false,
@@ -970,7 +993,11 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
       drafts: z.array(z.object({ draft: z.object({ id: z.string().uuid() }) })),
     })
     .parse(data(await tool("import_csv_drafts", { csv }, dadBearer)));
-  await tool("commit_draft", { id: imported.drafts[0].draft.id, groupId: "groceries" }, dadBearer);
+  await tool(
+    "commit_draft",
+    { id: imported.drafts[0].draft.id, groupId: "groceries", confirmDate: true },
+    dadBearer,
+  );
 
   const inline = z
     .object({ label: z.string(), summaryText: z.string(), report: z.object({ from: z.string() }) })
@@ -1170,4 +1197,118 @@ test("list_reports returns the Owner's own files, newest first, with fresh links
       .object({ reports: z.array(z.unknown()) })
       .parse(data(await tool("list_reports", { limit: 1 }, bearer))).reports,
   ).toHaveLength(1);
+});
+
+const draftResult = z.object({
+  draft: z.object({
+    id: z.string().uuid(),
+    occurredAt: z.number(),
+    occurredTime: z.string().nullable(),
+  }),
+  dateWarning: z
+    .object({
+      occurredDate: z.string(),
+      today: z.string(),
+      daysFromToday: z.number(),
+      message: z.string(),
+    })
+    .nullable(),
+});
+
+async function upload(bearer: string, extraction: object) {
+  const response = await runtime.dispatchFetch(`${origin}/mcp/media`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "image/jpeg" },
+    body: new TextEncoder().encode(JSON.stringify(extraction)),
+  });
+  expect(response.status).toBe(201);
+  return draftResult.parse(await response.json());
+}
+
+test("an old receipt keeps its printed time, warns, and saves only after the Owner confirms the date", async () => {
+  const bearer = await enable("dad");
+  const receipt = await upload(bearer, {
+    amount: 38000,
+    counterparty: "Alfamart",
+    occurredDate: "2024-07-18",
+    occurredTime: "08:49",
+    suggestedGroupId: null,
+  });
+  expect(receipt.draft).toMatchObject({
+    occurredAt: Date.parse("2024-07-18T08:49:00+07:00"),
+    occurredTime: "08:49",
+  });
+  expect(receipt.dateWarning).toMatchObject({ occurredDate: "2024-07-18" });
+  expect(receipt.dateWarning?.message).toMatch(
+    /^⚠️ Tanggal di struk 18 Juli 2024, bukan hari ini \(\d{1,2} \w+ \d{4}\)\. Simpan di tanggal itu, atau pakai tanggal hari ini\?$/,
+  );
+
+  const refused = await tool("commit_draft", { id: receipt.draft.id }, bearer);
+  expect(refused).toMatchObject({
+    result: { isError: true, content: [{ text: receipt.dateWarning?.message }] },
+  });
+  expect(
+    await db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId='dad'").first(),
+  ).toEqual({ n: 0 });
+
+  expect(
+    data(await tool("commit_draft", { id: receipt.draft.id, confirmDate: true }, bearer)),
+  ).toMatchObject({
+    alreadyCommitted: false,
+    draft: { status: "committed" },
+  });
+  expect(
+    await db.prepare("SELECT occurredAt FROM transactions WHERE userId='dad'").first(),
+  ).toEqual({ occurredAt: Date.parse("2024-07-18T08:49:00+07:00") });
+});
+
+test("the Owner can move an old receipt to today through update_draft and commit without confirmDate", async () => {
+  const bearer = await enable("dad");
+  const receipt = await upload(bearer, {
+    amount: 38000,
+    counterparty: "Alfamart",
+    occurredDate: "2024-07-18",
+  });
+  expect(receipt.draft.occurredAt).toBe(Date.parse("2024-07-18T12:00:00+07:00"));
+  const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+
+  const moved = draftResult.parse(
+    data(await tool("update_draft", { id: receipt.draft.id, occurredDate: today }, bearer)),
+  );
+  expect(moved.dateWarning).toBeNull();
+  expect(data(await tool("commit_draft", { id: receipt.draft.id }, bearer))).toMatchObject({
+    draft: { status: "committed" },
+  });
+});
+
+test("a receipt without a printed time dated today takes the time of the request; draft_transaction takes a stated time", async () => {
+  const bearer = await enable("dad");
+  const before = Date.now();
+  const receipt = await upload(bearer, {
+    amount: 38000,
+    counterparty: "Alfamart",
+    occurredDate: null,
+  });
+  expect(receipt.dateWarning).toBeNull();
+  expect(receipt.draft.occurredTime).toBeNull();
+  expect(receipt.draft.occurredAt).toBeGreaterThanOrEqual(before);
+  expect(receipt.draft.occurredAt).toBeLessThanOrEqual(Date.now());
+
+  const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+  const typed = draftResult.parse(
+    data(
+      await tool(
+        "draft_transaction",
+        {
+          amountMinor: 1_000_000,
+          counterparty: "Kopi",
+          occurredDate: today,
+          occurredTime: "07:00",
+        },
+        bearer,
+      ),
+    ),
+  );
+  expect(typed.draft.occurredAt).toBe(Date.parse(`${today}T07:00:00+07:00`));
+  expect(typed.dateWarning).toBeNull();
 });

@@ -127,7 +127,8 @@ test.each([
 ])("dateWarning: $name", ({ date, days }) => {
   const warning = dateWarning(at(`${date}T12:00:00+07:00`), now);
   if (days === null) expect(warning).toBeNull();
-  else expect(warning).toMatchObject({ occurredDate: date, today: "2026-12-16", daysFromToday: days });
+  else
+    expect(warning).toMatchObject({ occurredDate: date, today: "2026-12-16", daysFromToday: days });
 });
 
 test("dateWarning message is Indonesian and ready to forward", () => {
@@ -143,7 +144,9 @@ test("dateWarning message is Indonesian and ready to forward", () => {
 test("dateWarning counts Jakarta days, not UTC days", () => {
   // Jakarta midnight falls at 17:00 UTC, so the UTC date lags by a day after 00:00 WIB.
   expect(dateWarning(at("2026-12-08T23:59:00+07:00"), at("2026-12-15T23:30:00+07:00"))).toBeNull();
-  expect(dateWarning(at("2026-12-08T23:59:00+07:00"), at("2026-12-16T00:30:00+07:00"))).toMatchObject({
+  expect(
+    dateWarning(at("2026-12-08T23:59:00+07:00"), at("2026-12-16T00:30:00+07:00")),
+  ).toMatchObject({
     daysFromToday: -8,
   });
 });
