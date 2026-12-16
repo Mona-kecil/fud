@@ -1,23 +1,9 @@
 import type { ExecutionContext, MessageBatch } from "@cloudflare/workers-types";
 import { z } from "zod";
-import {
-  exportFormat,
-  exportPeriod,
-  formatCsvReport,
-  formatSvgCard,
-  formatWhatsAppReport,
-} from "../domain/export";
 import { readGmailSettings } from "../domain/gmail";
 import { groups } from "../domain/groups";
-import {
-  commitDraftInput,
-  draftInput,
-  draftStatus,
-  draftUpdateInput,
-  rejectDraftInput,
-} from "../domain/ingestion";
 import { readPreferencesInput } from "../domain/preferences";
-import { isMonth, jakartaDate, validateToday } from "../domain/spendingRules";
+import { isMonth, validateToday } from "../domain/spendingRules";
 import { stagingOrigin } from "../domain/staging";
 import { requireOwner } from "./auth";
 import type { Env, Job } from "./env";
@@ -36,10 +22,9 @@ import { GoogleError } from "./google";
 import { GroupChanges } from "./group-changes";
 import { checkHome } from "./home-check";
 import { homeResponse } from "./home-response";
-import { Ingestion } from "./ingestion";
+import { pruneStaleDrafts } from "./ingestion";
 import { Ledger } from "./ledger";
 import { mcp } from "./mcp";
-import { ingestMediaUpload } from "./media-ingest";
 import { backfillPayeeGroups } from "./payee-ai";
 import { deliverAlert, resumeAlerts } from "./push";
 import { policySettings, restorePolicy } from "./spending-policy";
@@ -101,11 +86,10 @@ function date(value: string | null) {
   return value;
 }
 
-async function route(request: Request, env: Env, headers: Record<string, string>) {
+async function route(request: Request, env: Env) {
   const owner = await requireOwner(request, env);
   const url = new URL(request.url);
   const ledger = new Ledger(env.DB, owner.userId);
-  const ingestion = new Ingestion(env.DB, owner.userId);
   if (request.method === "GET") {
     if (url.pathname === "/history") return ledger.history(date(url.searchParams.get("today")));
     if (url.pathname === "/home")
@@ -133,76 +117,10 @@ async function route(request: Request, env: Env, headers: Record<string, string>
         ...(await policySettings(env.DB, owner.userId)),
         mcpUrl: env.MCP_RESOURCE_URL ?? null,
       };
-    if (url.pathname === "/ingest/drafts") {
-      const parsedStatus = draftStatus.safeParse(url.searchParams.get("status") ?? "draft");
-      if (!parsedStatus.success) throw new HttpError(400, "Choose a valid draft status.");
-      return { drafts: await ingestion.listDrafts({ status: parsedStatus.data }) };
-    }
-    if (url.pathname === "/export") {
-      const parsedPeriod = exportPeriod.safeParse(url.searchParams.get("period") ?? "monthly");
-      if (!parsedPeriod.success) throw new HttpError(400, "Choose weekly, biweekly, or monthly.");
-      const parsedFormat = exportFormat.safeParse(url.searchParams.get("format") ?? "json");
-      if (!parsedFormat.success) throw new HttpError(400, "Choose whatsapp, csv, json, or svg.");
-      const anchorParam = url.searchParams.get("date");
-      const anchorDate = anchorParam ? date(anchorParam) : jakartaDate(Date.now());
-      const report = await ledger.exportReport({ period: parsedPeriod.data, anchorDate });
-      if (parsedFormat.data === "json") return report;
-      const filename = `fud-${report.period}-${report.through}`;
-      if (parsedFormat.data === "whatsapp") {
-        return new Response(formatWhatsAppReport(report), {
-          headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
-        });
-      }
-      if (parsedFormat.data === "csv") {
-        return new Response(formatCsvReport(report), {
-          headers: {
-            ...headers,
-            "Content-Type": "text/csv; charset=utf-8",
-            "Content-Disposition": `attachment; filename="${filename}.csv"`,
-          },
-        });
-      }
-      return new Response(formatSvgCard(report), {
-        headers: {
-          ...headers,
-          "Content-Type": "image/svg+xml; charset=utf-8",
-          "Content-Disposition": `inline; filename="${filename}.svg"`,
-        },
-      });
-    }
     throw new HttpError(404, "Record not found.");
   }
   if (request.method !== "POST") throw new HttpError(405, "Use GET or POST.");
-  if (url.pathname === "/ingest/media") {
-    return Response.json(await ingestMediaUpload(request, env, owner.userId), {
-      status: 201,
-      headers,
-    });
-  }
   const input = await body(request);
-  if (url.pathname === "/ingest/draft") {
-    const parsed = draftInput.safeParse(input);
-    if (!parsed.success) throw new HttpError(400, "Provide valid transaction draft fields.");
-    return ingestion.createDraft(parsed.data);
-  }
-  if (url.pathname === "/ingest/update") {
-    const parsed = draftUpdateInput.safeParse(input);
-    if (!parsed.success) throw new HttpError(400, "Provide a valid draft update.");
-    return ingestion.updateDraft(parsed.data);
-  }
-  if (url.pathname === "/ingest/commit") {
-    const parsed = commitDraftInput.safeParse(input);
-    if (!parsed.success) throw new HttpError(400, "Choose a valid draft to commit.");
-    return ingestion.commitDraft(parsed.data.id, {
-      allowDuplicate: parsed.data.allowDuplicate,
-      groupId: parsed.data.groupId,
-    });
-  }
-  if (url.pathname === "/ingest/reject") {
-    const parsed = rejectDraftInput.safeParse(input);
-    if (!parsed.success) throw new HttpError(400, "Choose a valid draft to reject.");
-    return ingestion.rejectDraft(parsed.data.id);
-  }
   if (url.pathname === "/ai/reset-rules" || url.pathname === "/ai/undo-rules") {
     const parsed = z.strictObject({ expectedRevision: z.int().positive() }).safeParse(input);
     if (!parsed.success) throw new HttpError(400, "Choose the current revision.");
@@ -344,7 +262,7 @@ const worker = {
       "X-Content-Type-Options": "nosniff",
     };
     try {
-      const data = await route(request, env, headers);
+      const data = await route(request, env);
       if (data instanceof Response) return data;
       if (
         ctx &&
@@ -397,6 +315,7 @@ const worker = {
       resumeGmail(env),
       resumeAlerts(env),
       hourly ? checkHome(env.DB, controller.scheduledTime) : undefined,
+      hourly ? pruneStaleDrafts(env.DB, controller.scheduledTime) : undefined,
       hourly ? backfillPayeeGroups(env) : undefined,
     ]);
     if (results.some((result) => result.status === "rejected"))

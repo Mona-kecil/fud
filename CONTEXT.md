@@ -32,7 +32,7 @@ A debit or credit derived from an Inbound Email or a committed Ingestion Source,
 _Avoid_: payment, expense, entry, movement
 
 **Ingestion Source**:
-A non-Gmail Transaction proposal (`voice`, `receipt_image`, `import`, or `manual`) stored under the Owner with status `draft`, `committed`, or `rejected`. Binary voice notes, receipt photos, and scanned PDFs upload over HTTP (`/ingest/media` for web Owners, `/mcp/media` for MCP write grants), extract fields through `gemini-3.5-flash-lite`, and stage a 24-hour draft. Committing a draft writes one Transaction in an atomic D1 batch, updates daily spending projections through triggers, warns on same-day same-amount soft duplicates unless confirmed, and returns the existing Transaction id on retry.
+A non-Gmail Transaction proposal (`voice`, `receipt_image`, `import`, or `manual`) stored under the Owner with status `draft`, `committed`, or `rejected`. Binary voice notes, receipt photos, and scanned PDFs upload over HTTP to `/mcp/media` (MCP write grants only), extract fields through `gemini-3.5-flash-lite`, and stage a 24-hour draft. Committing a draft writes one Transaction in an atomic D1 batch, updates daily spending projections through triggers, warns on same-day same-amount soft duplicates unless confirmed, and returns the existing Transaction id on retry.
 _Avoid_: pending entry, upload record, staging row
 
 **Grab Receipt**:
@@ -65,7 +65,7 @@ The record for one Payee at `/payee?name=<Payee key>&month=YYYY-MM`. Transaction
 A possible Group for a Payee without a saved assignment. Only new Owner-confirmed assignments can teach shared-word rules. Saved assignments always control their own Payee. When deterministic matching returns null and Workers AI is bound, `@cf/cloudflare/clef-flash` may propose a spending Group above its confidence threshold, excluding My accounts. An automatic match never creates a saved Group.
 
 **Export Report**:
-A deterministic `Asia/Jakarta` spending summary over a `weekly` (7-day), `biweekly` (14-day), or `monthly` window, rendered as WhatsApp text, UTF-8 BOM CSV with formula neutralization, structured JSON, or a 1080×1350 SVG summary card. IDR Spent excludes My accounts and incoming money, evaluates monthly pace against the Owner's Spending rules, and keeps other currencies separate. Available at `/export` for web Owners and via the `export_report` MCP tool.
+A deterministic `Asia/Jakarta` spending summary over a `weekly` (7-day), `biweekly` (14-day), or `monthly` window, rendered as WhatsApp text, UTF-8 BOM CSV with formula neutralization, structured JSON, or a 1080×1350 SVG summary card. IDR Spent excludes My accounts and incoming money, evaluates monthly pace against the Owner's Spending rules, and keeps other currencies separate. Available through the `export_report` MCP tool.
 
 **Spent**:
 IDR debits minus IDR credits, excluding Payees in My accounts and receipts flagged as incoming money. An incoming transfer or BCA cash deposit remains visible in history and never counts as a refund. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta.

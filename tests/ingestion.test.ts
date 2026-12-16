@@ -5,7 +5,9 @@ import { mediaSpec, parseCsvImport } from "../domain/ingestion";
 import { payeeKey } from "../domain/payee";
 import { applyMigrations, migrations } from "../scripts/local-schema.mjs";
 import { checkHome } from "../worker/home-check";
-import { Ingestion } from "../worker/ingestion";
+import { GroupChanges } from "../worker/group-changes";
+import { Ingestion, pruneStaleDrafts } from "../worker/ingestion";
+import type { McpOwner } from "../worker/mcp-auth";
 import { Ledger } from "../worker/ledger";
 
 let runtime: Miniflare;
@@ -176,6 +178,130 @@ test("draft, edit, soft-dedupe, idempotent commit, home rollup triggers, reject,
   const rejected = await alice.rejectDraft(unwanted.draft.id, { now });
   expect(rejected.status).toBe("rejected");
   await expect(alice.commitDraft(unwanted.draft.id, { now })).rejects.toThrow(/rejected/i);
+});
+
+const now = Date.parse("2026-09-10T12:00:00+07:00");
+const caller: McpOwner = {
+  userId: "alice",
+  clientId: "client-ai",
+  consentId: "consent-alice",
+  scopes: ["fud:write"],
+};
+const grocery = {
+  kind: "voice",
+  amountMinor: 6_400_000,
+  currency: "IDR",
+  direction: "debit",
+  counterparty: "Grab",
+  occurredDate: "2026-09-10",
+} as const;
+
+function payeeRow(name: string) {
+  return db
+    .prepare('SELECT "group", ownerConfirmed FROM payees WHERE userId = ? AND name = ?')
+    .bind("alice", payeeKey(name))
+    .first();
+}
+
+test("commit without groupId saves the suggested Group; null saves nothing", async () => {
+  const alice = new Ingestion(db, "alice");
+  const suggested = await alice.createDraft(grocery, { now });
+  expect(suggested.draft.suggestedGroupId).toBe("transport");
+  await alice.commitDraft(suggested.draft.id, { now });
+  expect(await payeeRow("Grab")).toEqual({ group: "transport", ownerConfirmed: 1 });
+
+  const declined = await alice.createDraft(
+    { ...grocery, counterparty: "Kopi Kenangan", amountMinor: 4_500_000 },
+    { now },
+  );
+  expect(declined.draft.suggestedGroupId).toBe("food");
+  await alice.commitDraft(declined.draft.id, { groupId: null, now });
+  expect(await payeeRow("Kopi Kenangan")).toBeNull();
+});
+
+test("an explicit groupId overrides the suggestion, and an existing Payee keeps its Group", async () => {
+  const alice = new Ingestion(db, "alice");
+  const first = await alice.createDraft(grocery, { now });
+  await alice.commitDraft(first.draft.id, { groupId: "shopping", now });
+  expect(await payeeRow("Grab")).toEqual({ group: "shopping", ownerConfirmed: 1 });
+
+  const second = await alice.createDraft({ ...grocery, amountMinor: 7_000_000 }, { now });
+  await alice.commitDraft(second.draft.id, { groupId: "transport", now });
+  expect(await payeeRow("Grab")).toEqual({ group: "shopping", ownerConfirmed: 1 });
+});
+
+test("MCP commit saves the suggestion unconfirmed and never assigns My accounts", async () => {
+  const alice = new Ingestion(db, "alice");
+  const suggested = await alice.createDraft(grocery, { now, caller });
+  await alice.commitDraft(suggested.draft.id, { now, caller });
+  expect(await payeeRow("Grab")).toEqual({ group: "transport", ownerConfirmed: 0 });
+
+  const own = await alice.createDraft(
+    {
+      ...grocery,
+      counterparty: "Tabungan Sendiri",
+      amountMinor: 9_000_000,
+      suggestedGroupId: "own",
+    },
+    { now },
+  );
+  expect(own.draft.suggestedGroupId).toBe("own");
+  const committed = await alice.commitDraft(own.draft.id, { now, caller });
+  expect(committed.draft.status).toBe("committed");
+  expect(await payeeRow("Tabungan Sendiri")).toBeNull();
+
+  const explicit = await alice.createDraft({ ...grocery, amountMinor: 9_100_000 }, { now });
+  await expect(
+    alice.commitDraft(explicit.draft.id, { groupId: "own", now, caller }),
+  ).rejects.toMatchObject({ status: 403 });
+});
+
+test("expired drafts leave the draft list and stale rows are deleted, committed rows stay", async () => {
+  const alice = new Ingestion(db, "alice");
+  const day = 24 * 60 * 60 * 1000;
+  const old = now - 2 * day;
+  const expired = await alice.createDraft(grocery, { now: old });
+  const rejected = await alice.createDraft({ ...grocery, amountMinor: 1_000_000 }, { now: old });
+  await alice.rejectDraft(rejected.draft.id, { now: old });
+  const committed = await alice.createDraft({ ...grocery, amountMinor: 2_000_000 }, { now: old });
+  await alice.commitDraft(committed.draft.id, { now: old });
+  const live = await alice.createDraft({ ...grocery, amountMinor: 3_000_000 }, { now });
+
+  expect((await alice.listDrafts({ now })).map(({ id }) => id)).toEqual([live.draft.id]);
+  expect((await alice.listDrafts({ status: "rejected", now })).map(({ id }) => id)).toEqual([
+    rejected.draft.id,
+  ]);
+  await expect(alice.commitDraft(expired.draft.id, { now })).rejects.toMatchObject({ status: 409 });
+
+  await pruneStaleDrafts(db, now);
+  const rows = await db
+    .prepare("SELECT id FROM ingestionSources WHERE userId = 'alice' ORDER BY id")
+    .all<{ id: string }>();
+  expect(rows.results.map(({ id }) => id).sort()).toEqual(
+    [committed.draft.id, live.draft.id].sort(),
+  );
+  const transactions = await db
+    .prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = 'alice'")
+    .first<{ n: number }>();
+  expect(transactions?.n).toBe(1);
+});
+
+test("reject, update and commit refuse a draft made under an older grant", async () => {
+  const alice = new Ingestion(db, "alice");
+  const stale = await alice.createDraft(grocery, { now, caller });
+  await new GroupChanges(db, "alice").setAccess(caller.consentId, "write");
+
+  await expect(alice.rejectDraft(stale.draft.id, { now, caller })).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    alice.updateDraft({ id: stale.draft.id, notes: "x" }, { now, caller }),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(alice.commitDraft(stale.draft.id, { now, caller })).rejects.toMatchObject({
+    status: 403,
+  });
+  expect((await alice.listDrafts({ now })).map(({ status }) => status)).toEqual(["draft"]);
+  expect((await alice.rejectDraft(stale.draft.id, { now })).status).toBe("rejected");
 });
 
 test("parseCsvImport and mediaSpec parse Indonesian and US exports deterministically", () => {

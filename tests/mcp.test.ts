@@ -894,28 +894,6 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
       })
     ).status,
   ).toBe(401);
-  expect(
-    (
-      await runtime.dispatchFetch(`${origin}/ingest/media`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${dadBearer}`,
-          "Content-Type": "audio/ogg",
-        },
-        body: new Uint8Array([1, 2, 3]),
-      })
-    ).status,
-  ).toBe(401);
-  expect(
-    (
-      await runtime.dispatchFetch(
-        `${origin}/export?period=weekly&date=2026-09-14&format=whatsapp`,
-        {
-          headers: { Authorization: `Bearer ${dadBearer}` },
-        },
-      )
-    ).status,
-  ).toBe(401);
 
   const readOnlyBearer = await token("alice");
   const geminiCallsBefore = calls.filter((url) => url.includes("generativelanguage")).length;
@@ -1005,17 +983,19 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
   expect(waText).toContain("Rp 177.400");
   expect(waText).not.toContain("Big Payment");
 
-  const webCsv = await runtime.dispatchFetch(
-    `${origin}/export?period=weekly&date=2026-09-14&format=csv`,
-    { headers: { Authorization: `Bearer ${await token("dad", { app: true })}` } },
-  );
-  expect(webCsv.status).toBe(200);
-  expect(webCsv.headers.get("content-type")).toContain("text/csv");
-  const csvBytes = new Uint8Array(await webCsv.arrayBuffer());
-  expect([...csvBytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-  const csvBody = new TextDecoder("utf-8").decode(csvBytes);
-  expect(csvBody).toContain("Kopi Kenangan");
-  expect(csvBody).toContain("Indomaret Kemang");
+  const csvExport = z
+    .object({ content: z.string() })
+    .parse(
+      data(
+        await tool(
+          "export_report",
+          { period: "weekly", date: "2026-09-14", format: "csv" },
+          dadBearer,
+        ),
+      ),
+    );
+  expect(csvExport.content).toContain("Kopi Kenangan");
+  expect(csvExport.content).toContain("Indomaret Kemang");
 
   expect((await app("ai/access", { consentId: "consent-dad", access: "read" }, "dad")).status).toBe(
     200,
@@ -1032,4 +1012,49 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
       await token("dad", { scope: "fud:read fud:write" }),
     ),
   ).toMatchObject({ result: { isError: true } });
+});
+
+test("a voice draft committed without groupId saves its suggestion, and a draft from an older grant cannot be rejected", async () => {
+  const bearer = await token("dad", { scope: "fud:read fud:write" });
+  const upload = async () =>
+    z
+      .object({ draft: z.object({ id: z.string().uuid(), suggestedGroupId: z.literal("food") }) })
+      .parse(
+        await (
+          await runtime.dispatchFetch(`${origin}/mcp/media`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${bearer}`,
+              "Content-Type": "audio/ogg",
+              "X-Fud-Date": "2026-09-10",
+            },
+            body: new Uint8Array([79, 103, 103, 83]),
+          })
+        ).json(),
+      ).draft.id;
+
+  const first = await upload();
+  expect(data(await tool("commit_draft", { id: first }, bearer))).toMatchObject({
+    alreadyCommitted: false,
+  });
+  expect(
+    await db
+      .prepare('SELECT "group", ownerConfirmed FROM payees WHERE userId = ? AND name = ?')
+      .bind("dad", payeeKey("Kopi Kenangan"))
+      .first(),
+  ).toEqual({ group: "food", ownerConfirmed: 0 });
+
+  const stale = await upload();
+  expect(
+    (await app("ai/access", { consentId: "consent-dad", access: "write" }, "dad")).status,
+  ).toBe(200);
+  expect(await tool("reject_draft", { id: stale }, bearer)).toMatchObject({
+    result: { isError: true, content: [{ text: "This draft belongs to an older AI grant." }] },
+  });
+  expect(
+    await db
+      .prepare("SELECT status FROM ingestionSources WHERE userId = 'dad' AND id = ?")
+      .bind(stale)
+      .first(),
+  ).toEqual({ status: "draft" });
 });
