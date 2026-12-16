@@ -93,10 +93,11 @@ D1's paid per-database limit is 10 GB. Retained receipt metadata and Transaction
 
 ## Report files
 
-The `export_report` MCP tool builds an Indonesian spending report for a calendar period and returns a WhatsApp-ready summary with a download link. Reports are pull only. Nothing runs on a schedule.
+The `export_report` MCP tool builds an Indonesian spending report and returns a WhatsApp-ready summary with a download link. Reports are pull only. Nothing runs on a schedule.
 
 - `period` is `weekly` (Monday to Sunday), `biweekly` (that week plus the week before) or `monthly`. `date` is any date inside the period, default today in Jakarta. A period that holds today ends at today.
-- `format` is `pdf` (default), `xlsx`, `csv` or `json`. The first three store a file in R2. `json` returns the report inline and needs no storage.
+- `from` and `through` give a custom range instead. Both are inclusive Jakarta dates. `through` defaults to today and may not be later. The range holds at most 366 days. The last 5 days is `from` = today minus 4 with no `through`. Send `period` or `from`, never both. A custom report has no pace line.
+- `format` is `pdf` (default), `xlsx`, `csv` or `json`. The first three store a file in R2. `json` returns the report inline and needs no storage. When the inline report would pass the 64 KiB result cap, `json` drops the transaction list and says so. Ask for `xlsx` or `csv` to get the rows.
 - `list_reports` lists stored files from the last 90 days with fresh links.
 - Download links are `GET /reports/<token>` on the API Worker. They need no Authorization header, expire after 7 days, and stop working when the AI connection that requested them is revoked or changes access. Every failure returns 404. Fud never serves or lists a file older than 90 days.
 - The PDF embeds Inter, which covers Latin scripts. Characters outside it, such as Japanese, print as `?` in the PDF. The XLSX, CSV and summary keep the original text.
