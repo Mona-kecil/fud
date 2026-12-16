@@ -22,6 +22,8 @@ test("public app assets bypass AuthKit while private and similar paths use it", 
     "/manifest.webmanifest",
     "/sw.js",
     "/_app/immutable/app.js",
+    "/privacy",
+    "/terms",
   ];
   const privatePaths = [
     "/",
@@ -38,6 +40,10 @@ test("public app assets bypass AuthKit while private and similar paths use it", 
     "/icon.png/private",
     "/iconXpng",
     "/democracy",
+    "/privacy/",
+    "/privacy/private",
+    "/privacyX",
+    "/terms.json",
   ];
   for (const path of [...publicPaths, ...privatePaths]) {
     const request = event(new Request(`https://fud.example${path}`));
@@ -60,6 +66,21 @@ test("private HTML stays signed out without a forced redirect and is never cache
   expect(response.headers.get("Location")).toBeNull();
   expect(response.headers.get("Cache-Control")).toBe("private, no-store");
 });
+
+test.each(["/privacy", "/terms"])(
+  "%s renders for a signed-out visitor without AuthKit and is never cached",
+  async (path) => {
+    const response = await handle({
+      event: event(new Request(`https://fud.example${path}`)),
+      resolve: async () => new Response("legal"),
+    });
+    expect(mocks.authHandle).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  },
+);
 
 test("sign-out cannot be undone by AuthKit appending a refreshed session after the route", async () => {
   mocks.authenticate.mockImplementation(async ({ event, resolve }) => {

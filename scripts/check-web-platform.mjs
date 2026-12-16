@@ -187,6 +187,24 @@ try {
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     await response.text();
   }
+  for (const [path, title] of [
+    ["/privacy", "Kebijakan Privasi · Privacy Policy · Fud"],
+    ["/terms", "Ketentuan Layanan · Terms of Service · Fud"],
+  ]) {
+    const response = await runtime.dispatchFetch(`https://fud.example${path}`);
+    assert.equal(response.status, 200, `${path} must render without redirecting to WorkOS`);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(response.headers.getSetCookie().length, 0, `${path} must not start a session`);
+    const html = await response.text();
+    assert(html.includes(`<title>${title}</title>`), `${path} has its title`);
+    const [indonesian, english] = html.split('id="english"');
+    assert(english, `${path} links to its English version`);
+    assert.equal(
+      indonesian.split("<h2").length,
+      english.split("<h2").length,
+      `${path} keeps Indonesian and English sections equivalent`,
+    );
+  }
   assert.equal(privateReads, 0, "Public pages must not read private records");
   for (const path of ["/demo", "/demo/emails"]) {
     assert.equal((await runtime.dispatchFetch("https://fud.example" + path)).status, 404);

@@ -4,8 +4,11 @@ import type { Handle, HandleServerError } from "@sveltejs/kit/hooks";
 import { authHandle } from "$lib/server/auth";
 import { privateHeaders } from "$lib/server/headers";
 
+const legalPaths = ["/privacy", "/terms"];
+
 export function isPublicPath(path: string) {
   return (
+    legalPaths.includes(path) ||
     path.startsWith("/_app/") ||
     /^\/(?:icon\.png|apple-icon\.png|mascot-(?:hug|sorting|welcome)-v1\.png|mascot\.png|logo\.png|manifest\.webmanifest|sw\.js|favicon\.ico)$/.test(
       path,
@@ -19,6 +22,8 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (isPublicPath(event.url.pathname)) {
     const response = await resolve(event);
     if (event.url.pathname === "/sw.js") response.headers.set("Cache-Control", "no-cache");
+    if (legalPaths.includes(event.url.pathname))
+      for (const [name, value] of Object.entries(privateHeaders)) response.headers.set(name, value);
     return response;
   }
   const staging = event.url.origin === stagingOrigin;

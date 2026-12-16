@@ -9,6 +9,7 @@
   import AiControl from "./AiControl.svelte";
   import styles from "../../../app/nota/nota.module.css";
   import ThemePicker from "./ThemePicker.svelte";
+  import LegalLinks from "../legal/LegalLinks.svelte";
 
   let props: { onboarding: true; onDone: () => void } | { onboarding?: false } = $props();
   const nota = getNota();
@@ -88,6 +89,7 @@
       <a class={styles.chip} href={resolve("/sign-out")} onclick={signOut} onauxclick={signOut}>
         Keluar
       </a>
+      <LegalLinks />
     {/if}
   </div>
 {/if}
