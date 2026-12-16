@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { GroupId } from "./groups";
 import type { Transaction } from "./model";
-import { compact } from "./money";
 import { payeeKey } from "./payee";
 import {
   formatCurrency,
@@ -26,9 +25,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const exportPeriods = ["weekly", "biweekly", "monthly"] as const;
 export const exportPeriod = z.enum(exportPeriods);
 export type ExportPeriod = z.infer<typeof exportPeriod>;
-
-const exportFormats = ["whatsapp", "csv", "json", "svg"] as const;
-export const exportFormat = z.enum(exportFormats);
 
 export const reportFormat = z.enum(["pdf", "xlsx", "csv", "json"]);
 export type ReportFormat = z.infer<typeof reportFormat>;
@@ -383,63 +379,4 @@ export function formatCsvReport(report: PeriodReport): string {
     );
   }
   return `\uFEFF${lines.join("\r\n")}\r\n`;
-}
-
-function escapeXml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
-export function formatSvgCard(report: PeriodReport): string {
-  const topGroups = report.groups.filter((g) => g.amountMinor > 0).slice(0, 6);
-  const maxGroup = Math.max(...topGroups.map((g) => g.amountMinor), 1);
-  const barRows = topGroups
-    .map((group, index) => {
-      const y = 520 + index * 112;
-      const width = Math.max(16, Math.round((group.amountMinor / maxGroup) * 620));
-      return [
-        `<text x="80" y="${y}" font-size="30" font-weight="600" fill="#1f1d1a">${escapeXml(group.label)}</text>`,
-        `<text x="1000" y="${y}" font-size="30" font-weight="600" text-anchor="end" fill="#1f1d1a">${escapeXml(compact(group.amountMinor))}</text>`,
-        `<rect x="80" y="${y + 20}" width="920" height="22" rx="11" fill="#ebe6dd" />`,
-        `<rect x="80" y="${y + 20}" width="${Math.round((width / 620) * 920)}" height="22" rx="11" fill="#1f1d1a" />`,
-      ].join("\n");
-    })
-    .join("\n");
-
-  const emptyNote =
-    topGroups.length === 0
-      ? `<text x="80" y="560" font-size="32" fill="#6f6a61">No IDR spending recorded in this period.</text>`
-      : "";
-
-  const rightStatLabel = report.idr.usualSpentMinor !== null ? "Usual by now" : "Refunds";
-  const rightStatValue =
-    report.idr.usualSpentMinor !== null
-      ? compact(report.idr.usualSpentMinor)
-      : compact(report.idr.refundsMinor);
-
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">`,
-    `<rect width="1080" height="1350" fill="#f7f4ee" />`,
-    `<rect x="44" y="44" width="992" height="1262" rx="36" fill="#fffdf9" stroke="#e4ddd2" stroke-width="2" />`,
-    `<g font-family="system-ui, -apple-system, sans-serif">`,
-    `<text x="80" y="132" font-size="28" font-weight="600" letter-spacing="2" fill="#6f6a61">FUD SPENDING REPORT</text>`,
-    `<text x="80" y="180" font-size="34" font-weight="600" fill="#1f1d1a">${escapeXml(report.label)}</text>`,
-    `<text x="80" y="295" font-size="84" font-weight="700" fill="#1f1d1a">${escapeXml(compact(report.idr.spentMinor))}</text>`,
-    `<text x="80" y="346" font-size="28" fill="#6f6a61">${escapeXml(formatRupiah(report.idr.spentMinor))} · ${report.idr.count} IDR transactions</text>`,
-    `<rect x="80" y="384" width="444" height="86" rx="18" fill="#f3efe7" />`,
-    `<text x="108" y="418" font-size="22" fill="#6f6a61">Payments</text>`,
-    `<text x="108" y="454" font-size="30" font-weight="700" fill="#1f1d1a">${escapeXml(compact(report.idr.paymentsMinor))}</text>`,
-    `<rect x="556" y="384" width="444" height="86" rx="18" fill="#f3efe7" />`,
-    `<text x="584" y="418" font-size="22" fill="#6f6a61">${escapeXml(rightStatLabel)}</text>`,
-    `<text x="584" y="454" font-size="30" font-weight="700" fill="#1f1d1a">${escapeXml(rightStatValue)}</text>`,
-    barRows,
-    emptyNote,
-    `<text x="80" y="1256" font-size="24" fill="#8b857b">Asia/Jakarta · Excludes My accounts, incoming money &amp; non-IDR currencies</text>`,
-    `</g>`,
-    `</svg>`,
-  ].join("\n");
 }

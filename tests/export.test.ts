@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 import {
   buildPeriodReport,
   formatCsvReport,
-  formatSvgCard,
   formatWhatsAppReport,
   periodWindow,
   reportFilename,
@@ -267,10 +266,4 @@ test("buildPeriodReport computes net IDR Spent, refunds, incoming exclusions, My
   expect(csv).toContain("Uang masuk");
   expect(csv).toContain("Rekening sendiri");
   expect(csv).not.toContain("Big Payment");
-
-  const svg = formatSvgCard(report);
-  expect(svg).toContain("<svg");
-  expect(svg).toContain("Mingguan, 7–13 September 2026");
-  expect(svg).toContain("Payments");
-  expect(svg).not.toContain("Big Payments");
 });

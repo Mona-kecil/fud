@@ -900,28 +900,6 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
       })
     ).status,
   ).toBe(401);
-  expect(
-    (
-      await runtime.dispatchFetch(`${origin}/ingest/media`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${dadBearer}`,
-          "Content-Type": "audio/ogg",
-        },
-        body: new Uint8Array([1, 2, 3]),
-      })
-    ).status,
-  ).toBe(401);
-  expect(
-    (
-      await runtime.dispatchFetch(
-        `${origin}/export?period=weekly&date=2026-09-14&format=whatsapp`,
-        {
-          headers: { Authorization: `Bearer ${dadBearer}` },
-        },
-      )
-    ).status,
-  ).toBe(401);
 
   const readOnlyBearer = await token("alice");
   const geminiCallsBefore = calls.filter((url) => url.includes("generativelanguage")).length;
@@ -1009,19 +987,8 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
   expect(inline.report.from).toBe("2026-09-07");
   expect(inline.summaryText).toContain("Rp 177.400");
   expect(inline.summaryText).toContain("Kopi Kenangan");
+  expect(inline.summaryText).toContain("Indomaret Kemang");
   expect(inline.summaryText).not.toContain("Big Payment");
-
-  const webCsv = await runtime.dispatchFetch(
-    `${origin}/export?period=weekly&date=2026-09-10&format=csv`,
-    { headers: { Authorization: `Bearer ${await token("dad", { app: true })}` } },
-  );
-  expect(webCsv.status).toBe(200);
-  expect(webCsv.headers.get("content-type")).toContain("text/csv");
-  const csvBytes = new Uint8Array(await webCsv.arrayBuffer());
-  expect([...csvBytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-  const csvBody = new TextDecoder("utf-8").decode(csvBytes);
-  expect(csvBody).toContain("Kopi Kenangan");
-  expect(csvBody).toContain("Indomaret Kemang");
 
   expect((await app("ai/access", { consentId: "consent-dad", access: "read" }, "dad")).status).toBe(
     200,

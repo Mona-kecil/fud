@@ -32,7 +32,7 @@ A debit or credit derived from an Inbound Email or a committed Ingestion Source,
 _Avoid_: payment, expense, entry, movement
 
 **Ingestion Source**:
-A non-Gmail Transaction proposal (`voice`, `receipt_image`, `import`, or `manual`) stored under the Owner with status `draft`, `committed`, or `rejected`. Binary voice notes, receipt photos, and scanned PDFs upload over HTTP (`/ingest/media` for web Owners, `/mcp/media` for MCP write grants), extract fields through `gemini-3.5-flash-lite`, and stage a 24-hour draft. Committing a draft writes one Transaction in an atomic D1 batch, updates daily spending projections through triggers, warns on same-day same-amount soft duplicates unless confirmed, and returns the existing Transaction id on retry.
+A non-Gmail Transaction proposal (`voice`, `receipt_image`, `import`, or `manual`) stored under the Owner with status `draft`, `committed`, or `rejected`. Binary voice notes, receipt photos, and scanned PDFs upload over HTTP to `/mcp/media` (MCP write grants only), extract fields through `gemini-3.5-flash-lite`, and stage a 24-hour draft. Committing a draft writes one Transaction in an atomic D1 batch, updates daily spending projections through triggers, warns on same-day same-amount soft duplicates unless confirmed, and returns the existing Transaction id on retry.
 _Avoid_: pending entry, upload record, staging row
 
 **Grab Receipt**:
