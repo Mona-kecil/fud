@@ -21,8 +21,9 @@ const exportPeriods = ["weekly", "biweekly", "monthly"] as const;
 export const exportPeriod = z.enum(exportPeriods);
 export type ExportPeriod = z.infer<typeof exportPeriod>;
 
-const exportFormats = ["whatsapp", "csv", "json", "svg"] as const;
+const exportFormats = ["whatsapp", "csv", "json", "svg", "png", "xlsx", "pdf"] as const;
 export const exportFormat = z.enum(exportFormats);
+export type ExportFormat = z.infer<typeof exportFormat>;
 
 export type PeriodWindow = {
   period: ExportPeriod;
@@ -232,7 +233,7 @@ function formatIdrFull(minor: number): string {
   return `${sign}Rp ${rupiah.toLocaleString("id-ID")}`;
 }
 
-function formatCurrencyFull(minor: number, currency: string): string {
+export function formatCurrencyFull(minor: number, currency: string): string {
   if (currency === "IDR") return formatIdrFull(minor);
   const sign = minor < 0 ? "-" : "";
   return `${sign}${currency} ${(Math.abs(minor) / 100).toFixed(2)}`;
@@ -288,6 +289,12 @@ function escapeCsvCell(value: string, neutralizeFormula = false): string {
   return safe;
 }
 
+export function rowStatus(row: PeriodReport["transactions"][number]): string {
+  if (row.countsInSpent) return "Counted";
+  if (row.incoming) return "Incoming";
+  return row.groupId === "own" ? "My accounts" : "Other currency";
+}
+
 export function formatCsvReport(report: PeriodReport): string {
   const header = [
     "Date (WIB)",
@@ -301,13 +308,7 @@ export function formatCsvReport(report: PeriodReport): string {
   ];
   const lines = [header.join(",")];
   for (const row of report.transactions) {
-    const status = row.countsInSpent
-      ? "Counted"
-      : row.incoming
-        ? "Incoming"
-        : row.groupId === "own"
-          ? "My accounts"
-          : "Other currency";
+    const status = rowStatus(row);
     const amount = (row.amountMinor / 100).toFixed(2);
     lines.push(
       [
@@ -365,7 +366,7 @@ export function formatSvgCard(report: PeriodReport): string {
     `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">`,
     `<rect width="1080" height="1350" fill="#f7f4ee" />`,
     `<rect x="44" y="44" width="992" height="1262" rx="36" fill="#fffdf9" stroke="#e4ddd2" stroke-width="2" />`,
-    `<g font-family="system-ui, -apple-system, sans-serif">`,
+    `<g font-family="Inter, system-ui, sans-serif">`,
     `<text x="80" y="132" font-size="28" font-weight="600" letter-spacing="2" fill="#6f6a61">FUD SPENDING REPORT</text>`,
     `<text x="80" y="180" font-size="34" font-weight="600" fill="#1f1d1a">${escapeXml(report.label)}</text>`,
     `<text x="80" y="295" font-size="84" font-weight="700" fill="#1f1d1a">${escapeXml(compact(report.idr.spentMinor))}</text>`,

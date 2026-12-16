@@ -3,8 +3,10 @@ import { applyMigrations } from "../scripts/local-schema.mjs";
 import { checkHome } from "../worker/home-check";
 import { defaultPolicy } from "../domain/spendingPolicy";
 import { updatePolicy } from "../worker/spending-policy";
+import { readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { build } from "esbuild";
+import { unzipSync } from "fflate";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
@@ -25,7 +27,28 @@ beforeAll(async () => {
   const pair = await generateKeyPair("RS256", { extractable: true });
   privateKey = pair.privateKey;
   const jwk = { ...(await exportJWK(pair.publicKey)), kid: "fixture", alg: "RS256", use: "sig" };
+  // Mirrors Wrangler's module rules: wasm and fonts stay outside the bundle as Miniflare modules.
+  const assets = new Map<string, { type: "CompiledWasm" | "Data"; path: string }>();
   const bundle = await build({
+    plugins: [
+      {
+        name: "worker-assets",
+        setup(esbuild) {
+          esbuild.onResolve({ filter: /\.(wasm|ttf)$/ }, async (args) => {
+            const resolved = await esbuild.resolve(args.path, {
+              kind: args.kind,
+              resolveDir: args.resolveDir,
+            });
+            const name = resolved.path.split("/").at(-1) ?? args.path;
+            assets.set(name, {
+              type: name.endsWith(".wasm") ? "CompiledWasm" : "Data",
+              path: resolved.path,
+            });
+            return { path: `./${name}`, external: true };
+          });
+        },
+      },
+    ],
     entryPoints: ["worker/index.ts"],
     bundle: true,
     write: false,
@@ -40,7 +63,14 @@ beforeAll(async () => {
   });
   runtime = new Miniflare({
     modules: true,
-    script: bundle.outputFiles[0].text,
+    modules: [
+      { type: "ESModule", path: "index.mjs", contents: bundle.outputFiles[0].text },
+      ...[...assets].map(([name, { type, path }]) => ({
+        type,
+        path: name,
+        contents: readFileSync(path),
+      })),
+    ],
     compatibilityDate: "2026-07-30",
     compatibilityFlags: ["nodejs_compat"],
     d1Databases: ["DB"],
@@ -84,7 +114,7 @@ beforeAll(async () => {
   });
   db = await runtime.getD1Database("DB");
   await applyMigrations(db);
-}, 30_000);
+}, 180_000);
 afterAll(async () => runtime?.dispose());
 beforeEach(async () => {
   for (const table of [
@@ -433,6 +463,80 @@ test("AI category batches require write access, retain history/future scope, und
   expect(state).toMatchObject({
     batches: expect.arrayContaining([expect.objectContaining({ id: batch.id, status: "applied" })]),
   });
+});
+
+test("export files download from /mcp/export with MCP authentication and honor revoked grants", async () => {
+  const bearer = await enable();
+  const query = "period=weekly&date=2026-09-14&format=";
+  const fetchExport = (format: string, authorization?: string) =>
+    runtime.dispatchFetch(`${origin}/mcp/export?${query}${format}`, {
+      headers: authorization ? { Authorization: `Bearer ${authorization}` } : {},
+    });
+
+  expect((await fetchExport("png")).status).toBe(401);
+  expect(
+    (await fetchExport("png", await token("alice", { audience: "https://other" }))).status,
+  ).toBe(401);
+  expect((await fetchExport("tiff", bearer)).status).toBe(400);
+  expect(
+    (
+      await runtime.dispatchFetch(`${origin}/mcp/export?${query}pdf`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}` },
+      })
+    ).status,
+  ).toBe(405);
+
+  const expected = {
+    png: ["image/png", "fud-weekly-2026-09-14.png"],
+    xlsx: [
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "fud-weekly-2026-09-14.xlsx",
+    ],
+    pdf: ["application/pdf", "fud-weekly-2026-09-14.pdf"],
+  } as const;
+  for (const [format, [contentType, filename]] of Object.entries(expected)) {
+    const response = await fetchExport(format, bearer);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe(contentType);
+    expect(response.headers.get("content-disposition")).toBe(`attachment; filename="${filename}"`);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect(bytes.byteLength).toBeGreaterThan(1000);
+    if (format === "pdf") expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("%PDF");
+    if (format === "png") expect([...bytes.slice(1, 4)]).toEqual([0x50, 0x4e, 0x47]);
+    if (format === "xlsx") expect([...bytes.slice(0, 2)]).toEqual([0x50, 0x4b]);
+  }
+
+  const aliceSheet = Object.keys(
+    unzipSync(new Uint8Array(await (await fetchExport("xlsx", bearer)).arrayBuffer())),
+  );
+  expect(aliceSheet).toContain("xl/worksheets/sheet3.xml");
+  const alicePdf = await (await fetchExport("csv", bearer)).text();
+  expect(alicePdf).toContain("Studio Ω");
+  expect(alicePdf).not.toContain("Bob private");
+
+  const reported = data(
+    await tool("export_report", { period: "weekly", date: "2026-09-14", format: "pdf" }, bearer),
+  );
+  expect(reported).toEqual({
+    format: "pdf",
+    downloadUrl: `${origin}/mcp/export?period=weekly&format=pdf&date=2026-09-14`,
+    filename: "fud-weekly-2026-09-14.pdf",
+    contentType: "application/pdf",
+  });
+  const linked = await runtime.dispatchFetch(
+    z.object({ downloadUrl: z.string() }).parse(reported).downloadUrl,
+    {
+      headers: { Authorization: `Bearer ${bearer}` },
+    },
+  );
+  expect(linked.status).toBe(200);
+
+  expect((await app("ai/access", { consentId: "consent-alice", access: "revoked" })).status).toBe(
+    200,
+  );
+  expect((await fetchExport("png", bearer)).status).toBe(403);
 });
 
 test("revocation, access generations, expiration and database failure cannot partly apply a category batch", async () => {

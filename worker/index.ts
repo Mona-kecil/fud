@@ -333,6 +333,7 @@ const worker = {
     if (
       path === "/mcp" ||
       path === "/mcp/media" ||
+      path === "/mcp/export" ||
       path === "/.well-known/oauth-protected-resource" ||
       path === "/.well-known/oauth-protected-resource/mcp"
     )
