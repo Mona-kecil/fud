@@ -14,8 +14,8 @@ const allowed: { file: string; sql: string; why: string }[] = [
   },
   {
     file: "worker/ingestion.ts",
-    sql: "SELECT 1 FROM transactions WHERE userId = ? AND sourceId = ? AND deletedAt IS NOT NULL",
-    why: "A retry on a retired draft says whether its Transaction was deleted.",
+    sql: "SELECT 1 FROM transactions WHERE userId = ? AND _id = ? AND deletedAt IS NOT NULL",
+    why: "A commit retry says when its Transaction was deleted instead of naming it.",
   },
   {
     file: "worker/ledger.ts",

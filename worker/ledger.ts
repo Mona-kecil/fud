@@ -505,31 +505,22 @@ export class Ledger {
       ? "AND EXISTS (SELECT 1 FROM mcpGrants g WHERE g.userId = ? AND g.consentId = ? AND g.clientId = ? AND g.access = 'write' AND g.generation = ?)"
       : "";
     const guardArgs = grant ? [this.userId, grant.consentId, grant.clientId, grant.generation] : [];
-    const now = Date.now();
     // The row stays, marked, so a later receipt with the same reference finds it and
     // adds nothing. The Inbound Email keeps its parsed status, so Gmail Sync skips it.
-    // A source Transaction retires its source, so commit_draft cannot name a dead id.
-    const [, marked] = await this.db.batch<{ _id: string }>([
-      this.db
-        .prepare(
-          `UPDATE ingestionSources SET status = 'rejected', transactionId = NULL, updatedAt = ?
-           WHERE userId = ? AND transactionId = ? ${guard}`,
-        )
-        .bind(now, this.userId, id, ...guardArgs),
-      this.db
-        .prepare(
-          `UPDATE transactions SET deletedAt = ?, deletedBy = ?, deletedConsentId = ?
-           WHERE userId = ? AND _id = ? AND deletedAt IS NULL ${guard} RETURNING _id`,
-        )
-        .bind(
-          now,
-          grant ? "mcp" : "owner",
-          grant?.consentId ?? null,
-          this.userId,
-          id,
-          ...guardArgs,
-        ),
-    ]);
+    const marked = await this.db
+      .prepare(
+        `UPDATE transactions SET deletedAt = ?, deletedBy = ?, deletedConsentId = ?
+         WHERE userId = ? AND _id = ? AND deletedAt IS NULL ${guard} RETURNING _id`,
+      )
+      .bind(
+        Date.now(),
+        grant ? "mcp" : "owner",
+        grant?.consentId ?? null,
+        this.userId,
+        id,
+        ...guardArgs,
+      )
+      .run<{ _id: string }>();
     if (marked.results.length > 0) return { deleted: true as const, id };
     const row = await this.db
       .prepare("SELECT deletedAt FROM transactions WHERE userId = ? AND _id = ?")

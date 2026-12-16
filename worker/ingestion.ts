@@ -242,6 +242,8 @@ export class Ingestion {
         `SELECT id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt
          FROM ingestionSources
          WHERE userId = ? AND status = ? AND (status <> 'draft' OR expiresAt > ?)
+         AND (status <> 'committed' OR EXISTS (SELECT 1 FROM liveTransactions t
+           WHERE t.userId = ingestionSources.userId AND t._id = ingestionSources.transactionId))
          ORDER BY createdAt DESC, id DESC LIMIT ?`,
       )
       .bind(this.userId, status, now, limit)
@@ -346,21 +348,18 @@ export class Ingestion {
     const now = options.now ?? Date.now();
     const row = await this.readRow(id);
     if (row.status === "committed" && row.transactionId) {
-      return { draft: toDraftView(row), transactionId: row.transactionId, alreadyCommitted: true };
-    }
-    if (row.status === "rejected") {
-      // Deleting the Transaction retires its source, so say that instead of "rejected".
+      // A deleted Transaction keeps its source committed: the prune removes rejected
+      // sources, and its cascade would erase the deletion mark.
       const deleted = await this.db
         .prepare(
-          "SELECT 1 FROM transactions WHERE userId = ? AND sourceId = ? AND deletedAt IS NOT NULL",
+          "SELECT 1 FROM transactions WHERE userId = ? AND _id = ? AND deletedAt IS NOT NULL",
         )
-        .bind(this.userId, id)
+        .bind(this.userId, row.transactionId)
         .first();
-      throw new HttpError(
-        409,
-        deleted ? "This draft's Transaction was deleted." : "This draft was already rejected.",
-      );
+      if (deleted) throw new HttpError(409, "This draft's Transaction was deleted.");
+      return { draft: toDraftView(row), transactionId: row.transactionId, alreadyCommitted: true };
     }
+    if (row.status === "rejected") throw new HttpError(409, "This draft was already rejected.");
     if (row.expiresAt <= now) throw new HttpError(409, "This draft expired. Create a new one.");
     requireCurrentGrant(row, grant);
 

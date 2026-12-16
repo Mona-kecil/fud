@@ -488,7 +488,7 @@ const dayTotal = () =>
     )
     .first("txCount");
 
-test("deleting a committed Transaction retires its source, and a commit retry says the Transaction was deleted", async () => {
+test("deleting a committed Transaction keeps its source committed, and a commit retry says the Transaction was deleted", async () => {
   const alice = new Ingestion(db, "alice");
   const ledger = new Ledger(db, "alice");
   const { draft, transactionId } = await commitGrocery("Warung Delete");
@@ -509,7 +509,7 @@ test("deleting a committed Transaction retires its source, and a commit retry sa
       )
       .bind(draft)
       .first(),
-  ).toEqual({ status: "rejected", transactionId: null });
+  ).toEqual({ status: "committed", transactionId });
   await expect(alice.commitDraft(draft, { now })).rejects.toThrow(/Transaction was deleted/);
   expect(await alice.listDrafts({ status: "committed", now })).toEqual([]);
   expect(await dayTotal()).toBeNull();
@@ -535,7 +535,7 @@ test("a deleted Transaction no longer makes the same payment a soft duplicate", 
   expect(await dayTotal()).toBe(1);
 });
 
-test("pruning the retired source removes the deleted row without touching the day total again", async () => {
+test("the prune keeps a deleted source Transaction and its deletion mark", async () => {
   const { transactionId } = await commitGrocery("Warung Prune");
   await commitGrocery("Warung Stays", 7_000_000);
   await new Ledger(db, "alice").deleteTransaction(transactionId);
@@ -553,8 +553,8 @@ test("pruning the retired source removes the deleted row without touching the da
   ).toBe(revision);
   expect(
     await db
-      .prepare("SELECT COUNT(*) AS n FROM transactions WHERE _id = ?")
+      .prepare("SELECT deletedBy FROM transactions WHERE _id = ?")
       .bind(transactionId)
-      .first("n"),
-  ).toBe(0);
+      .first("deletedBy"),
+  ).toBe("owner");
 });
