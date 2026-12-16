@@ -1370,9 +1370,25 @@ test("a receipt without a printed time dated today takes the time of the request
 });
 
 const txCount = (user = "alice") =>
-  db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = ?").bind(user).first("n");
+  db.prepare("SELECT COUNT(*) AS n FROM liveTransactions WHERE userId = ?").bind(user).first("n");
+const marked = (id: string) =>
+  db
+    .prepare("SELECT deletedAt, deletedBy, deletedConsentId FROM transactions WHERE _id = ?")
+    .bind(id)
+    .first<{
+      deletedAt: number | null;
+      deletedBy: string | null;
+      deletedConsentId: string | null;
+    }>();
+const unmarked = { deletedAt: null, deletedBy: null, deletedConsentId: null };
+const dayRows = () =>
+  db
+    .prepare(
+      "SELECT date, spentMinor, txCount FROM ownerDailySpending WHERE userId = 'alice' ORDER BY date",
+    )
+    .all();
 
-test("delete_transaction removes a Transaction that list_transactions returned, and says what it does", async () => {
+test("delete_transaction marks a Transaction that list_transactions returned with the AI consent, and says what it does", async () => {
   const bearer = await enable();
   const listed = z
     .object({ items: z.array(z.object({ id: z.string() })) })
@@ -1380,17 +1396,35 @@ test("delete_transaction removes a Transaction that list_transactions returned, 
       data(await tool("list_transactions", { from: "2026-09-01", before: "2026-10-01" }, bearer)),
     );
   expect(listed.items.map(({ id }) => id)).toContain("tx-1");
+  const revision = (
+    await db.prepare("SELECT revision FROM ownerHomeState WHERE userId = 'alice'").first<{
+      revision: number;
+    }>()
+  )?.revision;
 
   expect(await tool("delete_transaction", { id: "tx-1" }, bearer)).toMatchObject({
     result: { structuredContent: { data: { deleted: true, id: "tx-1" } } },
   });
-  expect(await txCount()).toBe(2);
-  expect(data(await tool("get_month", { month: "2026-09" }, bearer))).toMatchObject({
-    spentMinor: -1000,
+  expect(await marked("tx-1")).toEqual({
+    deletedAt: expect.any(Number),
+    deletedBy: "mcp",
+    deletedConsentId: "consent-alice",
   });
+  expect(await txCount()).toBe(2);
+  expect(
+    (
+      await db.prepare("SELECT revision FROM ownerHomeState WHERE userId = 'alice'").first<{
+        revision: number;
+      }>()
+    )?.revision,
+  ).toBe(revision! + 1);
   expect(await tool("delete_transaction", { id: "tx-1" }, bearer)).toMatchObject({
+    result: { structuredContent: { data: { deleted: true, id: "tx-1" } } },
+  });
+  expect(await tool("delete_transaction", { id: "no-such-id" }, bearer)).toMatchObject({
     result: { isError: true },
   });
+  expect(await marked("tx-1")).toMatchObject({ deletedBy: "mcp" });
 
   const tools = z
     .object({
@@ -1420,7 +1454,58 @@ test("delete_transaction removes a Transaction that list_transactions returned, 
   expect(initialized).toMatch(/delete_transaction/);
 });
 
-test("delete_transaction refuses a read grant, another Owner, a revoked grant and loose input, and keeps every row", async () => {
+test("every MCP read and report leaves a deleted Transaction out", async () => {
+  const bearer = await enable();
+  await seed("alice", "Kopi Kenangan", "tx-4", 4000, "2026-09-04");
+  const range = { from: "2026-09-01", before: "2026-10-01" };
+  const ids = async () =>
+    z
+      .object({ items: z.array(z.object({ id: z.string() })) })
+      .parse(data(await tool("list_transactions", range, bearer)))
+      .items.map(({ id }) => id);
+  const payees = async () =>
+    z
+      .object({ items: z.array(z.object({ payeeKey: z.string(), transactions: z.number() })) })
+      .parse(data(await tool("list_payees", {}, bearer)))
+      .items.map(({ payeeKey, transactions }) => [payeeKey, transactions]);
+  const report = async () =>
+    reportResult.parse(
+      data(await tool("export_report", { period: "monthly", date: "2026-09-15" }, bearer)),
+    ).summaryText;
+  expect(await ids()).toEqual(expect.arrayContaining(["tx-1", "tx-4"]));
+  expect(await payees()).toContainEqual(["KOPI KENANGAN", 1]);
+  expect(await report()).toContain("Kopi Kenangan");
+
+  await tool("delete_transaction", { id: "tx-4" }, bearer);
+  await tool("delete_transaction", { id: "tx-1" }, bearer);
+
+  expect(await ids()).toEqual(["tx-3", "tx-2"]);
+  expect(await payees()).toEqual([
+    ["STUDIO Ω", 1],
+    ["TRANSFER", 1],
+  ]);
+  expect(data(await tool("get_spending_summary", range, bearer))).toMatchObject({
+    count: 1,
+    spentMinor: -1000,
+    paymentsMinor: 0,
+  });
+  expect(data(await tool("get_month", { month: "2026-09" }, bearer))).toMatchObject({
+    spentMinor: -1000,
+  });
+  expect(JSON.stringify(data(await tool("get_trends", {}, bearer)))).not.toContain("10000");
+  expect(
+    data(await tool("compare_spending", { through: "2026-09-30", days: 30 }, bearer)),
+  ).toMatchObject({ current: { count: 1 } });
+  const text = await report();
+  expect(text).not.toContain("Kopi Kenangan");
+  expect(text).toContain("*Daftar transaksi (2)*");
+  const preview = z
+    .object({ items: z.array(z.object({ payeeKey: z.string() })) })
+    .parse(data(await tool("list_payees", { groupId: null }, bearer)));
+  expect(preview.items.map(({ payeeKey }) => payeeKey)).not.toContain("KOPI KENANGAN");
+});
+
+test("delete_transaction refuses a read grant, another Owner, a revoked grant and loose input, and leaves every row unmarked", async () => {
   const reader = await token();
   expect(await tool("delete_transaction", { id: "tx-1" }, reader)).toMatchObject({
     result: { isError: true },
@@ -1433,6 +1518,7 @@ test("delete_transaction refuses a read grant, another Owner, a revoked grant an
   });
   expect(await txCount()).toBe(3);
   expect(await txCount("bob")).toBe(1);
+  expect(await marked("tx-1")).toEqual(unmarked);
 
   const alice = await enable();
   for (const args of [{}, { id: "" }, { id: "tx-1", userId: "bob" }]) {
@@ -1449,6 +1535,7 @@ test("delete_transaction refuses a read grant, another Owner, a revoked grant an
     /"error"|"isError":true/,
   );
   expect(await txCount()).toBe(3);
+  expect(await marked("tx-1")).toEqual(unmarked);
 });
 
 test("a grant that changed after the tool read it cannot delete, and the live generation can", async () => {
@@ -1461,20 +1548,27 @@ test("a grant that changed after the tool read it cannot delete, and the live ge
         .first(),
     );
   const ledger = new Ledger(db, "alice");
+  const before = await dayRows();
   expect((await app("ai/access", { consentId: "consent-alice", access: "write" })).status).toBe(
     200,
   );
 
   await expect(ledger.deleteTransaction("tx-1", grant)).rejects.toMatchObject({ status: 403 });
   expect(await txCount()).toBe(3);
+  expect(await marked("tx-1")).toEqual(unmarked);
+  expect(await dayRows()).toEqual(before);
 
   await expect(
     ledger.deleteTransaction("tx-1", { ...grant, generation: grant.generation + 1 }),
   ).resolves.toMatchObject({ id: "tx-1" });
   expect(await txCount()).toBe(2);
+  expect(await marked("tx-1")).toMatchObject({
+    deletedBy: "mcp",
+    deletedConsentId: grant.consentId,
+  });
 });
 
-test("the web route deletes only the signed-in Owner's Transaction, and Home, the month and history drop it", async () => {
+test("the web route deletes only the signed-in Owner's Transaction, and Home, the month, history and the Payee drop it", async () => {
   const path = "home?today=2026-09-03";
   const before = (await (await app(path)).json()) as { revision: string };
   const check = "&revision=" + encodeURIComponent(before.revision);
@@ -1485,12 +1579,17 @@ test("the web route deletes only the signed-in Owner's Transaction, and Home, th
   }
   expect(await txCount("bob")).toBe(1);
   expect(await txCount()).toBe(3);
+  expect(await marked("bob-tx")).toEqual(unmarked);
 
   expect(await (await app("transaction/delete", { id: "tx-1" })).json()).toEqual({
     deleted: true,
     id: "tx-1",
   });
-  expect((await app("transaction/delete", { id: "tx-1" })).status).toBe(404);
+  expect(await marked("tx-1")).toMatchObject({ deletedBy: "owner", deletedConsentId: null });
+  expect(await (await app("transaction/delete", { id: "tx-1" })).json()).toEqual({
+    deleted: true,
+    id: "tx-1",
+  });
 
   const home = (await (await app(path + check)).json()) as {
     data: { spentMinor: number; transactions: { _id: string }[] };
@@ -1509,4 +1608,33 @@ test("the web route deletes only the signed-in Owner's Transaction, and Home, th
   };
   expect(payee.transactions.map(({ _id }) => _id)).toEqual(["tx-2"]);
   expect(payee.count).toBe(1);
+});
+
+test("Home's own check reads a deleted Transaction as gone, so it repairs nothing", async () => {
+  const bearer = await enable();
+  const now = Date.now();
+  await tool("delete_transaction", { id: "tx-1" }, bearer);
+  await db
+    .prepare("UPDATE ownerHomeState SET checkedAt = ? WHERE userId <> 'alice'")
+    .bind(now)
+    .run();
+  await db
+    .prepare(
+      "UPDATE ownerHomeState SET checkedAt = 0, checkedDay = '2026-09-02' WHERE userId = 'alice'",
+    )
+    .run();
+  const counts = () =>
+    db
+      .prepare(
+        "SELECT COALESCE(SUM(checks), 0) AS checks, COALESCE(SUM(repairs), 0) AS repairs FROM homeChecks",
+      )
+      .first<{ checks: number; repairs: number }>();
+  const before = await counts();
+
+  await checkHome(db, now);
+
+  const after = await counts();
+  expect(after!.checks).toBe(before!.checks + 1);
+  expect(after!.repairs).toBe(before!.repairs);
+  expect((await dayRows()).results.map(({ date }) => date)).toEqual(["2026-09-02", "2026-09-03"]);
 });

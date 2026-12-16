@@ -475,36 +475,86 @@ test("a draft stored before occurredTime existed still reads and commits", async
   );
 });
 
-test("deleting a committed Transaction retires its source, so a commit retry cannot name the dead id", async () => {
+async function commitGrocery(counterparty: string) {
+  const alice = new Ingestion(db, "alice");
+  const created = await alice.createDraft({ ...grocery, counterparty }, { now });
+  const committed = await alice.commitDraft(created.draft.id, { now });
+  return { draft: created.draft.id, transactionId: committed.transactionId };
+}
+const dayTotal = () =>
+  db
+    .prepare(
+      "SELECT txCount FROM ownerDailySpending WHERE userId = 'alice' AND date = '2026-09-10'",
+    )
+    .first("txCount");
+
+test("deleting a committed Transaction retires its source, and a commit retry says the Transaction was deleted", async () => {
   const alice = new Ingestion(db, "alice");
   const ledger = new Ledger(db, "alice");
-  const created = await alice.createDraft({ ...grocery, counterparty: "Warung Delete" }, { now });
-  const committed = await alice.commitDraft(created.draft.id, { now });
-  const daily = () =>
-    db
-      .prepare(
-        "SELECT txCount FROM ownerDailySpending WHERE userId = 'alice' AND date = '2026-09-10'",
-      )
-      .first("txCount");
-  expect(await daily()).toBe(1);
+  const { draft, transactionId } = await commitGrocery("Warung Delete");
+  expect(await dayTotal()).toBe(1);
 
-  await ledger.deleteTransaction(committed.transactionId);
+  await ledger.deleteTransaction(transactionId);
 
-  expect(await daily()).toBeNull();
+  expect(await dayTotal()).toBeNull();
   expect(
-    await db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = 'alice'").first("n"),
+    await db
+      .prepare("SELECT COUNT(*) AS n FROM liveTransactions WHERE userId = 'alice'")
+      .first("n"),
   ).toBe(0);
   expect(
     await db
       .prepare(
         "SELECT status, transactionId FROM ingestionSources WHERE userId = 'alice' AND id = ?",
       )
-      .bind(created.draft.id)
+      .bind(draft)
       .first(),
   ).toEqual({ status: "rejected", transactionId: null });
-  await expect(alice.commitDraft(created.draft.id, { now })).rejects.toThrow(/rejected/i);
+  await expect(alice.commitDraft(draft, { now })).rejects.toThrow(/Transaction was deleted/);
   expect(await alice.listDrafts({ status: "committed", now })).toEqual([]);
+  expect(await dayTotal()).toBeNull();
+
+  const other = await alice.createDraft({ ...grocery, counterparty: "Warung Kept" }, { now });
+  await alice.rejectDraft(other.draft.id, { now });
+  await expect(alice.commitDraft(other.draft.id, { now })).rejects.toThrow(/already rejected/);
+});
+
+test("a deleted Transaction no longer makes the same payment a soft duplicate", async () => {
+  const alice = new Ingestion(db, "alice");
+  const { transactionId } = await commitGrocery("Warung Twice");
+  const twice = { ...grocery, counterparty: "Warung Twice" };
+  expect((await alice.createDraft(twice, { now })).duplicates).toHaveLength(1);
+
+  await new Ledger(db, "alice").deleteTransaction(transactionId);
+
+  const again = await alice.createDraft(twice, { now });
+  expect(again.duplicates).toEqual([]);
+  await expect(alice.commitDraft(again.draft.id, { now })).resolves.toMatchObject({
+    alreadyCommitted: false,
+  });
+  expect(await dayTotal()).toBe(1);
+});
+
+test("pruning the retired source removes the deleted row without touching the day total again", async () => {
+  const { transactionId } = await commitGrocery("Warung Prune");
+  await commitGrocery("Warung Stays");
+  await new Ledger(db, "alice").deleteTransaction(transactionId);
+  const revision = await db
+    .prepare("SELECT revision FROM ownerHomeState WHERE userId = 'alice'")
+    .first("revision");
+
+  await pruneStaleDrafts(db, Number.MAX_SAFE_INTEGER);
+
+  expect(await dayTotal()).toBe(1);
   expect(
-    await db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = 'alice'").first("n"),
+    await db
+      .prepare("SELECT revision FROM ownerHomeState WHERE userId = 'alice'")
+      .first("revision"),
+  ).toBe(revision);
+  expect(
+    await db
+      .prepare("SELECT COUNT(*) AS n FROM transactions WHERE _id = ?")
+      .bind(transactionId)
+      .first("n"),
   ).toBe(0);
 });
