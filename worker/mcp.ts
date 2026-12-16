@@ -259,7 +259,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
         );
         tool(
           "commit_draft",
-          "Commit a confirmed Transaction draft into the ledger. Idempotent on retry with the same draft id. Pass allowDuplicate:true only after the Owner confirms a duplicate warning. Optional groupId assigns an ungrouped Payee (My accounts forbidden).",
+          "Commit a confirmed Transaction draft into the ledger. Idempotent on retry with the same draft id. Pass allowDuplicate:true only after the Owner confirms a duplicate warning. Omit groupId to save the draft's suggested Group for an ungrouped Payee; pass a groupId to choose another (My accounts forbidden) or null to save no Group.",
           commitDraftInput,
           async (input) => {
             const parsed = commitDraftInput.parse(input);

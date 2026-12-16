@@ -73,6 +73,26 @@ function toDraftView(row: SourceRow): DraftView {
   };
 }
 
+function requireCurrentGrant(
+  row: SourceRow,
+  grant: { consentId: string; generation: number } | null,
+) {
+  if (
+    grant &&
+    row.consentId !== null &&
+    (row.consentId !== grant.consentId || row.grantGeneration !== grant.generation)
+  )
+    throw new HttpError(403, "This draft belongs to an older AI grant.");
+}
+
+// Committed rows stay: transactions cascade-delete with their source.
+export async function pruneStaleDrafts(db: D1Database, now: number) {
+  await db
+    .prepare("DELETE FROM ingestionSources WHERE status IN ('draft', 'rejected') AND expiresAt < ?")
+    .bind(now)
+    .run();
+}
+
 export class Ingestion {
   private readonly changes: GroupChanges;
 
@@ -132,7 +152,7 @@ export class Ingestion {
 
   async createDraft(
     rawInput: DraftInput,
-    options: { caller?: McpOwner; r2Key?: string | null; id?: string; now?: number } = {},
+    options: { caller?: McpOwner; id?: string; now?: number } = {},
   ): Promise<{ draft: DraftView; duplicates: DuplicateCandidate[] }> {
     const input = draftInput.parse(rawInput);
     const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
@@ -178,7 +198,7 @@ export class Ingestion {
       .prepare(
         `INSERT INTO ingestionSources
          (userId, id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt)
-         VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, NULL, ?, ?, ?)`,
+         VALUES (?, ?, ?, 'draft', ?, ?, NULL, ?, NULL, ?, ?, ?)`,
       )
       .bind(
         this.userId,
@@ -186,7 +206,6 @@ export class Ingestion {
         input.kind,
         grant?.consentId ?? null,
         grant?.generation ?? null,
-        options.r2Key ?? null,
         JSON.stringify(payload),
         now,
         now,
@@ -199,17 +218,20 @@ export class Ingestion {
     return { draft: toDraftView(row), duplicates };
   }
 
-  async listDrafts(options: { status?: DraftStatus; limit?: number } = {}): Promise<DraftView[]> {
+  async listDrafts(
+    options: { status?: DraftStatus; limit?: number; now?: number } = {},
+  ): Promise<DraftView[]> {
     const status = options.status ?? "draft";
+    const now = options.now ?? Date.now();
     const limit = Math.min(Math.max(options.limit ?? 20, 1), 50);
     const { results } = await this.db
       .prepare(
         `SELECT id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt
          FROM ingestionSources
-         WHERE userId = ? AND status = ?
+         WHERE userId = ? AND status = ? AND (status <> 'draft' OR expiresAt > ?)
          ORDER BY createdAt DESC, id DESC LIMIT ?`,
       )
-      .bind(this.userId, status, limit)
+      .bind(this.userId, status, now, limit)
       .all<SourceRow>();
     return results.map(toDraftView);
   }
@@ -227,12 +249,7 @@ export class Ingestion {
     const row = await this.readRow(input.id);
     if (row.status !== "draft") throw new HttpError(409, `This draft is already ${row.status}.`);
     if (row.expiresAt <= now) throw new HttpError(409, "This draft expired. Create a new one.");
-    if (
-      grant &&
-      row.consentId !== null &&
-      (row.consentId !== grant.consentId || row.grantGeneration !== grant.generation)
-    )
-      throw new HttpError(403, "This draft belongs to an older AI grant.");
+    requireCurrentGrant(row, grant);
 
     const current = storedDraftPayload.parse(JSON.parse(row.extraction));
     const nextDate = input.occurredDate ?? current.occurredDate;
@@ -311,12 +328,7 @@ export class Ingestion {
     }
     if (row.status === "rejected") throw new HttpError(409, "This draft was already rejected.");
     if (row.expiresAt <= now) throw new HttpError(409, "This draft expired. Create a new one.");
-    if (
-      grant &&
-      row.consentId !== null &&
-      (row.consentId !== grant.consentId || row.grantGeneration !== grant.generation)
-    )
-      throw new HttpError(403, "This draft belongs to an older AI grant.");
+    requireCurrentGrant(row, grant);
 
     const payload = storedDraftPayload.parse(JSON.parse(row.extraction));
     const duplicates = await this.checkDuplicates(payload);
@@ -370,7 +382,9 @@ export class Ingestion {
         ),
     ];
 
-    const assignGroup = options.groupId ?? null;
+    // Omitted groupId saves the draft's suggestion; an explicit null assigns nothing.
+    const requested = options.groupId === undefined ? payload.suggestedGroupId : options.groupId;
+    const assignGroup = options.caller && requested === "own" ? null : requested;
     const existingPayee =
       assignGroup !== null
         ? await this.db
@@ -452,12 +466,13 @@ export class Ingestion {
     id: string,
     options: { caller?: McpOwner; now?: number } = {},
   ): Promise<DraftView> {
-    if (options.caller) await this.requireWriteGrant(options.caller);
+    const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
     const now = options.now ?? Date.now();
     const row = await this.readRow(id);
     if (row.status === "rejected") return toDraftView(row);
     if (row.status === "committed")
       throw new HttpError(409, "Committed drafts cannot be rejected.");
+    requireCurrentGrant(row, grant);
     await this.db
       .prepare(
         "UPDATE ingestionSources SET status = 'rejected', updatedAt = ? WHERE userId = ? AND id = ? AND status = 'draft'",
