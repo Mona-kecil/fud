@@ -382,7 +382,7 @@ test("a date older than 7 days or after today carries a warning and needs confir
     today: "2026-09-10",
     daysFromToday: -784,
     message:
-      "⚠️ Tanggal di struk 18 Juli 2024, bukan hari ini (10 September 2026). Simpan di tanggal itu, atau pakai tanggal hari ini?",
+      "⚠️ Tanggal transaksi ini 18 Juli 2024, bukan hari ini (10 September 2026). Simpan di tanggal itu, atau pakai tanggal hari ini?",
   });
 
   await expect(alice.commitDraft(old.draft.id, { now: received, caller })).rejects.toMatchObject({

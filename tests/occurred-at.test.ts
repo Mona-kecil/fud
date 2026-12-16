@@ -137,7 +137,7 @@ test("dateWarning message is Indonesian and ready to forward", () => {
     today: "2026-12-16",
     daysFromToday: -881,
     message:
-      "⚠️ Tanggal di struk 18 Juli 2024, bukan hari ini (16 Desember 2026). Simpan di tanggal itu, atau pakai tanggal hari ini?",
+      "⚠️ Tanggal transaksi ini 18 Juli 2024, bukan hari ini (16 Desember 2026). Simpan di tanggal itu, atau pakai tanggal hari ini?",
   });
 });
 

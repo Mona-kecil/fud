@@ -1240,7 +1240,7 @@ test("an old receipt keeps its printed time, warns, and saves only after the Own
   });
   expect(receipt.dateWarning).toMatchObject({ occurredDate: "2024-07-18" });
   expect(receipt.dateWarning?.message).toMatch(
-    /^⚠️ Tanggal di struk 18 Juli 2024, bukan hari ini \(\d{1,2} \w+ \d{4}\)\. Simpan di tanggal itu, atau pakai tanggal hari ini\?$/,
+    /^⚠️ Tanggal transaksi ini 18 Juli 2024, bukan hari ini \(\d{1,2} \w+ \d{4}\)\. Simpan di tanggal itu, atau pakai tanggal hari ini\?$/,
   );
 
   const refused = await tool("commit_draft", { id: receipt.draft.id }, bearer);

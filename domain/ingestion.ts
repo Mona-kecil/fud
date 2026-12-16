@@ -182,7 +182,7 @@ export function dateWarning(occurredAt: number, now: number): DateWarning | null
     occurredDate,
     today,
     daysFromToday,
-    message: `⚠️ Tanggal di struk ${formatDateRange(occurredDate, occurredDate)}, bukan hari ini (${formatDateRange(today, today)}). Simpan di tanggal itu, atau pakai tanggal hari ini?`,
+    message: `⚠️ Tanggal transaksi ini ${formatDateRange(occurredDate, occurredDate)}, bukan hari ini (${formatDateRange(today, today)}). Simpan di tanggal itu, atau pakai tanggal hari ini?`,
   };
 }
 
