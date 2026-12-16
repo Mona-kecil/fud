@@ -9,6 +9,8 @@ export type Env = {
   JOBS: Queue<Job>;
   AI?: Ai;
   MEDIA?: R2Bucket;
+  REPORTS?: R2Bucket;
+  REPORT_LINK_SECRET?: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   WORKOS_CLIENT_ID: string;

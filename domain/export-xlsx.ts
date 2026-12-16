@@ -1,5 +1,5 @@
 import { zipSync } from "fflate";
-import { rowStatus, type PeriodReport } from "./export";
+import { csvHeader, directionLabel, periodNames, rowStatus, type PeriodReport } from "./export";
 
 type Cell = string | number | null;
 type Style = "header" | "amount" | undefined;
@@ -59,38 +59,41 @@ const money = (minor: number) => minor / 100;
 function summarySheet(report: PeriodReport): Sheet {
   const { idr } = report;
   const rows: Sheet["rows"] = [
-    header(["Fud spending report", report.label]),
-    { cells: ["Period", report.period] },
-    { cells: ["From", report.from] },
-    { cells: ["Through", report.through] },
-    { cells: ["Time zone", report.timeZone] },
-    { cells: ["IDR transactions", idr.count] },
-    { cells: ["Spent (IDR)", money(idr.spentMinor)], styles: [undefined, "amount"] },
-    { cells: ["Payments (IDR)", money(idr.paymentsMinor)], styles: [undefined, "amount"] },
-    { cells: ["Refunds (IDR)", money(idr.refundsMinor)], styles: [undefined, "amount"] },
+    header(["Laporan pengeluaran Fud", report.label]),
+    { cells: ["Periode", periodNames[report.period]] },
+    { cells: ["Dari", report.from] },
+    { cells: ["Sampai", report.through] },
+    { cells: ["Zona waktu", report.timeZone] },
+    { cells: ["Transaksi Rupiah", idr.count] },
+    { cells: ["Pengeluaran (Rp)", money(idr.spentMinor)], styles: [undefined, "amount"] },
+    { cells: ["Pembayaran (Rp)", money(idr.paymentsMinor)], styles: [undefined, "amount"] },
+    { cells: ["Refund (Rp)", money(idr.refundsMinor)], styles: [undefined, "amount"] },
   ];
   if (idr.usualSpentMinor !== null)
     rows.push({
-      cells: ["Usual by now (IDR)", money(idr.usualSpentMinor)],
+      cells: ["Biasanya sampai tanggal ini (Rp)", money(idr.usualSpentMinor)],
       styles: [undefined, "amount"],
     });
   if (report.otherCurrencies.length > 0) {
-    rows.push({ cells: [] }, header(["Other currencies (excluded from IDR)", "Net", "Count"]));
+    rows.push(
+      { cells: [] },
+      header(["Mata uang lain (tidak termasuk total Rupiah)", "Selisih bersih", "Transaksi"]),
+    );
     for (const entry of report.otherCurrencies)
       rows.push({
         cells: [entry.currency, money(entry.netMinor), entry.count],
         styles: [undefined, "amount"],
       });
   }
-  return { name: "Summary", widths: [36, 28, 10], rows };
+  return { name: "Ringkasan", widths: [40, 30, 12], rows };
 }
 
 function groupsSheet(report: PeriodReport): Sheet {
   return {
-    name: "Groups",
+    name: "Grup",
     widths: [28, 18, 14],
     rows: [
-      header(["Group", "Amount (IDR)", "Transactions"]),
+      header(["Grup", "Jumlah (Rp)", "Transaksi"]),
       ...report.groups.map((group) => ({
         cells: [group.label, money(group.amountMinor), group.count],
         styles: [undefined, "amount"] as Style[],
@@ -101,25 +104,16 @@ function groupsSheet(report: PeriodReport): Sheet {
 
 function transactionsSheet(report: PeriodReport): Sheet {
   return {
-    name: "Transactions",
-    widths: [13, 34, 22, 11, 16, 10, 15, 16],
+    name: "Transaksi",
+    widths: [13, 34, 22, 11, 16, 10, 16, 16],
     rows: [
-      header([
-        "Date (WIB)",
-        "Payee",
-        "Group",
-        "Direction",
-        "Amount",
-        "Currency",
-        "Status",
-        "Source",
-      ]),
+      header([...csvHeader]),
       ...report.transactions.map((row) => ({
         cells: [
           row.localDate,
           row.counterparty,
           row.groupLabel,
-          row.direction,
+          directionLabel(row),
           money(row.amountMinor),
           row.currency,
           rowStatus(row),

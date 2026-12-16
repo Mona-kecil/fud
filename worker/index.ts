@@ -39,6 +39,7 @@ import { homeResponse } from "./home-response";
 import { Ingestion } from "./ingestion";
 import { Ledger } from "./ledger";
 import { mcp } from "./mcp";
+import { downloadReport } from "./reports";
 import { ingestMediaUpload } from "./media-ingest";
 import { deliverAlert, resumeAlerts } from "./push";
 import { policySettings, restorePolicy } from "./spending-policy";
@@ -330,10 +331,10 @@ async function route(request: Request, env: Env, headers: Record<string, string>
 const worker = {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const path = new URL(request.url).pathname;
+    if (path.startsWith("/reports/")) return downloadReport(request, env);
     if (
       path === "/mcp" ||
       path === "/mcp/media" ||
-      path === "/mcp/export" ||
       path === "/.well-known/oauth-protected-resource" ||
       path === "/.well-known/oauth-protected-resource/mcp"
     )

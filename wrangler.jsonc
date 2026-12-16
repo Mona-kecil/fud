@@ -5,7 +5,6 @@
   "compatibility_date": "2026-07-30",
   "compatibility_flags": ["nodejs_compat"],
   "ai": { "binding": "AI" },
-  "rules": [{ "type": "Data", "globs": ["**/*.ttf"], "fallthrough": true }],
   "d1_databases": [
     {
       "binding": "DB",
@@ -14,6 +13,7 @@
       "migrations_dir": "migrations",
     },
   ],
+  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "fud-reports-dev" }],
   "queues": {
     "producers": [{ "binding": "JOBS", "queue": "fud-jobs" }],
     "consumers": [
@@ -57,6 +57,7 @@
         },
       ],
       "ai": { "binding": "AI" },
+      "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "fud-reports-staging" }],
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "fud-jobs-staging" }],
         "consumers": [
@@ -89,6 +90,7 @@
         },
       ],
       "ai": { "binding": "AI" },
+      "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "fud-reports" }],
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "fud-jobs" }],
         "consumers": [

@@ -1,7 +1,11 @@
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import { formatCurrencyFull, rowStatus, type PeriodReport } from "../domain/export";
-import { fonts } from "./export-fonts";
+import { periodNames, rowStatus, type PeriodReport } from "../domain/export";
+import { formatCurrency, formatDay } from "../domain/reportText";
+import boldBase64 from "./fonts/inter-bold";
+import regularBase64 from "./fonts/inter-regular";
+
+const decode = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
 const PAGE = { width: 595.28, height: 841.89 };
 const MARGIN = 40;
@@ -14,27 +18,27 @@ const STRIPE = rgb(0.969, 0.957, 0.933);
 
 type Column = { title: string; x: number; width: number; align?: "right" };
 const transactionColumns: Column[] = [
-  { title: "Date", x: MARGIN, width: 58 },
-  { title: "Payee", x: MARGIN + 64, width: 176 },
-  { title: "Group", x: MARGIN + 246, width: 96 },
-  { title: "Status", x: MARGIN + 348, width: 62 },
-  { title: "Amount", x: RIGHT - 100, width: 100, align: "right" },
+  { title: "Tanggal", x: MARGIN, width: 58 },
+  { title: "Penerima", x: MARGIN + 64, width: 170 },
+  { title: "Grup", x: MARGIN + 240, width: 100 },
+  { title: "Status", x: MARGIN + 346, width: 66 },
+  { title: "Jumlah", x: RIGHT - 100, width: 100, align: "right" },
 ];
 const groupColumns: Column[] = [
-  { title: "Group", x: MARGIN, width: 260 },
-  { title: "Transactions", x: MARGIN + 270, width: 90, align: "right" },
-  { title: "Amount", x: RIGHT - 120, width: 120, align: "right" },
+  { title: "Grup", x: MARGIN, width: 260 },
+  { title: "Transaksi", x: MARGIN + 270, width: 90, align: "right" },
+  { title: "Jumlah", x: RIGHT - 120, width: 120, align: "right" },
 ];
 
 export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
-  doc.setTitle(`Fud ${report.label}`);
+  doc.setTitle(`Laporan Fud, ${report.label}`);
   doc.setProducer("Fud");
   doc.setCreator("Fud");
   const [regular, bold] = await Promise.all([
-    doc.embedFont(fonts.regular, { subset: true }),
-    doc.embedFont(fonts.bold, { subset: true }),
+    doc.embedFont(decode(regularBase64), { subset: true }),
+    doc.embedFont(decode(boldBase64), { subset: true }),
   ]);
   const supported = new Map([
     [regular, new Set(regular.getCharacterSet())],
@@ -134,24 +138,29 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
   }
 
   const { idr } = report;
-  text("FUD SPENDING REPORT", MARGIN, y, 9, { font: bold, color: MUTED });
+  text(`LAPORAN ${periodNames[report.period].toUpperCase()} · FUD`, MARGIN, y, 9, {
+    font: bold,
+    color: MUTED,
+  });
   y -= 22;
-  text(report.label, MARGIN, y, 16, { font: bold });
+  text(report.label, MARGIN, y, 13, { font: bold, width: RIGHT - MARGIN });
   y -= 40;
-  text(formatCurrencyFull(idr.spentMinor, "IDR"), MARGIN, y, 30, { font: bold });
+  text(formatCurrency(idr.spentMinor, "IDR"), MARGIN, y, 30, { font: bold });
   y -= 18;
-  text(`${idr.count} IDR transactions · ${report.timeZone}`, MARGIN, y, 9.5, { color: MUTED });
+  text(`Pengeluaran · ${idr.count} transaksi Rupiah · ${report.timeZone}`, MARGIN, y, 9.5, {
+    color: MUTED,
+  });
   y -= 24;
 
   const stats = [
-    ["Payments", formatCurrencyFull(idr.paymentsMinor, "IDR")],
-    ["Refunds", formatCurrencyFull(idr.refundsMinor, "IDR")],
+    ["Pembayaran", formatCurrency(idr.paymentsMinor, "IDR")],
+    ["Refund", formatCurrency(idr.refundsMinor, "IDR")],
     ...(idr.usualSpentMinor !== null
-      ? [["Usual by now", formatCurrencyFull(idr.usualSpentMinor, "IDR")]]
+      ? [["Biasanya sampai tanggal ini", formatCurrency(idr.usualSpentMinor, "IDR")]]
       : []),
     ...report.otherCurrencies.map((entry) => [
-      `${entry.currency} (excluded)`,
-      formatCurrencyFull(entry.netMinor, entry.currency),
+      `${entry.currency} (di luar total)`,
+      formatCurrency(entry.netMinor, entry.currency),
     ]),
   ];
   const statWidth = (RIGHT - MARGIN) / Math.min(stats.length, 4);
@@ -173,33 +182,33 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
 
   if (report.groups.length > 0) {
     room(ROW * 3);
-    text("Groups", MARGIN, y, 12, { font: bold });
+    text("Grup", MARGIN, y, 12, { font: bold });
     y -= 20;
     table(
       groupColumns,
       report.groups.map((group) => [
         group.label,
         String(group.count),
-        formatCurrencyFull(group.amountMinor, "IDR"),
+        formatCurrency(group.amountMinor, "IDR"),
       ]),
     );
     y -= 14;
   }
 
   room(ROW * 4);
-  text("Transactions", MARGIN, y, 12, { font: bold });
+  text(`Daftar transaksi (${report.transactions.length})`, MARGIN, y, 12, { font: bold });
   y -= 20;
   if (report.transactions.length === 0) {
-    text("No transactions in this period.", MARGIN, y, 9.5, { color: MUTED });
+    text("Tidak ada transaksi.", MARGIN, y, 9.5, { color: MUTED });
   } else {
     table(
       transactionColumns,
       report.transactions.map((row) => [
-        row.localDate,
+        formatDay(row.localDate),
         row.counterparty,
         row.groupLabel,
         rowStatus(row),
-        `${row.direction === "credit" ? "+" : ""}${formatCurrencyFull(row.amountMinor, row.currency)}`,
+        `${row.direction === "credit" ? "+" : ""}${formatCurrency(row.amountMinor, row.currency)}`,
       ]),
     );
   }
@@ -208,10 +217,16 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
   pages.forEach((target, i) => {
     page = target;
     const base = MARGIN - 8;
-    text("Fud · Excludes My accounts, incoming money and non-IDR currencies", MARGIN, base, 7.5, {
-      color: MUTED,
-    });
-    text(`Page ${i + 1} of ${pages.length}`, RIGHT, base, 7.5, { color: MUTED, right: true });
+    text(
+      "Fud · Tidak termasuk rekening sendiri, uang masuk, dan mata uang lain",
+      MARGIN,
+      base,
+      7.5,
+      {
+        color: MUTED,
+      },
+    );
+    text(`Halaman ${i + 1} dari ${pages.length}`, RIGHT, base, 7.5, { color: MUTED, right: true });
   });
 
   return doc.save();

@@ -1,8 +1,16 @@
 import { z } from "zod";
-import { groups, type GroupId } from "./groups";
+import type { GroupId } from "./groups";
 import type { Transaction } from "./model";
 import { compact } from "./money";
 import { payeeKey } from "./payee";
+import {
+  formatCurrency,
+  formatDateRange,
+  formatDay,
+  formatRupiah,
+  groupLabels,
+  ungroupedLabel,
+} from "./reportText";
 import { defaultPolicy, type SpendingPolicy } from "./spendingPolicy";
 import {
   countsInSpent,
@@ -15,15 +23,16 @@ import {
 } from "./spendingRules";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const groupLabels = new Map<GroupId, string>(groups.map(({ id, label }) => [id, label]));
 
 const exportPeriods = ["weekly", "biweekly", "monthly"] as const;
 export const exportPeriod = z.enum(exportPeriods);
 export type ExportPeriod = z.infer<typeof exportPeriod>;
 
-const exportFormats = ["whatsapp", "csv", "json", "svg", "png", "xlsx", "pdf"] as const;
+const exportFormats = ["whatsapp", "csv", "json", "svg"] as const;
 export const exportFormat = z.enum(exportFormats);
-export type ExportFormat = z.infer<typeof exportFormat>;
+
+export const reportFormat = z.enum(["pdf", "xlsx", "csv", "json"]);
+export type ReportFormat = z.infer<typeof reportFormat>;
 
 export type PeriodWindow = {
   period: ExportPeriod;
@@ -32,6 +41,7 @@ export type PeriodWindow = {
   fromMs: number;
   beforeMs: number;
   label: string;
+  partial: boolean;
 };
 
 type ExportTransactionRow = {
@@ -54,6 +64,7 @@ export type PeriodReport = {
   from: string;
   through: string;
   label: string;
+  partial: boolean;
   timeZone: "Asia/Jakarta";
   amountUnit: "hundredths";
   idr: {
@@ -75,41 +86,76 @@ function shiftDays(isoDate: string, days: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-export function periodWindow(period: ExportPeriod, anchorDate: string): PeriodWindow {
+export const periodNames: Record<ExportPeriod, string> = {
+  weekly: "Mingguan",
+  biweekly: "Dua mingguan",
+  monthly: "Bulanan",
+};
+
+export function reportFilename(
+  report: Pick<PeriodReport, "period" | "from" | "through" | "partial">,
+  extension: string,
+): string {
+  const slug = periodNames[report.period].toLowerCase().replaceAll(" ", "-");
+  const until = report.partial ? `-sampai-${report.through}` : "";
+  return `fud-laporan-${slug}-${report.from}${until}.${extension}`;
+}
+
+function weekStart(isoDate: string): string {
+  const weekday = new Date(`${isoDate}T00:00:00Z`).getUTCDay();
+  return shiftDays(isoDate, -((weekday + 6) % 7));
+}
+
+function monthLastDay(month: string): string {
+  const next = new Date(`${month}-01T00:00:00Z`);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  return new Date(next.getTime() - DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * Calendar-aligned Jakarta periods. `anchorDate` is any date inside the period.
+ * Weeks run Monday to Sunday. A period that contains `today` stops at `today`.
+ */
+export function periodWindow(
+  period: ExportPeriod,
+  anchorDate: string,
+  today: string,
+): PeriodWindow {
   validateToday(anchorDate);
-  const beforeDate = shiftDays(anchorDate, 1);
-  const beforeMs = Date.parse(`${beforeDate}T00:00:00+07:00`);
-  if (period === "weekly") {
-    const from = shiftDays(anchorDate, -6);
-    return {
-      period,
-      from,
-      through: anchorDate,
-      fromMs: Date.parse(`${from}T00:00:00+07:00`),
-      beforeMs,
-      label: `Weekly (${from} to ${anchorDate})`,
-    };
+  validateToday(today);
+  if (anchorDate > today) throw new RangeError("Choose a date that is not in the future.");
+
+  let from: string;
+  let end: string;
+  if (period === "monthly") {
+    from = `${anchorDate.slice(0, 7)}-01`;
+    end = monthLastDay(anchorDate.slice(0, 7));
+  } else {
+    const monday = weekStart(anchorDate);
+    from = period === "weekly" ? monday : shiftDays(monday, -7);
+    end = shiftDays(monday, 6);
   }
-  if (period === "biweekly") {
-    const from = shiftDays(anchorDate, -13);
-    return {
-      period,
-      from,
-      through: anchorDate,
-      fromMs: Date.parse(`${from}T00:00:00+07:00`),
-      beforeMs,
-      label: `Bi-weekly (${from} to ${anchorDate})`,
-    };
-  }
-  const month = anchorDate.slice(0, 7);
-  const from = `${month}-01`;
+  const partial = end > today;
+  const through = partial ? today : end;
+
+  const range = formatDateRange(from, through);
+  const partialNames: Record<ExportPeriod, string> = {
+    weekly: "Minggu ini",
+    biweekly: "Dua minggu terakhir",
+    monthly: "Bulan ini",
+  };
+  const label = partial
+    ? `${partialNames[period]} (sampai hari ini), ${range}`
+    : `${periodNames[period]}, ${range}`;
+
   return {
     period,
     from,
-    through: anchorDate,
-    fromMs: monthStart(month),
-    beforeMs,
-    label: `Monthly (${from} to ${anchorDate})`,
+    through,
+    fromMs: Date.parse(`${from}T00:00:00+07:00`),
+    beforeMs: Date.parse(`${shiftDays(through, 1)}T00:00:00+07:00`),
+    label,
+    partial,
   };
 }
 
@@ -124,10 +170,11 @@ export function buildPeriodReport(
   options: {
     period: ExportPeriod;
     anchorDate: string;
+    today: string;
     rules?: SpendingPolicy;
   },
 ): PeriodReport {
-  const window = periodWindow(options.period, options.anchorDate);
+  const window = periodWindow(options.period, options.anchorDate, options.today);
   const rules = options.rules ?? defaultPolicy;
 
   let usualSpentMinor: number | null = null;
@@ -135,8 +182,8 @@ export function buildPeriodReport(
     const monthSummary = summarizeMonth(
       [...allTransactions],
       payees,
-      options.anchorDate.slice(0, 7),
-      Number(options.anchorDate.slice(8, 10)),
+      window.through.slice(0, 7),
+      Number(window.through.slice(8, 10)),
     );
     usualSpentMinor = monthSummary.usualSpentMinor;
   }
@@ -159,7 +206,7 @@ export function buildPeriodReport(
   for (const tx of inWindow) {
     const key = payeeKey(tx.counterparty);
     const groupId = payees.get(key) ?? null;
-    const label = groupId === null ? "Not grouped" : (groupLabels.get(groupId) ?? groupId);
+    const label = groupId === null ? ungroupedLabel : groupLabels[groupId];
     const incoming = tx.incoming === true;
     const counted = countsInSpent({ currency: tx.currency, group: groupId, incoming });
     const signed = tx.direction === "debit" ? tx.amountMinor : -tx.amountMinor;
@@ -211,6 +258,7 @@ export function buildPeriodReport(
     from: window.from,
     through: window.through,
     label: window.label,
+    partial: window.partial,
     timeZone: "Asia/Jakarta",
     amountUnit: "hundredths",
     idr: {
@@ -227,57 +275,66 @@ export function buildPeriodReport(
   };
 }
 
-function formatIdrFull(minor: number): string {
-  const sign = minor < 0 ? "-" : "";
-  const rupiah = Math.round(Math.abs(minor) / 100);
-  return `${sign}Rp ${rupiah.toLocaleString("id-ID")}`;
+function paceLine(report: PeriodReport): string | null {
+  const gap = signGap(report.idr.spentMinor, report.idr.usualSpentMinor);
+  if (report.idr.usualSpentMinor === null || gap === null) return null;
+  const status =
+    report.idr.sign === "far"
+      ? "Jauh di atas"
+      : report.idr.sign === "above"
+        ? "Di atas"
+        : `${formatRupiah(Math.abs(gap))} ${gap >= 0 ? "di atas" : "di bawah"}`;
+  return `• Dibanding biasanya: ${status} (biasanya ${formatRupiah(report.idr.usualSpentMinor)})`;
 }
 
-export function formatCurrencyFull(minor: number, currency: string): string {
-  if (currency === "IDR") return formatIdrFull(minor);
-  const sign = minor < 0 ? "-" : "";
-  return `${sign}${currency} ${(Math.abs(minor) / 100).toFixed(2)}`;
-}
-
-export function formatWhatsAppReport(report: PeriodReport): string {
+/** WhatsApp text. With `transactionRows`, the transaction list follows the summary. */
+export function formatWhatsAppReport(
+  report: PeriodReport,
+  options: { transactionRows?: number } = {},
+): string {
   const lines: string[] = [
     `*Fud · ${report.label}*`,
-    `Spent: *${formatIdrFull(report.idr.spentMinor)}* (${report.idr.count} IDR transactions)`,
+    `Pengeluaran: *${formatRupiah(report.idr.spentMinor)}* (${report.idr.count} transaksi Rupiah)`,
   ];
   if (report.idr.refundsMinor > 0) {
     lines.push(
-      `• Payments: ${formatIdrFull(report.idr.paymentsMinor)} · Refunds: ${formatIdrFull(report.idr.refundsMinor)}`,
+      `• Pembayaran: ${formatRupiah(report.idr.paymentsMinor)} · Refund: ${formatRupiah(report.idr.refundsMinor)}`,
     );
   }
-
-  const gap = signGap(report.idr.spentMinor, report.idr.usualSpentMinor);
-  if (report.idr.usualSpentMinor !== null && gap !== null) {
-    const direction = gap >= 0 ? "above" : "below";
-    const status =
-      report.idr.sign === "far"
-        ? "Far above usual"
-        : report.idr.sign === "above"
-          ? "Above usual"
-          : `${formatIdrFull(Math.abs(gap))} ${direction} usual`;
-    lines.push(`• Pace: ${status} (usual ${formatIdrFull(report.idr.usualSpentMinor)})`);
-  }
+  const pace = paceLine(report);
+  if (pace) lines.push(pace);
 
   if (report.groups.length > 0) {
-    lines.push("", "*Top groups*");
+    lines.push("", "*Grup teratas*");
     for (const group of report.groups.slice(0, 6)) {
       const share =
         report.idr.spentMinor > 0
           ? ` (${Math.round((group.amountMinor / report.idr.spentMinor) * 100)}%)`
           : "";
-      lines.push(`• ${group.label}: ${formatIdrFull(group.amountMinor)}${share}`);
+      lines.push(`• ${group.label}: ${formatRupiah(group.amountMinor)}${share}`);
     }
   }
 
   if (report.otherCurrencies.length > 0) {
-    lines.push("", "*Other currencies (excluded from IDR Spent)*");
+    lines.push("", "*Mata uang lain (tidak termasuk total Rupiah)*");
     for (const entry of report.otherCurrencies) {
-      lines.push(`• ${formatCurrencyFull(entry.netMinor, entry.currency)} (${entry.count})`);
+      lines.push(`• ${formatCurrency(entry.netMinor, entry.currency)} (${entry.count})`);
     }
+  }
+
+  if (options.transactionRows !== undefined) {
+    const { transactions } = report;
+    lines.push("", `*Daftar transaksi (${transactions.length})*`);
+    if (transactions.length === 0) lines.push("Tidak ada transaksi.");
+    for (const row of transactions.slice(0, options.transactionRows)) {
+      const sign = row.direction === "credit" ? "+" : "";
+      const note = row.countsInSpent ? "" : ` (${rowStatus(row)})`;
+      lines.push(
+        `${formatDay(row.localDate, false)} · ${row.counterparty} · ${row.groupLabel} · ${sign}${formatCurrency(row.amountMinor, row.currency)}${note}`,
+      );
+    }
+    if (transactions.length > options.transactionRows)
+      lines.push(`+${transactions.length - options.transactionRows} transaksi lainnya di file`);
   }
 
   return lines.join("\n");
@@ -290,35 +347,38 @@ function escapeCsvCell(value: string, neutralizeFormula = false): string {
 }
 
 export function rowStatus(row: PeriodReport["transactions"][number]): string {
-  if (row.countsInSpent) return "Counted";
-  if (row.incoming) return "Incoming";
-  return row.groupId === "own" ? "My accounts" : "Other currency";
+  if (row.countsInSpent) return "Dihitung";
+  if (row.incoming) return "Uang masuk";
+  return row.groupId === "own" ? groupLabels.own : "Mata uang lain";
+}
+
+export const csvHeader = [
+  "Tanggal (WIB)",
+  "Penerima",
+  "Grup",
+  "Arah",
+  "Jumlah",
+  "Mata uang",
+  "Status",
+  "Sumber",
+] as const;
+
+export function directionLabel(row: PeriodReport["transactions"][number]): string {
+  return row.direction === "debit" ? "Keluar" : "Masuk";
 }
 
 export function formatCsvReport(report: PeriodReport): string {
-  const header = [
-    "Date (WIB)",
-    "Payee",
-    "Group",
-    "Direction",
-    "Amount",
-    "Currency",
-    "Status",
-    "Source",
-  ];
-  const lines = [header.join(",")];
+  const lines = [csvHeader.join(",")];
   for (const row of report.transactions) {
-    const status = rowStatus(row);
-    const amount = (row.amountMinor / 100).toFixed(2);
     lines.push(
       [
         escapeCsvCell(row.localDate),
         escapeCsvCell(row.counterparty, true),
         escapeCsvCell(row.groupLabel, true),
-        escapeCsvCell(row.direction),
-        escapeCsvCell(amount),
+        escapeCsvCell(directionLabel(row)),
+        escapeCsvCell((row.amountMinor / 100).toFixed(2)),
         escapeCsvCell(row.currency),
-        escapeCsvCell(status),
+        escapeCsvCell(rowStatus(row)),
         escapeCsvCell(row.source, true),
       ].join(","),
     );
@@ -366,11 +426,11 @@ export function formatSvgCard(report: PeriodReport): string {
     `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">`,
     `<rect width="1080" height="1350" fill="#f7f4ee" />`,
     `<rect x="44" y="44" width="992" height="1262" rx="36" fill="#fffdf9" stroke="#e4ddd2" stroke-width="2" />`,
-    `<g font-family="Inter, system-ui, sans-serif">`,
+    `<g font-family="system-ui, -apple-system, sans-serif">`,
     `<text x="80" y="132" font-size="28" font-weight="600" letter-spacing="2" fill="#6f6a61">FUD SPENDING REPORT</text>`,
     `<text x="80" y="180" font-size="34" font-weight="600" fill="#1f1d1a">${escapeXml(report.label)}</text>`,
     `<text x="80" y="295" font-size="84" font-weight="700" fill="#1f1d1a">${escapeXml(compact(report.idr.spentMinor))}</text>`,
-    `<text x="80" y="346" font-size="28" fill="#6f6a61">${escapeXml(formatIdrFull(report.idr.spentMinor))} · ${report.idr.count} IDR transactions</text>`,
+    `<text x="80" y="346" font-size="28" fill="#6f6a61">${escapeXml(formatRupiah(report.idr.spentMinor))} · ${report.idr.count} IDR transactions</text>`,
     `<rect x="80" y="384" width="444" height="86" rx="18" fill="#f3efe7" />`,
     `<text x="108" y="418" font-size="22" fill="#6f6a61">Payments</text>`,
     `<text x="108" y="454" font-size="30" font-weight="700" fill="#1f1d1a">${escapeXml(compact(report.idr.paymentsMinor))}</text>`,

@@ -45,5 +45,9 @@ export function fixtureReport(rows = 70, period: "weekly" | "monthly" = "monthly
   const payees = new Map<string, GroupId>(
     merchants.flatMap(([name, group]) => (group ? [[payeeKey(name), group] as const] : [])),
   );
-  return buildPeriodReport(transactions, payees, { period, anchorDate: "2026-09-14" });
+  return buildPeriodReport(transactions, payees, {
+    period,
+    anchorDate: "2026-09-10",
+    today: "2026-10-01",
+  });
 }
