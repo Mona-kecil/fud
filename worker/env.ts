@@ -11,6 +11,7 @@ export type Env = {
   REPORT_LINK_SECRET?: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  GEMINI_DECISION_MODEL?: string;
   WORKOS_CLIENT_ID: string;
   WORKOS_ISSUER: string;
   APP_ORIGIN: string;

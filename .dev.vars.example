@@ -17,5 +17,6 @@ TOKEN_ENCRYPTION_KEY=replace_with_32_random_bytes_in_base64url
 # Optional multimodal voice note and receipt photo extraction via Gemini.
 # GEMINI_API_KEY=
 # GEMINI_MODEL=gemini-3.5-flash-lite
+# GEMINI_DECISION_MODEL=gemini-decision-2
 # Optional report file links: 32 random bytes, encoded as base64url. Generate locally.
 # REPORT_LINK_SECRET=
