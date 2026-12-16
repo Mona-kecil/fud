@@ -1,19 +1,29 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import type { GroupId } from "../domain/groups";
 
-export const categorySql =
-  'SELECT name, "group", ownerConfirmed AS confirmed FROM payees WHERE userId = ?1';
+// Saved Payees and the model's guesses share one read so Home sees both in one batch.
+export const categorySql = `
+SELECT name, "group", ownerConfirmed AS confirmed, 0 AS guessed FROM payees WHERE userId = ?1
+UNION ALL
+SELECT name, "group", 0, 1 FROM payeeAiGroups WHERE userId = ?1 AND "group" IS NOT NULL`;
 
-export type CategoryRow = { name: string; group: GroupId; confirmed: number };
+export type CategoryRow = { name: string; group: GroupId; confirmed: number; guessed: number };
 
 export function categoryBook(rows: CategoryRow[]) {
   const payees = new Map<string, GroupId>();
   const confirmed = new Set<string>();
+  const automatic = new Map<string, GroupId>();
   for (const row of rows) {
+    if (row.guessed) {
+      if (row.group !== "own" && row.group !== "people") automatic.set(row.name, row.group);
+      continue;
+    }
     payees.set(row.name, row.group);
     if (row.confirmed) confirmed.add(row.name);
   }
-  return { payees, hints: { automatic: new Map<string, GroupId>(), confirmed } };
+  // A saved Payee beats a guess whichever row arrives first.
+  for (const name of payees.keys()) automatic.delete(name);
+  return { payees, hints: { automatic, confirmed } };
 }
 
 export async function readCategories(db: D1Database, userId: string) {

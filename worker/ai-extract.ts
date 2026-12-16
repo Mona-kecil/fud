@@ -7,7 +7,7 @@ import { validateToday } from "../domain/spendingRules";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
 
-const CLEF_MODEL = "@cf/cloudflare/clef-flash";
+export const CLEF_MODEL = "@cf/cloudflare/clef-flash";
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_CLEF_CONFIDENCE = 0.5;
 
@@ -267,16 +267,19 @@ type WorkersAiRunner = {
   run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
 };
 
-export async function suggestGroupWithClef(
+type ClefContext = {
+  notes?: string | null;
+  paymentMethod?: string | null;
+  amountMinor?: number;
+  currency?: string;
+  minConfidence?: number;
+};
+
+// Throws when the model call fails, so a caller can tell an outage from an abstention.
+export async function askClefForGroup(
   env: Pick<Env, "AI">,
   counterparty: string,
-  context: {
-    notes?: string | null;
-    paymentMethod?: string | null;
-    amountMinor?: number;
-    currency?: string;
-    minConfidence?: number;
-  } = {},
+  context: ClefContext = {},
 ): Promise<{ groupId: SpendingGroupId; confidence: number } | null> {
   if (!env.AI) return null;
   const ai = env.AI as unknown as WorkersAiRunner;
@@ -287,20 +290,28 @@ export async function suggestGroupWithClef(
     ...(context.amountMinor !== undefined ? { amountMinor: context.amountMinor } : {}),
     ...(context.currency ? { currency: context.currency } : {}),
   };
-  try {
-    const raw = await ai.run(CLEF_MODEL, {
-      model: "clef-flash",
-      state,
-      questions: {
-        group: {
-          type: "choice",
-          instructions:
-            "Classify this merchant into the single best personal finance spending group, or pick unknown if ambiguous.",
-          criteria: CLEF_CRITERIA,
-        },
+  const raw = await ai.run(CLEF_MODEL, {
+    model: "clef-flash",
+    state,
+    questions: {
+      group: {
+        type: "choice",
+        instructions:
+          "Classify this merchant into the single best personal finance spending group, or pick unknown if ambiguous.",
+        criteria: CLEF_CRITERIA,
       },
-    });
-    return parseClefGroupResponse(raw, context.minConfidence ?? DEFAULT_CLEF_CONFIDENCE);
+    },
+  });
+  return parseClefGroupResponse(raw, context.minConfidence ?? DEFAULT_CLEF_CONFIDENCE);
+}
+
+export async function suggestGroupWithClef(
+  env: Pick<Env, "AI">,
+  counterparty: string,
+  context: ClefContext = {},
+): Promise<{ groupId: SpendingGroupId; confidence: number } | null> {
+  try {
+    return await askClefForGroup(env, counterparty, context);
   } catch {
     return null;
   }

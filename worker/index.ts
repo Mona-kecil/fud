@@ -25,6 +25,7 @@ import { homeResponse } from "./home-response";
 import { pruneStaleDrafts } from "./ingestion";
 import { Ledger } from "./ledger";
 import { mcp } from "./mcp";
+import { backfillPayeeGroups } from "./payee-ai";
 import { deliverAlert, resumeAlerts } from "./push";
 import { policySettings, restorePolicy } from "./spending-policy";
 
@@ -306,16 +307,16 @@ const worker = {
     }
   },
   async scheduled(controller: { scheduledTime: number } | null, env: Env) {
+    const hourly =
+      controller !== null &&
+      (env.APP_ORIGIN === stagingOrigin ||
+        new Date(controller.scheduledTime).getUTCMinutes() === 0);
     const results = await Promise.allSettled([
       resumeGmail(env),
       resumeAlerts(env),
-      controller &&
-      (env.APP_ORIGIN === stagingOrigin || new Date(controller.scheduledTime).getUTCMinutes() === 0)
-        ? Promise.all([
-            checkHome(env.DB, controller.scheduledTime),
-            pruneStaleDrafts(env.DB, controller.scheduledTime),
-          ])
-        : undefined,
+      hourly ? checkHome(env.DB, controller.scheduledTime) : undefined,
+      hourly ? pruneStaleDrafts(env.DB, controller.scheduledTime) : undefined,
+      hourly ? backfillPayeeGroups(env) : undefined,
     ]);
     if (results.some((result) => result.status === "rejected"))
       console.error("fud_schedule_failed");

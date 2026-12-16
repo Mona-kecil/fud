@@ -17,6 +17,7 @@ import {
   revokeGoogleToken,
 } from "./google";
 import { Ledger } from "./ledger";
+import { classifyUnknownPayees, IMPORT_CLASSIFY_LIMIT } from "./payee-ai";
 import { maybeAlert } from "./push";
 
 type Connection = {
@@ -401,13 +402,17 @@ export async function importGmailPage(env: Env, userId: string, connectionId: st
     if (!(await active(env, row))) return;
     const page = await receiptPage(token, filter, row.pageToken);
     const ledger = new Ledger(env.DB, userId);
+    let imported = false;
     for (const id of page.ids) {
       if (!(await active(env, row))) return;
       if (await ledger.isParsed(id, row.emailAddress)) continue;
       const email = await readReceipt(token, id, filter);
       if (!email) continue;
       const { inserted, newTransaction } = await ledger.receive(email, connectionId);
-      if (inserted && newTransaction) await maybeAlert(env, userId);
+      if (inserted && newTransaction) {
+        imported = true;
+        await maybeAlert(env, userId);
+      }
     }
     // Page progress follows all receipt commits. Replaying an unfinished page cannot duplicate money.
     const result =
@@ -425,6 +430,8 @@ export async function importGmailPage(env: Env, userId: string, connectionId: st
             .run();
     if (result.meta.changes > 0 && page.nextPageToken !== null)
       await env.JOBS.send({ kind: "gmail", userId, connectionId });
+    // Guesses follow the page commits and the lease release. They never decide whether the page succeeded.
+    if (imported) await classifyUnknownPayees(env, userId, IMPORT_CLASSIFY_LIMIT);
   } catch (error) {
     const code = error instanceof GoogleError ? error.code : "temporary";
     await env.DB.prepare(
