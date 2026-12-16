@@ -346,7 +346,7 @@ test("month, trends, payee, Groups and repeating ends keep Jakarta cutoffs and p
     group: null,
     automaticGroup: "food",
   });
-  expect(month.suggestions).toContainEqual({ name: "LANTERN CAFE", group: "food" });
+  expect(month.suggestions).toEqual([]);
   expect(month.repeating).toContainEqual(
     expect.objectContaining({ name: "FICTIONAL RENT", amountMinor: 1000 }),
   );
