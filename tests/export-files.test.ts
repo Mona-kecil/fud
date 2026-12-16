@@ -2,7 +2,7 @@
 import { unzipSync, strFromU8 } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import { expect, test } from "vitest";
-import { formatCsvReport, formatWhatsAppReport } from "../domain/export";
+import { formatCsvReport, formatWhatsAppReport, rangeWindow } from "../domain/export";
 import { formatXlsxReport } from "../domain/export-xlsx";
 import { formatPdfReport } from "../worker/export-pdf";
 import { fixtureReport } from "./fixtures/report";
@@ -71,4 +71,19 @@ test("the message caps the transaction list at 40 rows and points to the file", 
   expect(rows).toHaveLength(40);
   expect(text).toContain(`+${report.transactions.length - 40} transaksi lainnya di file`);
   expect(formatWhatsAppReport(fixtureReport(3), { transactionRows: 40 })).not.toContain("lainnya");
+});
+
+test("a custom range prints its day count in the xlsx and the pdf", async () => {
+  const report = fixtureReport(40, rangeWindow("2026-09-01", "2026-09-14", "2026-10-01"));
+  expect(report).toMatchObject({ period: "custom", label: "14 hari, 1–14 September 2026" });
+  expect(report.transactions.length).toBeGreaterThan(0);
+
+  const summary = strFromU8(unzipSync(formatXlsxReport(report))["xl/worksheets/sheet1.xml"]);
+  expect(summary).toContain("14 hari, 1–14 September 2026");
+  expect(summary).toContain('<t xml:space="preserve">14 hari</t>');
+  expect(summary).not.toContain("Biasanya");
+
+  const bytes = await formatPdfReport(report);
+  expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("%PDF");
+  expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThan(0);
 });

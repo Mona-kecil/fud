@@ -5,6 +5,7 @@ import {
   formatCsvReport,
   formatWhatsAppReport,
   periodWindow,
+  rangeWindow,
   reportFilename,
   type ExportPeriod,
 } from "../domain/export";
@@ -178,6 +179,109 @@ test("reportFilename carries the period and, for a partial one, the last day", (
   expect(reportFilename(periodWindow("biweekly", "2026-12-01", "2026-12-10"), "xlsx")).toBe(
     "fud-laporan-dua-mingguan-2026-11-23.xlsx",
   );
+});
+
+const rangeCases: [string, string, string, string, number, string][] = [
+  // case, from, through, today, days, label
+  ["5 days", "2026-12-13", "2026-12-17", "2026-12-17", 5, "5 hari, 13–17 Desember 2026"],
+  [
+    "21 days",
+    "2026-11-27",
+    "2026-12-17",
+    "2026-12-17",
+    21,
+    "21 hari, 27 November – 17 Desember 2026",
+  ],
+  ["a single day", "2026-12-10", "2026-12-10", "2026-12-17", 1, "1 hari, 10 Desember 2026"],
+  [
+    "a month boundary",
+    "2028-02-27",
+    "2028-03-02",
+    "2028-03-10",
+    5,
+    "5 hari, 27 Februari – 2 Maret 2028",
+  ],
+  [
+    "a year boundary",
+    "2026-12-30",
+    "2027-01-03",
+    "2027-01-10",
+    5,
+    "5 hari, 30 Desember 2026 – 3 Januari 2027",
+  ],
+];
+
+test.each(rangeCases)("rangeWindow: %s", (_case, from, through, today, days, label) => {
+  const window = rangeWindow(from, through, today);
+  expect(window).toMatchObject({ period: "custom", from, through, partial: false, label });
+  expect(window.fromMs).toBe(Date.parse(`${from}T00:00:00+07:00`));
+  expect(window.beforeMs - window.fromMs).toBe(days * 86_400_000);
+});
+
+test("rangeWindow keeps a range that ends today whole and accepts 366 days", () => {
+  expect(rangeWindow("2026-12-10", "2026-12-17", "2026-12-17").partial).toBe(false);
+  expect(rangeWindow("2025-12-17", "2026-12-17", "2026-12-17").label).toMatch(/^366 hari, /);
+});
+
+test("rangeWindow rejects a future end, a reversed range and more than 366 days", () => {
+  expect(() => rangeWindow("2026-12-10", "2026-12-18", "2026-12-17")).toThrow(
+    /through is after today.*2026-12-17/,
+  );
+  expect(() => rangeWindow("2026-12-20", "2026-12-17", "2026-12-17")).toThrow(
+    /from is after today.*2026-12-17/,
+  );
+  expect(() => rangeWindow("2026-12-12", "2026-12-10", "2026-12-17")).toThrow(
+    /from.*2026-12-12.*after through.*2026-12-10/,
+  );
+  expect(() => rangeWindow("2025-12-16", "2026-12-17", "2026-12-17")).toThrow(
+    /367 days.*at most 366/,
+  );
+  expect(() => rangeWindow("2026-02-30", "2026-03-02", "2026-12-17")).toThrow();
+  expect(() => rangeWindow("2026-12-10", "2026-12-11", "today")).toThrow();
+  for (const bad of [
+    () => rangeWindow("2026-12-10", "2026-12-18", "2026-12-17"),
+    () => rangeWindow("2026-12-12", "2026-12-10", "2026-12-17"),
+    () => rangeWindow("2025-12-16", "2026-12-17", "2026-12-17"),
+  ])
+    expect(bad).toThrow(RangeError);
+});
+
+test("a custom report names its days in the file and always carries both dates", () => {
+  const window = rangeWindow("2026-11-27", "2026-12-17", "2026-12-17");
+  expect(reportFilename(window, "pdf")).toBe(
+    "fud-laporan-21-hari-2026-11-27-sampai-2026-12-17.pdf",
+  );
+  expect(reportFilename(rangeWindow("2026-12-10", "2026-12-10", "2026-12-17"), "csv")).toBe(
+    "fud-laporan-1-hari-2026-12-10-sampai-2026-12-10.csv",
+  );
+});
+
+test("a custom report has no pace line and is not partial, even over six months of history", () => {
+  const history = [
+    ...["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"].flatMap((month, i) => [
+      tx({ _id: `h${i}`, occurredDate: `${month}-05`, amountMinor: 1_000_000 }),
+    ]),
+    tx({ _id: "now", occurredDate: "2026-12-05", amountMinor: 9_000_000 }),
+  ];
+  const payees = new Map<string, GroupId>();
+  const monthly = buildPeriodReport(
+    history,
+    payees,
+    periodWindow("monthly", "2026-12-17", "2026-12-17"),
+  );
+  expect(monthly.idr.usualSpentMinor).toBe(1_000_000);
+
+  const custom = buildPeriodReport(
+    history,
+    payees,
+    rangeWindow("2026-12-01", "2026-12-17", "2026-12-17"),
+  );
+  expect(custom).toMatchObject({
+    period: "custom",
+    partial: false,
+    idr: { spentMinor: 9_000_000, usualSpentMinor: null, sign: null },
+  });
+  expect(formatWhatsAppReport(custom)).not.toContain("Dibanding biasanya");
 });
 
 test("every Group has an Indonesian report label", () => {

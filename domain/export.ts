@@ -21,16 +21,21 @@ import {
 } from "./spendingRules";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_RANGE_DAYS = 366;
 
 const exportPeriods = ["weekly", "biweekly", "monthly"] as const;
 export const exportPeriod = z.enum(exportPeriods);
 export type ExportPeriod = z.infer<typeof exportPeriod>;
 
+/** Every period a stored report can carry: the three presets and a custom date range. */
+export const reportPeriods = [...exportPeriods, "custom"] as const;
+export type ReportPeriod = (typeof reportPeriods)[number];
+
 export const reportFormat = z.enum(["pdf", "xlsx", "csv", "json"]);
 export type ReportFormat = z.infer<typeof reportFormat>;
 
 export type PeriodWindow = {
-  period: ExportPeriod;
+  period: ReportPeriod;
   from: string;
   through: string;
   fromMs: number;
@@ -55,7 +60,7 @@ type ExportTransactionRow = {
 };
 
 export type PeriodReport = {
-  period: ExportPeriod;
+  period: ReportPeriod;
   from: string;
   through: string;
   label: string;
@@ -87,8 +92,16 @@ const presetNames: Record<ExportPeriod, string> = {
   monthly: "Bulanan",
 };
 
-export function periodName({ period }: Pick<PeriodReport, "period">): string {
-  return presetNames[period];
+function dayCount(from: string, through: string): number {
+  return (Date.parse(`${through}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS + 1;
+}
+
+export function periodName({
+  period,
+  from,
+  through,
+}: Pick<PeriodReport, "period" | "from" | "through">): string {
+  return period === "custom" ? `${dayCount(from, through)} hari` : presetNames[period];
 }
 
 export function reportFilename(
@@ -96,7 +109,7 @@ export function reportFilename(
   extension: string,
 ): string {
   const slug = periodName(report).toLowerCase().replaceAll(" ", "-");
-  const until = report.partial ? `-sampai-${report.through}` : "";
+  const until = report.partial || report.period === "custom" ? `-sampai-${report.through}` : "";
   return `fud-laporan-${slug}-${report.from}${until}.${extension}`;
 }
 
@@ -145,16 +158,43 @@ export function periodWindow(
   };
   const label = partial
     ? `${partialNames[period]} (sampai hari ini), ${range}`
-    : `${periodName({ period })}, ${range}`;
+    : `${periodName({ period, from, through })}, ${range}`;
 
+  return { period, from, through, ...jakartaBounds(from, through), label, partial };
+}
+
+/** An inclusive range of Jakarta dates. It is never partial, even when it ends today. */
+export function rangeWindow(from: string, through: string, today: string): PeriodWindow {
+  validateToday(from);
+  validateToday(through);
+  validateToday(today);
+  if (through > today)
+    throw new RangeError(
+      `through is after today. Today is ${today} in Jakarta; use that or earlier.`,
+    );
+  if (from > today)
+    throw new RangeError(`from is after today. Today is ${today} in Jakarta; use that or earlier.`);
+  if (from > through)
+    throw new RangeError(`from ${from} is after through ${through}. Put the earlier date in from.`);
+  const days = dayCount(from, through);
+  if (days > MAX_RANGE_DAYS)
+    throw new RangeError(`The range is ${days} days. Choose at most ${MAX_RANGE_DAYS}.`);
+
+  const label = `${periodName({ period: "custom", from, through })}, ${formatDateRange(from, through)}`;
   return {
-    period,
+    period: "custom",
     from,
     through,
+    ...jakartaBounds(from, through),
+    label,
+    partial: false,
+  };
+}
+
+function jakartaBounds(from: string, through: string) {
+  return {
     fromMs: Date.parse(`${from}T00:00:00+07:00`),
     beforeMs: Date.parse(`${shiftDays(through, 1)}T00:00:00+07:00`),
-    label,
-    partial,
   };
 }
 

@@ -5,6 +5,7 @@ import { applyMigrations } from "../scripts/local-schema.mjs";
 import type { Env } from "../worker/env";
 import { HttpError } from "../worker/errors";
 import { downloadReport, listReports, signReportLink, storeReport } from "../worker/reports";
+import { rangeWindow } from "../domain/export";
 import { fixtureReport } from "./fixtures/report";
 
 const origin = "https://api.fud.fixture";
@@ -110,6 +111,32 @@ test("every failure answers the same bare 404", async () => {
     expect(await response.json()).toEqual({ error: "Report not found." });
   }
   expect((await get(`/reports/${token}`)).status).toBe(200);
+});
+
+test("the list holds a file stored before custom ranges next to a custom one", async () => {
+  await bucket.put("alice/old-report/fud-laporan-mingguan-2026-08-31.csv", "x", {
+    customMetadata: {
+      createdAt: "2026-09-07T00:00:00.000Z",
+      period: "weekly",
+      from: "2026-08-31",
+      through: "2026-09-06",
+      format: "csv",
+    },
+  });
+  const custom = fixtureReport(5, rangeWindow("2026-09-01", "2026-09-14", "2026-10-01"));
+  await storeReport(env, origin, owner, custom, "csv");
+
+  const listed = await listReports(env, origin, owner, 10);
+  expect(listed.map(({ period, from, through }) => ({ period, from, through }))).toEqual(
+    expect.arrayContaining([
+      { period: "weekly", from: "2026-08-31", through: "2026-09-06" },
+      { period: "custom", from: "2026-09-01", through: "2026-09-14" },
+    ]),
+  );
+  expect(listed).toHaveLength(2);
+  expect(listed.find(({ period }) => period === "custom")?.file.filename).toBe(
+    "fud-laporan-14-hari-2026-09-01-sampai-2026-09-14.csv",
+  );
 });
 
 test("a revoked or regenerated grant ends the link", async () => {

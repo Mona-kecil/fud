@@ -1,9 +1,9 @@
 import type { R2Bucket } from "@cloudflare/workers-types";
 import { z } from "zod";
 import {
-  exportPeriod,
   formatCsvReport,
   reportFilename,
+  reportPeriods,
   type PeriodReport,
   type ReportFormat,
 } from "../domain/export";
@@ -60,7 +60,7 @@ type Claims = z.infer<typeof claims>;
 
 const stored = z.object({
   createdAt: z.string(),
-  period: exportPeriod,
+  period: z.enum(reportPeriods),
   from: z.string(),
   through: z.string(),
   format: z.enum(["pdf", "xlsx", "csv"]),
