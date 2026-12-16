@@ -100,6 +100,7 @@ The `export_report` MCP tool builds an Indonesian spending report and returns a 
 - `format` is `pdf` (default), `xlsx`, `csv` or `json`. The first three store a file in R2. `json` returns the report inline and needs no storage. When the inline report would pass the 64 KiB result cap, `json` drops the transaction list and says so. Ask for `xlsx` or `csv` to get the rows.
 - `list_reports` lists stored files from the last 90 days with fresh links.
 - Download links are `GET /reports/<token>` on the API Worker. They need no Authorization header, expire after 7 days, and stop working when the AI connection that requested them is revoked or changes access. Every failure returns 404. Fud never serves or lists a file older than 90 days.
+- The PDF lists the newest 1,000 Transactions and says so when a range holds more. XLSX and CSV list every one.
 - The PDF embeds Inter, which covers Latin scripts. Characters outside it, such as Japanese, print as `?` in the PDF. The XLSX, CSV and summary keep the original text.
 
 Set up storage once per environment. Create the buckets, add the 90-day expiry rule, then set the link secret as a Worker secret. Local `wrangler dev` uses a simulated bucket.

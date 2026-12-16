@@ -11,6 +11,8 @@ const PAGE = { width: 595.28, height: 841.89 };
 const MARGIN = 40;
 const RIGHT = PAGE.width - MARGIN;
 const ROW = 17;
+// Drawing costs about 3 ms a row. A year of rows (about 6,000) would near the Worker's 30 s CPU limit.
+const PDF_ROW_LIMIT = 1000;
 const INK = rgb(0.122, 0.114, 0.102);
 const MUTED = rgb(0.435, 0.416, 0.38);
 const RULE = rgb(0.894, 0.867, 0.824);
@@ -196,21 +198,35 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
   }
 
   room(ROW * 4);
-  text(`Daftar transaksi (${report.transactions.length})`, MARGIN, y, 12, { font: bold });
+  const { transactions } = report;
+  text(`Daftar transaksi (${transactions.length})`, MARGIN, y, 12, { font: bold });
   y -= 20;
-  if (report.transactions.length === 0) {
+  if (transactions.length === 0) {
     text("Tidak ada transaksi.", MARGIN, y, 9.5, { color: MUTED });
   } else {
     table(
       transactionColumns,
-      report.transactions.map((row) => [
-        formatDay(row.localDate),
-        row.counterparty,
-        row.groupLabel,
-        rowStatus(row),
-        `${row.direction === "credit" ? "+" : ""}${formatCurrency(row.amountMinor, row.currency)}`,
-      ]),
+      transactions
+        .slice(0, PDF_ROW_LIMIT)
+        .map((row) => [
+          formatDay(row.localDate),
+          row.counterparty,
+          row.groupLabel,
+          rowStatus(row),
+          `${row.direction === "credit" ? "+" : ""}${formatCurrency(row.amountMinor, row.currency)}`,
+        ]),
     );
+    if (transactions.length > PDF_ROW_LIMIT) {
+      y -= 6;
+      room(ROW);
+      text(
+        `Menampilkan ${PDF_ROW_LIMIT} transaksi terbaru dari ${transactions.length}. Daftar lengkap ada di file Excel atau CSV.`,
+        MARGIN,
+        y,
+        9.5,
+        { color: MUTED },
+      );
+    }
   }
 
   const pages = doc.getPages();

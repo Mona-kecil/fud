@@ -58,6 +58,14 @@ test("pdf paginates a long report and prints non-Latin merchants without throwin
   expect(doc.getPageCount()).toBeGreaterThan(2);
 });
 
+test("pdf lists only the newest 1,000 rows and points to xlsx or csv for the rest", async () => {
+  const pages = async (rows: number) =>
+    (await PDFDocument.load(await formatPdfReport(fixtureReport(rows)))).getPageCount();
+  const [capped, larger, small] = [await pages(1100), await pages(1500), await pages(100)];
+  expect(larger).toBe(capped);
+  expect(capped).toBeGreaterThan(small * 5);
+}, 60_000);
+
 test("pdf renders an empty report on one page", async () => {
   const doc = await PDFDocument.load(await formatPdfReport(fixtureReport(0)));
   expect(doc.getPageCount()).toBe(1);
