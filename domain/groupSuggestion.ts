@@ -150,6 +150,8 @@ function keywordGroup(name: string) {
 export type CategoryHints = {
   confirmed: ReadonlySet<string>;
   automatic: ReadonlyMap<string, GroupId>;
+  // The model's unsure first choice. Offered to the Owner, never applied.
+  suggested: ReadonlyMap<string, GroupId>;
 };
 export type GroupSuggestion = { name: string; group: GroupId };
 
@@ -190,7 +192,9 @@ export function createGroupSuggester(payees: ReadonlyMap<string, GroupId>, hints
     const fallback = hints?.automatic.get(name);
     if (!automatic && fallback && fallback !== "own" && fallback !== "people")
       return { group: fallback, automatic: true };
-    return group === null ? null : { group, automatic };
+    if (group !== null) return { group, automatic };
+    const offered = hints?.suggested.get(name);
+    return offered ? { group: offered, automatic: false } : null;
   };
 }
 
