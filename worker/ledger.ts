@@ -269,10 +269,19 @@ export class Ledger {
     return (await this.categories()).payees;
   }
 
-  async exportReport({ period, anchorDate }: { period: ExportPeriod; anchorDate: string }) {
-    const window = periodWindow(period, anchorDate);
+  async exportReport({
+    period,
+    anchorDate,
+    today = jakartaDate(Date.now()),
+  }: {
+    period: ExportPeriod;
+    anchorDate: string;
+    today?: string;
+  }) {
+    if (anchorDate > today) throw new HttpError(400, "Choose a date that is not in the future.");
+    const window = periodWindow(period, anchorDate, today);
     const historyFrom =
-      period === "monthly" ? monthStart(shiftMonth(anchorDate.slice(0, 7), -6)) : window.fromMs;
+      period === "monthly" ? monthStart(shiftMonth(window.from.slice(0, 7), -6)) : window.fromMs;
     const [rows, context] = await Promise.all([
       this.transactions(historyFrom, window.beforeMs),
       this.recordContext(),
@@ -283,6 +292,7 @@ export class Ledger {
       {
         period,
         anchorDate,
+        today,
         rules: context.rules,
       },
     );

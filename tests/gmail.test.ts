@@ -75,7 +75,8 @@ beforeAll(async () => {
     platform: "node",
     format: "esm",
     banner: {
-      js: 'import { createRequire } from "node:module"; const require = createRequire("/");',
+      // A bundled dependency (fontkit) imports createRequire too, so alias ours.
+      js: 'import { createRequire as bannerRequire } from "node:module"; const require = bannerRequire("/");',
     },
     external: ["node:*", "crypto", "https", "http", "url", "stream", "buffer", "util"],
   });

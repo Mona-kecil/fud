@@ -65,7 +65,10 @@ The record for one Payee at `/payee?name=<Payee key>&month=YYYY-MM`. Transaction
 A possible Group for a Payee without a saved assignment. Only new Owner-confirmed assignments can teach shared-word rules. Saved assignments always control their own Payee. When deterministic matching returns null and Workers AI is bound, `@cf/cloudflare/clef-flash` may propose a spending Group above its confidence threshold, excluding My accounts. An automatic match never creates a saved Group.
 
 **Export Report**:
-A deterministic `Asia/Jakarta` spending summary over a `weekly` (7-day), `biweekly` (14-day), or `monthly` window, rendered as WhatsApp text, UTF-8 BOM CSV with formula neutralization, structured JSON, or a 1080×1350 SVG summary card. IDR Spent excludes My accounts and incoming money, evaluates monthly pace against the Owner's Spending rules, and keeps other currencies separate. Available through the `export_report` MCP tool.
+A deterministic `Asia/Jakarta` spending report in Indonesian over a calendar period. `weekly` is the Monday to Sunday week that holds a date, `biweekly` adds the week before it, `monthly` is the calendar month. A period that holds today ends at today, and its label says so. The report states IDR Spent (excluding My accounts and incoming money), payments, refunds, top Groups, other currencies kept apart, monthly pace against the Owner's Spending rules where history exists, and every Transaction in the period. Rendered as a PDF (default), XLSX or CSV file, or as JSON. The `export_report` MCP tool returns the period, a WhatsApp-ready summary and a download link; the `/export` route serves the web Owner.
+
+**Report file**:
+A PDF, XLSX or CSV Export Report stored in the `REPORTS` R2 bucket under `<Owner>/<report id>/<filename>`. Files older than 90 days are neither served nor listed. A link is a signed `/reports/<token>` URL that expires after 7 days and works only while the AI connection that requested it stays active. The `list_reports` MCP tool issues fresh links for stored files.
 
 **Spent**:
 IDR debits minus IDR credits, excluding Payees in My accounts and receipts flagged as incoming money. An incoming transfer or BCA cash deposit remains visible in history and never counts as a refund. Other currencies appear in lists and count toward no total. Calendar months and days use Asia/Jakarta.
