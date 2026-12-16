@@ -1,5 +1,5 @@
 import { zipSync } from "fflate";
-import { csvHeader, directionLabel, periodNames, rowStatus, type PeriodReport } from "./export";
+import { csvHeader, directionLabel, periodName, rowStatus, type PeriodReport } from "./export";
 
 type Cell = string | number | null;
 type Style = "header" | "amount" | undefined;
@@ -60,7 +60,7 @@ function summarySheet(report: PeriodReport): Sheet {
   const { idr } = report;
   const rows: Sheet["rows"] = [
     header(["Laporan pengeluaran Fud", report.label]),
-    { cells: ["Periode", periodNames[report.period]] },
+    { cells: ["Periode", periodName(report)] },
     { cells: ["Dari", report.from] },
     { cells: ["Sampai", report.through] },
     { cells: ["Zona waktu", report.timeZone] },

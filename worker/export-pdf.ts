@@ -1,6 +1,6 @@
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import { periodNames, rowStatus, type PeriodReport } from "../domain/export";
+import { periodName, rowStatus, type PeriodReport } from "../domain/export";
 import { formatCurrency, formatDay } from "../domain/reportText";
 import boldBase64 from "./fonts/inter-bold";
 import regularBase64 from "./fonts/inter-regular";
@@ -138,7 +138,7 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
   }
 
   const { idr } = report;
-  text(`LAPORAN ${periodNames[report.period].toUpperCase()} · FUD`, MARGIN, y, 9, {
+  text(`LAPORAN ${periodName(report).toUpperCase()} · FUD`, MARGIN, y, 9, {
     font: bold,
     color: MUTED,
   });

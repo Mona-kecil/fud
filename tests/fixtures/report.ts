@@ -1,4 +1,4 @@
-import { buildPeriodReport } from "../../domain/export";
+import { buildPeriodReport, periodWindow } from "../../domain/export";
 import type { GroupId } from "../../domain/groups";
 import type { Transaction } from "../../domain/model";
 import { payeeKey } from "../../domain/payee";
@@ -45,9 +45,5 @@ export function fixtureReport(rows = 70, period: "weekly" | "monthly" = "monthly
   const payees = new Map<string, GroupId>(
     merchants.flatMap(([name, group]) => (group ? [[payeeKey(name), group] as const] : [])),
   );
-  return buildPeriodReport(transactions, payees, {
-    period,
-    anchorDate: "2026-09-10",
-    today: "2026-10-01",
-  });
+  return buildPeriodReport(transactions, payees, periodWindow(period, "2026-09-10", "2026-10-01"));
 }

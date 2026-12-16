@@ -81,17 +81,21 @@ function shiftDays(isoDate: string, days: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-export const periodNames: Record<ExportPeriod, string> = {
+const presetNames: Record<ExportPeriod, string> = {
   weekly: "Mingguan",
   biweekly: "Dua mingguan",
   monthly: "Bulanan",
 };
 
+export function periodName({ period }: Pick<PeriodReport, "period">): string {
+  return presetNames[period];
+}
+
 export function reportFilename(
   report: Pick<PeriodReport, "period" | "from" | "through" | "partial">,
   extension: string,
 ): string {
-  const slug = periodNames[report.period].toLowerCase().replaceAll(" ", "-");
+  const slug = periodName(report).toLowerCase().replaceAll(" ", "-");
   const until = report.partial ? `-sampai-${report.through}` : "";
   return `fud-laporan-${slug}-${report.from}${until}.${extension}`;
 }
@@ -141,7 +145,7 @@ export function periodWindow(
   };
   const label = partial
     ? `${partialNames[period]} (sampai hari ini), ${range}`
-    : `${periodNames[period]}, ${range}`;
+    : `${periodName({ period })}, ${range}`;
 
   return {
     period,
@@ -162,18 +166,11 @@ function sourceLabel(parserId: string): string {
 export function buildPeriodReport(
   allTransactions: readonly Transaction[],
   payees: ReadonlyMap<string, GroupId>,
-  options: {
-    period: ExportPeriod;
-    anchorDate: string;
-    today: string;
-    rules?: SpendingPolicy;
-  },
+  window: PeriodWindow,
+  rules: SpendingPolicy = defaultPolicy,
 ): PeriodReport {
-  const window = periodWindow(options.period, options.anchorDate, options.today);
-  const rules = options.rules ?? defaultPolicy;
-
   let usualSpentMinor: number | null = null;
-  if (options.period === "monthly") {
+  if (window.period === "monthly") {
     const monthSummary = summarizeMonth(
       [...allTransactions],
       payees,

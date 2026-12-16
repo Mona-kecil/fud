@@ -234,11 +234,11 @@ test("buildPeriodReport computes net IDR Spent, refunds, incoming exclusions, My
     tx({ _id: "5", occurredDate: "2026-09-01", counterparty: "Old Lunch", amountMinor: 3_000_000 }),
   ];
 
-  const report = buildPeriodReport(transactions, payees, {
-    period: "weekly",
-    anchorDate: "2026-09-10",
-    today: "2026-09-20",
-  });
+  const report = buildPeriodReport(
+    transactions,
+    payees,
+    periodWindow("weekly", "2026-09-10", "2026-09-20"),
+  );
 
   expect(report.idr.spentMinor).toBe(84_500_000);
   expect(report.idr.paymentsMinor).toBe(94_500_000);

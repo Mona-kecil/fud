@@ -289,12 +289,8 @@ export class Ledger {
     return buildPeriodReport(
       rows,
       resolveCategories(rows, context.payees, context.hints).effective,
-      {
-        period,
-        anchorDate,
-        today,
-        rules: context.rules,
-      },
+      window,
+      context.rules,
     );
   }
 
