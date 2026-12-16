@@ -83,7 +83,7 @@ export async function classifyUnknownPayees(env: AiEnv, userId: string, limit: n
 export async function backfillPayeeGroups(env: AiEnv) {
   if (!env.AI) return;
   const { results } = await env.DB.prepare(
-    "SELECT userId FROM gmailConnections ORDER BY RANDOM() LIMIT ?",
+    "SELECT DISTINCT userId FROM gmailConnections ORDER BY RANDOM() LIMIT ?",
   )
     .bind(BACKFILL_OWNERS)
     .all<{ userId: string }>();
