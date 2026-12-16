@@ -123,6 +123,41 @@ test("choosing the saved category again clears the preview", async () => {
   expect(container.querySelector('[role="status"]')).toBeNull();
   expect(text(container)).not.toContain("Simpan");
 });
+test("an unsure first choice shows one tap that saves it, hides while saving, then offers undo", async () => {
+  const pending = Promise.withResolvers<string>();
+  const save = vi.fn().mockReturnValue(pending.promise);
+  await mount(
+    liveData({ setPayeeGroup: save, undoCorrection: vi.fn() }),
+    "/payee?name=GRAB&month=2026-10",
+  );
+  expect(save).not.toHaveBeenCalled();
+  await click(button("Jadikan Transportasi"));
+  expect(save).toHaveBeenCalledExactlyOnceWith(payeeData().counterparty, "transport");
+  expect(text(container)).not.toContain("Jadikan");
+  await act(async () => pending.resolve("saved-id"));
+  expect(button("Batalkan koreksi")).toBeDefined();
+});
+test("the first choice is hidden while the categories are open, once grouped, or without one", async () => {
+  const offer = () =>
+    [...container.querySelectorAll("button")].filter((b) => text(b)?.startsWith("Jadikan"));
+  await mount(liveData(), "/payee?name=GRAB&month=2026-10");
+  expect(offer()).toHaveLength(1);
+  await choose();
+  expect(offer()).toHaveLength(0);
+
+  await mount(liveData({ usePayee: () => payeeData("food") }), "/payee?name=GRAB&month=2026-10");
+  expect(offer()).toHaveLength(0);
+  await mount(
+    liveData({ usePayee: () => ({ ...payeeData(), automaticGroup: "transport" }) }),
+    "/payee?name=GRAB&month=2026-10",
+  );
+  expect(offer()).toHaveLength(0);
+  await mount(
+    liveData({ usePayee: () => payeeData(null, null) }),
+    "/payee?name=GRAB&month=2026-10",
+  );
+  expect(offer()).toHaveLength(0);
+});
 test("a category chip previews its scope and the pressed chip is the current category", async () => {
   const live = liveData();
   await mount(live, "/payee?name=GRAB&month=2026-10");
@@ -348,6 +383,80 @@ test("the monthly overview links to each merchant by net spend, keeping refunds 
   expect(text(links[0])).toContain("−Rp 200");
   await click(links[0] as HTMLAnchorElement);
   expect(window.location.search).toContain("name=KOPI");
+});
+function suggestionMonth() {
+  const base = monthData().transactions[0];
+  const at = (counterparty: string, amountMinor: number, day: number, id: string) => ({
+    ...base,
+    trip: undefined,
+    _id: id,
+    counterparty,
+    amountMinor,
+    currency: "IDR",
+    direction: "debit" as const,
+    group: null,
+    occurredAt: Date.parse(`2026-10-${String(day).padStart(2, "0")}T12:00:00+07:00`),
+  });
+  return monthData({
+    transactions: [
+      at("Warung Biru", 200000, 8, "latest"),
+      at("Jumpstart", 100000, 6, "small"),
+      at("WARUNG BIRU", 300000, 2, "earlier"),
+      at("Kopi Senja", 400000, 4, "middle"),
+      at("Saved Shop", 900000, 3, "saved"),
+    ],
+    suggestions: [
+      { name: "JUMPSTART", group: "food" },
+      { name: "WARUNG BIRU", group: "shopping" },
+      { name: "KOPI SENJA", group: "transport" },
+    ],
+  });
+}
+const offers = () =>
+  [...container.querySelectorAll<HTMLElement>('button[aria-label^="Jadikan"]')].map(text);
+
+test("the Saran grup card lists unsure Payees by month Spent and taps one into a Group", async () => {
+  const pending = Promise.withResolvers<void>();
+  const save = vi.fn().mockReturnValue(pending.promise);
+  await mount(
+    liveData({ data: suggestionMonth(), setPayeeGroup: save }),
+    "/?month=2026-10&section=reports",
+  );
+  expect(text(container)).toContain("Saran grup 3 penerima");
+  expect(offers()).toEqual(["Jadikan Belanja", "Jadikan Transportasi", "Jadikan Makan & minum"]);
+  expect(text(button("Warung Biru Rp 5.000"))).toBe("Warung Biru Rp 5.000");
+  expect(text(container)).not.toContain("Saved Shop Rp");
+
+  await click(button("Jadikan Belanja untuk Warung Biru"));
+  expect(save).toHaveBeenCalledExactlyOnceWith("Warung Biru", "shopping");
+  expect(offers()).toEqual(["Jadikan Transportasi", "Jadikan Makan & minum"]);
+  expect(text(container)).toContain("2 penerima");
+
+  await click(button("Jadikan Makan & minum untuk Jumpstart"));
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith("Jumpstart", "food");
+  expect(offers()).toEqual(["Jadikan Transportasi"]);
+});
+
+test("the Saran grup card opens the Payee from its name", async () => {
+  const save = vi.fn();
+  await mount(
+    liveData({ data: suggestionMonth(), setPayeeGroup: save }),
+    "/?month=2026-10&section=reports",
+  );
+  await click(button("Jumpstart Rp 1.000"));
+  expect(window.location.search).toContain("name=JUMPSTART");
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("the Saran grup card is absent without a suggestion", async () => {
+  await mount(
+    liveData({ data: monthData({ suggestions: [] }) }),
+    "/?month=2026-10&section=reports",
+  );
+  expect(text(container)).not.toContain("Saran grup");
+  expect(text(container)).not.toContain("penerima");
+  expect(offers()).toEqual([]);
 });
 test("AI access starts with reads, saves explicit permission changes, and reports a stale Undo without claiming success", async () => {
   const state = {

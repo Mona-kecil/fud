@@ -10,6 +10,9 @@ import {
   type MonthTransaction,
 } from "../app/month";
 import { paceDayAt, paceDayForKey, paceScale } from "../app/pace";
+import type { GroupId } from "../domain/groups";
+import { resolveCategories } from "../domain/groupSuggestion";
+import { monthOverview } from "../domain/monthOverview";
 
 const rows: MonthTransaction[] = [
   {
@@ -211,4 +214,32 @@ test("Grab charges keep one Payee key, first spelling, and net amount in the rep
       group: null,
     },
   ]);
+});
+
+test("the month lists only suggestions the Owner still has to accept", () => {
+  const listed = ["Jumpstart", "Kopi Senja", "Saved Shop"].map((counterparty, i) => ({
+    ...rows[0],
+    _id: `suggestion-${i}`,
+    emailId: null,
+    parserId: "fixture",
+    counterparty,
+    group: null,
+  }));
+  const saved = new Map<string, GroupId>([["SAVED SHOP", "bills"]]);
+  const hints = {
+    confirmed: new Set<string>(),
+    automatic: new Map<string, GroupId>(),
+    suggested: new Map<string, GroupId>([
+      ["JUMPSTART", "food"],
+      ["KOPI SENJA", "shopping"],
+      ["SAVED SHOP", "food"],
+    ]),
+  };
+  const { suggestions } = monthOverview(
+    listed,
+    { month: "2026-10" },
+    resolveCategories(listed, saved, hints),
+    new Map(),
+  );
+  expect(suggestions).toEqual([{ name: "JUMPSTART", group: "food" }]);
 });

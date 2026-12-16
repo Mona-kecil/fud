@@ -17,9 +17,10 @@ export function monthOverview<T extends Transaction>(
     ...summary,
     against: groupsAgainstUsual(transactions, effective, month, throughDay),
     repeating: repeatingPayments(transactions, effective, monthEnd(month, throughDay), ends),
+    // An automatic match is already in `effective`; only unsure ones wait for the Owner.
     suggestions: [...names].flatMap((name) => {
       const group = suggestions.get(name);
-      return group ? [{ name, group }] : [];
+      return group && !effective.has(name) ? [{ name, group }] : [];
     }),
   };
 }

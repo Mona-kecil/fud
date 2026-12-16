@@ -11,7 +11,7 @@ export function monthData(fields: Partial<MonthData> = {}): MonthData {
     groups: [{ group: null, amountMinor: 60_000_000, count: 2 }],
     against: [{ group: null, amountMinor: 60_000_000, usualMinor: 40_000_000 }],
     repeating: [],
-    suggestions: [{ name: "GRAB", group: "transport" }],
+    suggestions: [],
     earliestMonth: "2024-01",
     ungroupedPayees: 1,
     transactions: payeeData()

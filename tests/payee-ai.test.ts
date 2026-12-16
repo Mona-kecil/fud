@@ -7,18 +7,28 @@ import { resolveCategories } from "../domain/groupSuggestion";
 import type { GroupId } from "../domain/groups";
 import { payeeKey } from "../domain/payee";
 import { readHome } from "../worker/home";
+import { Ledger } from "../worker/ledger";
 import { categoryBook, readCategories, type CategoryRow } from "../worker/category-book";
 import { classifyUnknownPayees, resolveGroupSuggestion } from "../worker/payee-ai";
 
 const saved = (name: string, group: CategoryRow["group"], confirmed = 0): CategoryRow => ({
   name,
   group,
+  suggestion: null,
   confirmed,
   guessed: 0,
 });
 const guess = (name: string, group: CategoryRow["group"]): CategoryRow => ({
   name,
   group,
+  suggestion: null,
+  confirmed: 0,
+  guessed: 1,
+});
+const offer = (name: string, suggestion: CategoryRow["suggestion"]): CategoryRow => ({
+  name,
+  group: null,
+  suggestion,
   confirmed: 0,
   guessed: 1,
 });
@@ -46,6 +56,28 @@ describe("categoryBook", () => {
     expect([...hints.automatic]).toEqual([["C", "gifts"]]);
   });
 
+  test("fills hints.suggested from offered first choices, skipping own and people", () => {
+    const { payees, hints } = categoryBook([
+      offer("JUMPSTART", "food"),
+      offer("A", "own"),
+      offer("B", "people"),
+    ]);
+    expect(payees.size).toBe(0);
+    expect(hints.automatic.size).toBe(0);
+    expect([...hints.suggested]).toEqual([["JUMPSTART", "food"]]);
+  });
+
+  test("a saved Payee beats a suggestion in either row order", () => {
+    for (const rows of [
+      [saved("SINAR", "bills"), offer("SINAR", "food")],
+      [offer("SINAR", "food"), saved("SINAR", "bills")],
+    ]) {
+      const { payees, hints } = categoryBook(rows);
+      expect(payees.get("SINAR")).toBe("bills");
+      expect(hints.suggested.has("SINAR")).toBe(false);
+    }
+  });
+
   test("a guess reaches the effective group of an unsaved Payee", () => {
     const { payees, hints } = categoryBook([guess("TOKO SINAR", "shopping")]);
     const { effective } = resolveCategories([{ counterparty: "Toko Sinar" }], payees, hints);
@@ -53,7 +85,7 @@ describe("categoryBook", () => {
   });
 });
 
-const MODEL = "gemini-decision-2/owner-examples-v1";
+const MODEL = "gemini-decision-2/owner-examples-v2";
 
 type DecisionRequest = {
   model: string;
@@ -102,8 +134,16 @@ describe("payeeAiGroups in D1", () => {
   const cached = async () =>
     (
       await db
-        .prepare('SELECT name, "group", confidence, model FROM payeeAiGroups ORDER BY name')
-        .all<{ name: string; group: string | null; confidence: number | null; model: string }>()
+        .prepare(
+          'SELECT name, "group", suggestion, confidence, model FROM payeeAiGroups ORDER BY name',
+        )
+        .all<{
+          name: string;
+          group: string | null;
+          suggestion: string | null;
+          confidence: number | null;
+          model: string;
+        }>()
     ).results;
   const revision = async (userId: string) =>
     (
@@ -208,7 +248,13 @@ describe("payeeAiGroups in D1", () => {
     await classifyUnknownPayees(env(), "alice", 10);
 
     expect(await cached()).toEqual([
-      { name: "ZETA GADGET", group: "shopping", confidence: 0.88, model: MODEL },
+      {
+        name: "ZETA GADGET",
+        group: "shopping",
+        suggestion: null,
+        confidence: 0.88,
+        model: MODEL,
+      },
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
@@ -273,27 +319,94 @@ describe("payeeAiGroups in D1", () => {
     ]);
   });
 
-  test("low-confidence and people answers cache a null group with confidence and are not asked again", async () => {
+  test("a middling answer caches its first choice as a suggestion, never as a group", async () => {
+    respond = answerAll("food", 0.4);
+    await seed("alice", "Opaque Trading");
+    await classifyUnknownPayees(env(), "alice", 10);
+    expect(await cached()).toEqual([
+      {
+        name: "OPAQUE TRADING",
+        group: null,
+        suggestion: "food",
+        confidence: 0.4,
+        model: MODEL,
+      },
+    ]);
+    const { hints, payees } = await readCategories(db, "alice");
+    expect(hints.automatic.size).toBe(0);
+    expect(payees.size).toBe(0);
+    expect(hints.suggested.get("OPAQUE TRADING")).toBe("food");
+  });
+
+  test("the Payee view offers the suggestion without applying it", async () => {
+    respond = answerAll("food", 0.4);
+    await seed("alice", "Opaque Trading");
+    await classifyUnknownPayees(env(), "alice", 10);
+
+    const payee = await new Ledger(db, "alice").payee("OPAQUE TRADING", "2026-10-20");
+    expect(payee).toMatchObject({ group: null, suggestedGroup: "food" });
+    expect(payee).not.toHaveProperty("automaticGroup");
+    const home = await readHome(db, "alice", "2026-10-20");
+    expect(home.transactions.map(({ group }) => group)).toEqual([null]);
+    expect(
+      (await new Ledger(db, "bob").payee("OPAQUE TRADING", "2026-10-20")).suggestedGroup,
+    ).toBeNull();
+  });
+
+  test("an answer at the confidence line is grouped with no suggestion", async () => {
+    respond = answerAll("food", 0.9);
+    await seed("alice", "Opaque Trading");
+    await classifyUnknownPayees(env(), "alice", 10);
+    expect(await cached()).toEqual([
+      {
+        name: "OPAQUE TRADING",
+        group: "food",
+        suggestion: null,
+        confidence: 0.9,
+        model: MODEL,
+      },
+    ]);
+    expect((await readCategories(db, "alice")).hints.suggested.size).toBe(0);
+  });
+
+  test("weak and people answers cache neither group nor suggestion and are not asked again", async () => {
     respond = (req) =>
       Object.fromEntries(
         askedEntries(req).map(({ key, name }) => [
           key,
           name === "BUDI SANTOSO"
-            ? { choice: "people", confidence: 0.94 }
-            : { choice: "shopping", confidence: 0.42 },
+            ? { choice: "people", confidence: 0.8 }
+            : { choice: "shopping", confidence: 0.1 },
         ]),
       );
     await seed("alice", "Opaque Trading");
     await seed("alice", "Budi Santoso");
     await classifyUnknownPayees(env(), "alice", 10);
     expect(await cached()).toEqual([
-      { name: "BUDI SANTOSO", group: null, confidence: 0.94, model: MODEL },
-      { name: "OPAQUE TRADING", group: null, confidence: 0.42, model: MODEL },
+      { name: "BUDI SANTOSO", group: null, suggestion: null, confidence: 0.8, model: MODEL },
+      { name: "OPAQUE TRADING", group: null, suggestion: null, confidence: 0.1, model: MODEL },
     ]);
-    expect((await readCategories(db, "alice")).hints.automatic.size).toBe(0);
+    const { hints } = await readCategories(db, "alice");
+    expect(hints.automatic.size).toBe(0);
+    expect(hints.suggested.size).toBe(0);
 
     await classifyUnknownPayees(env(), "alice", 10);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("the hourly backfill asks again about answers cached under the previous prompt version", async () => {
+    await db
+      .prepare(
+        `INSERT INTO payeeAiGroups (userId, name, "group", confidence, model, createdAt)
+         VALUES ('alice', 'OLD ASK', NULL, 0.4, 'gemini-decision-2/owner-examples-v1', 1)`,
+      )
+      .run();
+    await seed("alice", "Old Ask");
+    respond = answerAll("food", 0.4);
+    await classifyUnknownPayees(env(), "alice", 10);
+    expect(await cached()).toEqual([
+      { name: "OLD ASK", group: null, suggestion: "food", confidence: 0.4, model: MODEL },
+    ]);
   });
 
   test("maps each parallel question key p_0..p_n to its matching Payee", async () => {
@@ -393,8 +506,8 @@ describe("payeeAiGroups in D1", () => {
     await classifyUnknownPayees(env(), "alice", 10);
 
     expect(await cached()).toEqual([
-      { name: "ABSTAINED", group: "transport", confidence: 0.81, model: MODEL },
-      { name: "WRONG", group: null, confidence: 0.35, model: MODEL },
+      { name: "ABSTAINED", group: "transport", suggestion: null, confidence: 0.81, model: MODEL },
+      { name: "WRONG", group: null, suggestion: "food", confidence: 0.35, model: MODEL },
     ]);
   });
 
@@ -408,7 +521,7 @@ describe("payeeAiGroups in D1", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(requests()[1].model).toBe("gemini-decision-1");
-    expect((await cached())[0].model).toBe("gemini-decision-1/owner-examples-v1");
+    expect((await cached())[0].model).toBe("gemini-decision-1/owner-examples-v2");
   });
 
   test("sends at most 300 names per call and respects the limit and the Owner", async () => {
@@ -470,18 +583,24 @@ describe("payeeAiGroups in D1", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  test("a landed group bumps the Home revision; an abstention does not", async () => {
+  test("a landed group bumps the Home revision; an abstention or a suggestion does not", async () => {
     const before = await revision("alice");
     await db
       .prepare(
-        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'NEGATIVE', NULL, 0.3, 'gemini-decision-2/owner-examples-v1', 1)",
+        "INSERT INTO payeeAiGroups (userId, name, \"group\", suggestion, confidence, model, createdAt) VALUES ('alice', 'OFFERED', NULL, 'food', 0.4, 'gemini-decision-2/owner-examples-v2', 1)",
+      )
+      .run();
+    expect(await revision("alice")).toBe(before);
+    await db
+      .prepare(
+        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'NEGATIVE', NULL, 0.3, 'gemini-decision-2/owner-examples-v2', 1)",
       )
       .run();
     expect(await revision("alice")).toBe(before);
 
     await db
       .prepare(
-        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'POSITIVE', 'food', 0.9, 'gemini-decision-2/owner-examples-v1', 1)",
+        "INSERT INTO payeeAiGroups (userId, name, \"group\", confidence, model, createdAt) VALUES ('alice', 'POSITIVE', 'food', 0.9, 'gemini-decision-2/owner-examples-v2', 1)",
       )
       .run();
     expect(await revision("alice")).toBe(before + 1);

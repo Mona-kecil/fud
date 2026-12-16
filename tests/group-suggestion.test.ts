@@ -133,6 +133,7 @@ test("automatic guesses never assign My accounts even with matching words or hin
   const hints = {
     confirmed: new Set(saved.keys()),
     automatic: new Map<string, GroupId>([["VAULT SAVINGS THREE", "own"]]),
+    suggested: new Map<string, GroupId>(),
   };
   const { effective, suggestions } = resolveCategories(
     [{ counterparty: "VAULT SAVINGS THREE" }],
@@ -141,4 +142,28 @@ test("automatic guesses never assign My accounts even with matching words or hin
   );
   expect(effective.has("VAULT SAVINGS THREE")).toBe(false);
   expect(suggestions.has("VAULT SAVINGS THREE")).toBe(false);
+});
+
+test("a suggested hint is offered, never applied, and loses to a keyword or a saved Payee", () => {
+  const hints = {
+    confirmed: new Set<string>(),
+    automatic: new Map<string, GroupId>(),
+    suggested: new Map<string, GroupId>([
+      ["JUMPSTART", "food"],
+      ["KOPI SENJA", "shopping"],
+      ["SAVED SHOP", "food"],
+    ]),
+  };
+  const saved = new Map<string, GroupId>([["SAVED SHOP", "bills"]]);
+  const { effective, suggestions } = resolveCategories(
+    [{ counterparty: "Jumpstart" }, { counterparty: "Kopi Senja" }, { counterparty: "Saved Shop" }],
+    saved,
+    hints,
+  );
+  expect(suggestions.get("JUMPSTART")).toBe("food");
+  expect(effective.has("JUMPSTART")).toBe(false);
+  expect(suggestions.get("KOPI SENJA")).toBe("food");
+  expect(effective.get("KOPI SENJA")).toBe("food");
+  expect(suggestions.has("SAVED SHOP")).toBe(false);
+  expect(effective.get("SAVED SHOP")).toBe("bills");
 });

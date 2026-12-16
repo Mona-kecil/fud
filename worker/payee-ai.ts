@@ -17,16 +17,23 @@ const BATCH_SIZE = 300;
 const CONCURRENCY = 4;
 // Benchmarked on 299 real hard Payees: 0.60 gave 94.4% precision with 0 people false positives.
 const MIN_CONFIDENCE = 0.6;
+// Below this the first choice is noise. Between this and MIN_CONFIDENCE it is offered, never applied.
+const MIN_SUGGESTION = 0.25;
 // Candidates are read whole so names the keywords already settle cannot crowd out the rest.
 const CANDIDATE_LIMIT = 1000;
 // Bump when the prompt or threshold changes. Cached answers under older ids are asked again.
-const PROMPT_VERSION = "owner-examples-v1";
+const PROMPT_VERSION = "owner-examples-v2";
 const DECISIONS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 type Question = { name: string; amountMinor?: number; currency?: string };
 type AiEnv = Pick<Env, "DB" | "GEMINI_API_KEY" | "GEMINI_DECISION_MODEL" | "GEMINI_EGRESS">;
 type AskableGroupId = Exclude<GroupId, "own">;
-type Answer = { group: AskableGroupId | null; confidence: number | null };
+// A group is applied, a suggestion is only offered, and no answer carries both.
+type Answer = { confidence: number | null } & (
+  | { group: AskableGroupId; suggestion: null }
+  | { group: null; suggestion: AskableGroupId }
+  | { group: null; suggestion: null }
+);
 
 const askable = groups.filter(
   (group): group is (typeof groups)[number] & { id: AskableGroupId } => group.id !== "own",
@@ -109,11 +116,13 @@ function readAnswers(raw: unknown, count: number): Answer[] {
   return Array.from({ length: count }, (_, index) => {
     const entry = answers[`p_${index}`];
     if (!entry) throw new DecisionError("parse");
+    const { confidence } = entry;
     const matched = askableById.get(entry.choice) ?? null;
-    // People are never an automatic group, and low-confidence guesses stay ungrouped.
-    if (matched === null || matched === "people" || entry.confidence < MIN_CONFIDENCE)
-      return { group: null, confidence: entry.confidence };
-    return { group: matched, confidence: entry.confidence };
+    // People are never offered or applied; a transfer to a person needs the Owner's own call.
+    if (matched === null || matched === "people" || confidence < MIN_SUGGESTION)
+      return { group: null, suggestion: null, confidence };
+    if (confidence < MIN_CONFIDENCE) return { group: null, suggestion: matched, confidence };
+    return { group: matched, suggestion: null, confidence };
   });
 }
 
@@ -189,8 +198,9 @@ async function candidates(env: AiEnv, userId: string) {
 
 /**
  * Ask Gemini Decisions for the group of Payees that have no saved group, no guess and no
- * automatic match, then cache each answer. Low-confidence or "people" answers cache a null
- * group with their confidence so the name is not asked again under this prompt version.
+ * automatic match, then cache each answer. A middling answer caches its first choice as a
+ * suggestion. Weaker or "people" answers cache a null group with their confidence. Either way
+ * the name is not asked again under this prompt version.
  * A failed call or unreadable answer caches nothing and the names stay due. Only the Payee
  * name, amount and currency leave the Worker.
  */
@@ -213,11 +223,20 @@ export async function classifyUnknownPayees(env: AiEnv, userId: string, limit: n
         await env.DB.batch(
           batch.map(({ name }, index) =>
             env.DB.prepare(
-              `INSERT INTO payeeAiGroups (userId, name, "group", confidence, model, createdAt)
-               SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM gmailConnections WHERE userId = ?1)
+              `INSERT INTO payeeAiGroups (userId, name, "group", suggestion, confidence, model, createdAt)
+               SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM gmailConnections WHERE userId = ?1)
                ON CONFLICT (userId, name) DO UPDATE SET "group" = excluded."group",
-                 confidence = excluded.confidence, model = excluded.model, createdAt = excluded.createdAt`,
-            ).bind(userId, name, answers[index].group, answers[index].confidence, model, now),
+                 suggestion = excluded.suggestion, confidence = excluded.confidence,
+                 model = excluded.model, createdAt = excluded.createdAt`,
+            ).bind(
+              userId,
+              name,
+              answers[index].group,
+              answers[index].suggestion,
+              answers[index].confidence,
+              model,
+              now,
+            ),
           ),
         );
       } catch (error) {

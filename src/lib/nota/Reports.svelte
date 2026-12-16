@@ -9,6 +9,7 @@
   import TotalSlip from "./TotalSlip.svelte";
   import PaceSlip from "./PaceSlip.svelte";
   import RepeatingSlip from "./RepeatingSlip.svelte";
+  import SuggestionSlip from "./SuggestionSlip.svelte";
   import Trends from "./Trends.svelte";
   import GroupIcon from "./GroupIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -46,6 +47,7 @@
   {:else}
     <TotalSlip />
     <PaceSlip />
+    <SuggestionSlip />
     {#if categories.length}
       <h2 class={styles.slipTitle}>Ke mana uangmu?</h2>
       <ul class="categories">
