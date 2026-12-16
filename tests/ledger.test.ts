@@ -752,3 +752,60 @@ test("BCA imports persist explicit transfer evidence and keep the full amount un
     [],
   );
 });
+
+test("deleting a Gmail Transaction fixes the day total and revision, and a later sync cannot bring it back", async () => {
+  const alice = new Ledger(db, "alice");
+  const bob = new Ledger(db, "bob");
+  await alice.receive(bcaQrisEmail, "alice-connection");
+  await bob.receive(bcaQrisEmail, "bob-connection");
+  const [{ _id }] = (await alice.payee(payeeKey(bcaQrisTransaction.counterparty), "2026-10-09"))
+    .transactions;
+  const day = jakartaDate(bcaQrisTransaction.occurredAt);
+  const daily = (user: string) =>
+    db
+      .prepare("SELECT spentMinor, txCount FROM ownerDailySpending WHERE userId = ? AND date = ?")
+      .bind(user, day)
+      .first();
+  const revision = (user: string) =>
+    db.prepare("SELECT revision FROM ownerHomeState WHERE userId = ?").bind(user).first("revision");
+  const count = (user: string) =>
+    db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = ?").bind(user).first("n");
+  const spent = { spentMinor: bcaQrisTransaction.amountMinor, txCount: 1 };
+  expect(await daily("alice")).toEqual(spent);
+  const before = Number(await revision("alice"));
+
+  await expect(alice.deleteTransaction(_id)).resolves.toMatchObject({ id: _id });
+
+  expect(await count("alice")).toBe(0);
+  expect(await daily("alice")).toBeNull();
+  expect(Number(await revision("alice"))).toBeGreaterThan(before);
+  expect(await count("bob")).toBe(1);
+  expect(await daily("bob")).toEqual(spent);
+  expect((await alice.recentEmails())[0].parse).toEqual({ status: "parsed", transactionId: _id });
+  expect(await alice.isParsed(bcaQrisEmail.gmailMessageId, "alice@gmail.example.com")).toBe(true);
+  expect(await alice.receive(bcaQrisEmail, "alice-connection")).toEqual({
+    inserted: false,
+    newTransaction: false,
+  });
+  expect(await count("alice")).toBe(0);
+  expect((await alice.payee(payeeKey(bcaQrisTransaction.counterparty), "2026-10-09")).count).toBe(
+    0,
+  );
+});
+
+test("deleting a Transaction needs its own Owner, and a second delete finds nothing", async () => {
+  const alice = new Ledger(db, "alice");
+  const bob = new Ledger(db, "bob");
+  await bob.receive(bcaQrisEmail, "bob-connection");
+  const [{ _id }] = (await bob.payee(payeeKey(bcaQrisTransaction.counterparty), "2026-10-09"))
+    .transactions;
+
+  await expect(alice.deleteTransaction(_id)).rejects.toMatchObject({ status: 404 });
+  await expect(alice.deleteTransaction("no-such-id")).rejects.toMatchObject({ status: 404 });
+  expect(
+    await db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = 'bob'").first("n"),
+  ).toBe(1);
+
+  await bob.deleteTransaction(_id);
+  await expect(bob.deleteTransaction(_id)).rejects.toMatchObject({ status: 404 });
+});

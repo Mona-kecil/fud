@@ -474,3 +474,37 @@ test("a draft stored before occurredTime existed still reads and commits", async
     false,
   );
 });
+
+test("deleting a committed Transaction retires its source, so a commit retry cannot name the dead id", async () => {
+  const alice = new Ingestion(db, "alice");
+  const ledger = new Ledger(db, "alice");
+  const created = await alice.createDraft({ ...grocery, counterparty: "Warung Delete" }, { now });
+  const committed = await alice.commitDraft(created.draft.id, { now });
+  const daily = () =>
+    db
+      .prepare(
+        "SELECT txCount FROM ownerDailySpending WHERE userId = 'alice' AND date = '2026-09-10'",
+      )
+      .first("txCount");
+  expect(await daily()).toBe(1);
+
+  await ledger.deleteTransaction(committed.transactionId);
+
+  expect(await daily()).toBeNull();
+  expect(
+    await db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = 'alice'").first("n"),
+  ).toBe(0);
+  expect(
+    await db
+      .prepare(
+        "SELECT status, transactionId FROM ingestionSources WHERE userId = 'alice' AND id = ?",
+      )
+      .bind(created.draft.id)
+      .first(),
+  ).toEqual({ status: "rejected", transactionId: null });
+  await expect(alice.commitDraft(created.draft.id, { now })).rejects.toThrow(/rejected/i);
+  expect(await alice.listDrafts({ status: "committed", now })).toEqual([]);
+  expect(
+    await db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = 'alice'").first("n"),
+  ).toBe(0);
+});

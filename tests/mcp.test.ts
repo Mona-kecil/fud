@@ -1368,3 +1368,108 @@ test("a receipt without a printed time dated today takes the time of the request
   expect(typed.draft.occurredAt).toBe(Date.parse(`${today}T07:00:00+07:00`));
   expect(typed.dateWarning).toBeNull();
 });
+
+const txCount = (user = "alice") =>
+  db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE userId = ?").bind(user).first("n");
+
+test("delete_transaction removes a Transaction that list_transactions returned, and says what it does", async () => {
+  const bearer = await enable();
+  const listed = z
+    .object({ items: z.array(z.object({ id: z.string() })) })
+    .parse(
+      data(await tool("list_transactions", { from: "2026-09-01", before: "2026-10-01" }, bearer)),
+    );
+  expect(listed.items.map(({ id }) => id)).toContain("tx-1");
+
+  expect(await tool("delete_transaction", { id: "tx-1" }, bearer)).toMatchObject({
+    result: { structuredContent: { data: { deleted: true, id: "tx-1" } } },
+  });
+  expect(await txCount()).toBe(2);
+  expect(data(await tool("get_month", { month: "2026-09" }, bearer))).toMatchObject({
+    spentMinor: -1000,
+  });
+  expect(await tool("delete_transaction", { id: "tx-1" }, bearer)).toMatchObject({
+    result: { isError: true },
+  });
+
+  const tools = z
+    .object({
+      result: z.object({
+        tools: z.array(
+          z.object({ name: z.string(), annotations: z.record(z.string(), z.unknown()) }),
+        ),
+      }),
+    })
+    .parse(await rpc("tools/list", {}, bearer)).result.tools;
+  expect(tools.find(({ name }) => name === "delete_transaction")?.annotations).toMatchObject({
+    readOnlyHint: false,
+    destructiveHint: true,
+  });
+  const initialized = z.object({ result: z.object({ instructions: z.string() }) }).parse(
+    await rpc(
+      "initialize",
+      {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "fixture", version: "1" },
+      },
+      bearer,
+    ),
+  ).result.instructions;
+  expect(initialized).not.toMatch(/No .*transaction deletion are exposed/);
+  expect(initialized).toMatch(/delete_transaction/);
+});
+
+test("delete_transaction refuses a read grant, another Owner, a revoked grant and loose input, and keeps every row", async () => {
+  const reader = await token();
+  expect(await tool("delete_transaction", { id: "tx-1" }, reader)).toMatchObject({
+    result: { isError: true },
+  });
+  expect(await txCount()).toBe(3);
+
+  const bob = await enable("bob");
+  expect(await tool("delete_transaction", { id: "tx-1" }, bob)).toMatchObject({
+    result: { isError: true },
+  });
+  expect(await txCount()).toBe(3);
+  expect(await txCount("bob")).toBe(1);
+
+  const alice = await enable();
+  for (const args of [{}, { id: "" }, { id: "tx-1", userId: "bob" }]) {
+    expect(JSON.stringify(await tool("delete_transaction", args, alice))).toMatch(
+      /"error"|"isError":true/,
+    );
+  }
+  expect(await txCount()).toBe(3);
+
+  expect((await app("ai/access", { consentId: "consent-alice", access: "revoked" })).status).toBe(
+    200,
+  );
+  expect(JSON.stringify(await tool("delete_transaction", { id: "tx-1" }, alice))).toMatch(
+    /"error"|"isError":true/,
+  );
+  expect(await txCount()).toBe(3);
+});
+
+test("a grant that changed after the tool read it cannot delete, and the live generation can", async () => {
+  await enable();
+  const grant = z
+    .object({ consentId: z.string(), clientId: z.string(), generation: z.number() })
+    .parse(
+      await db
+        .prepare("SELECT consentId, clientId, generation FROM mcpGrants WHERE userId = 'alice'")
+        .first(),
+    );
+  const ledger = new Ledger(db, "alice");
+  expect((await app("ai/access", { consentId: "consent-alice", access: "write" })).status).toBe(
+    200,
+  );
+
+  await expect(ledger.deleteTransaction("tx-1", grant)).rejects.toMatchObject({ status: 403 });
+  expect(await txCount()).toBe(3);
+
+  await expect(
+    ledger.deleteTransaction("tx-1", { ...grant, generation: grant.generation + 1 }),
+  ).resolves.toMatchObject({ id: "tx-1" });
+  expect(await txCount()).toBe(2);
+});
