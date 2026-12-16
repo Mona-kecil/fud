@@ -1,12 +1,13 @@
 import { mediaSpec } from "../domain/ingestion";
 import { jakartaDate, validateToday } from "../domain/spendingRules";
-import { extractWithGemini, resolveGroupSuggestion } from "./ai-extract";
+import { extractWithGemini } from "./ai-extract";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
 import { GroupChanges } from "./group-changes";
 import { Ingestion } from "./ingestion";
 import { Ledger } from "./ledger";
 import type { McpOwner } from "./mcp-auth";
+import { resolveGroupSuggestion } from "./payee-ai";
 
 async function readBoundedBytes(request: Request, maxBytes: number): Promise<Uint8Array> {
   const reader = request.body?.getReader();
@@ -76,15 +77,13 @@ export async function ingestMediaUpload(
 
   const ledger = new Ledger(env.DB, userId);
   const payees = await ledger.payeeMap();
-  const suggestion = await resolveGroupSuggestion(env, extracted.counterparty, payees, {
-    notes: extracted.notes,
-    paymentMethod: extracted.paymentMethod,
+  const suggestion = await resolveGroupSuggestion(env, userId, extracted.counterparty, payees, {
     amountMinor: extracted.amountMinor,
     currency: extracted.currency,
     allowOwn: options.caller === undefined,
   });
 
-  // Deterministic Payee history/keywords take priority; otherwise keep Gemini's or Clef's suggestion.
+  // Deterministic Payee history/keywords take priority; otherwise keep Gemini's suggestion.
   let suggestedGroupId = extracted.suggestedGroupId ?? null;
   let suggestionSource = extracted.suggestionSource ?? null;
   if (suggestion.source === "deterministic" && suggestion.groupId !== null) {
@@ -92,7 +91,7 @@ export async function ingestMediaUpload(
     suggestionSource = "deterministic";
   } else if (suggestedGroupId === null && suggestion.groupId !== null) {
     suggestedGroupId = suggestion.groupId;
-    suggestionSource = suggestion.source === "clef" ? "clef" : null;
+    suggestionSource = "gemini";
   }
 
   const ingestion = new Ingestion(env.DB, userId);

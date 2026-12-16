@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
 
@@ -23,31 +22,6 @@ const LEGACY_TABLES = [
 
 function wranglerBin() {
   return path.resolve("node_modules/.bin/wrangler");
-}
-
-function readWranglerAuth() {
-  const tokenFromEnv = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  const accountFromEnv = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-  if (tokenFromEnv && accountFromEnv) return { token: tokenFromEnv, accountId: accountFromEnv };
-
-  const cfgPath = path.join(os.homedir(), ".config/.wrangler/config/default.toml");
-  const token =
-    tokenFromEnv ??
-    (fs.existsSync(cfgPath)
-      ? fs.readFileSync(cfgPath, "utf8").match(/^\s*oauth_token\s*=\s*"([^"]+)"/m)?.[1]
-      : undefined);
-
-  let accountId = accountFromEnv;
-  if (!accountId && token) {
-    const out = execFileSync(wranglerBin(), ["whoami"], { encoding: "utf8" });
-    accountId = out.match(/\b([0-9a-f]{32})\b/)?.[1];
-  }
-  if (!token || !accountId) {
-    throw new Error(
-      "Missing Cloudflare auth. Log in with `wrangler login` or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.",
-    );
-  }
-  return { token, accountId };
 }
 
 function d1Query(sql) {
@@ -99,7 +73,11 @@ function samplePdfBytes() {
 
 async function loadAiModule() {
   const bundle = await build({
-    entryPoints: ["worker/ai-extract.ts"],
+    stdin: {
+      contents: 'export * from "./worker/ai-extract.ts"; export * from "./worker/payee-ai.ts";',
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
     bundle: true,
     write: false,
     format: "esm",
@@ -149,42 +127,6 @@ function checkStagingD1() {
   console.log(`PASS staging D1: ${total_tx} transactions, 0 bad provenance, 9 legacy tables gone`);
 }
 
-async function checkLiveClef(aiMod) {
-  const { token, accountId } = readWranglerAuth();
-  const liveAi = {
-    async run(model, input) {
-      const res = await fetch(
-        `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`,
-        {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-          body: JSON.stringify(input),
-        },
-      );
-      if (!res.ok) throw new Error(`Workers AI HTTP ${res.status}`);
-      return res.json();
-    },
-  };
-
-  const cases = [
-    ["KLINIK GIGI SEHAT", 35_000_000, "health"],
-    ["WARUNG SATE PAK BUDI", 4_500_000, "food"],
-    ["PT MAJU JAYA ABADI", 15_000_000, null],
-  ];
-  for (const [counterparty, amountMinor, expectedGroup] of cases) {
-    const out = await aiMod.suggestGroupWithClef({ AI: liveAi }, counterparty, {
-      amountMinor,
-      currency: "IDR",
-    });
-    assert.equal(
-      out?.groupId ?? null,
-      expectedGroup,
-      `Clef ${counterparty}: expected ${expectedGroup}, got ${JSON.stringify(out)}`,
-    );
-  }
-  console.log("PASS live Workers AI (@cf/cloudflare/clef-flash): 3/3 merchants matched");
-}
-
 function readGeminiKey() {
   if (process.env.GEMINI_API_KEY?.trim()) return process.env.GEMINI_API_KEY.trim();
   const keyFile = process.env.GEMINI_API_KEY_FILE?.trim();
@@ -217,9 +159,36 @@ async function checkLiveGemini(aiMod) {
   console.log(`PASS live Gemini PDF (${Date.now() - t0} ms): ${pdfResult.counterparty}`);
 }
 
+// The expected Group is a soft check: the model may answer null, and keywords may settle a name first.
+async function checkLiveGeminiPayees(aiMod) {
+  const key = readGeminiKey();
+  if (!key) return;
+  const noSavedPayees = {
+    prepare: () => ({ bind: () => ({ all: async () => ({ results: [] }) }) }),
+  };
+  const cases = [
+    ["TIX ID", "entertainment"],
+    ["XXI", "entertainment"],
+    ["INDOMARET", "groceries"],
+  ];
+  for (const [counterparty, expected] of cases) {
+    const out = await aiMod.resolveGroupSuggestion(
+      { DB: noSavedPayees, GEMINI_API_KEY: key },
+      "live-check",
+      counterparty,
+      new Map(),
+      { amountMinor: 5_000_000, currency: "IDR" },
+    );
+    const verdict = out.groupId === expected ? "ok" : "differs";
+    console.log(
+      `${verdict} live Gemini Payee ${counterparty}: ${out.groupId} via ${out.source} (expected ${expected})`,
+    );
+  }
+}
+
 const aiMod = await loadAiModule();
 await checkStagingHttp();
 if (!skipD1) checkStagingD1();
-await checkLiveClef(aiMod);
 await checkLiveGemini(aiMod);
+await checkLiveGeminiPayees(aiMod);
 console.log("Live verification complete.");

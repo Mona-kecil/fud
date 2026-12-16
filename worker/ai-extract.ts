@@ -1,37 +1,11 @@
 import { z } from "zod";
-import { suggestGroup } from "../domain/groupSuggestion";
 import { groups, type GroupId } from "../domain/groups";
 import type { DraftInput } from "../domain/ingestion";
-import { payeeKey } from "../domain/payee";
 import { validateToday } from "../domain/spendingRules";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
 
-export const CLEF_MODEL = "@cf/cloudflare/clef-flash";
-const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-const DEFAULT_CLEF_CONFIDENCE = 0.5;
-
-const CLEF_CRITERIA: Record<Exclude<GroupId, "own"> | "unknown", string> = {
-  food: "Food & drink (restaurants, cafes, warung, bakeries, coffee, street food)",
-  groceries: "Groceries (supermarkets, minimarkets, fresh produce, household food staples)",
-  transport: "Transport (ride-hailing, fuel, tolls, parking, commuter transit)",
-  shopping: "Shopping (clothing, electronics, marketplaces, retail goods)",
-  personal: "Personal care (barbershop, salon, skincare, laundry, gym)",
-  entertainment: "Entertainment (cinema, games, concerts, hobbies, recreation)",
-  subscriptions: "Subscriptions (recurring SaaS, streaming, cloud, memberships)",
-  bills: "Bills & utilities (electricity PLN, water, internet, mobile post-paid)",
-  rent: "Rent & housing (monthly rent, kos, apartment maintenance, mortgage)",
-  insurance: "Insurance (health, life, vehicle, property insurance premiums)",
-  health: "Health (clinics, pharmacies, hospitals, dentists, doctors)",
-  travel: "Travel (flights, hotels, intercity trains, vacation bookings)",
-  education: "Education (courses, tuition, books, schools, training)",
-  gifts: "Gifts & donations (charity, zakat, gifts, flowers)",
-  fees: "Fees & taxes (bank admin fees, government taxes, duties)",
-  wallets: "Cash & e-wallets (ATM cash, top-ups to GoPay, OVO, Dana, ShopeePay)",
-  people: "People (transfers or payments to an individual person's name)",
-  other: "Other clear business category that fits none of the groups above",
-  unknown: "Unknown or generic business name with not enough evidence to pick a category",
-};
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 const spendingGroups = groups.filter(({ id }) => id !== "own");
 const spendingGroupIds = spendingGroups.map(({ id }) => id) as [
@@ -39,7 +13,6 @@ const spendingGroupIds = spendingGroups.map(({ id }) => id) as [
   ...Exclude<GroupId, "own">[],
 ];
 const spendingGroupSchema = z.enum(spendingGroupIds);
-export type SpendingGroupId = z.infer<typeof spendingGroupSchema>;
 
 const geminiExtractionSchema = z.object({
   amount: z.number().positive().nullable(),
@@ -199,160 +172,4 @@ export async function extractWithGemini(
     confidence: null,
     reference: extracted.data.reference ?? null,
   };
-}
-
-const clefChoiceEntry = z.object({
-  choice: z.string().optional(),
-  value: z.string().optional(),
-  label: z.string().optional(),
-  confidence: z.number().min(0).max(1).optional(),
-  probability: z.number().min(0).max(1).optional(),
-  probabilities: z.record(z.string(), z.number().min(0).max(1)).optional(),
-});
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function parseClefGroupResponse(
-  raw: unknown,
-  minConfidence = DEFAULT_CLEF_CONFIDENCE,
-): { groupId: SpendingGroupId; confidence: number } | null {
-  if (!isRecord(raw)) return null;
-  const envelope = isRecord(raw.result) ? raw.result : raw;
-  const container =
-    (isRecord(envelope.answers) ? envelope.answers : null) ??
-    (isRecord(envelope.response) ? envelope.response : null) ??
-    envelope;
-  const candidate = container.group ?? container;
-  const parsed = clefChoiceEntry.safeParse(candidate);
-  if (!parsed.success) return null;
-
-  const rawChoice = parsed.data.choice ?? parsed.data.value ?? parsed.data.label;
-  let chosenKey: string | undefined = rawChoice?.split(":")[0]?.trim();
-  const probs = parsed.data.probabilities;
-  // Clef's `confidence` is normalized entropy across 16 options; prefer the chosen option's probability.
-  let confidence =
-    (chosenKey && probs && typeof probs[chosenKey] === "number" ? probs[chosenKey] : undefined) ??
-    parsed.data.probability ??
-    parsed.data.confidence;
-
-  if ((!chosenKey || confidence === undefined) && probs) {
-    let bestKey: string | undefined;
-    let bestProb = -1;
-    for (const [key, prob] of Object.entries(probs)) {
-      if (prob > bestProb) {
-        bestKey = key;
-        bestProb = prob;
-      }
-    }
-    if (bestKey !== undefined && bestProb >= 0) {
-      chosenKey = chosenKey ?? bestKey.split(":")[0]?.trim();
-      confidence = confidence ?? bestProb;
-    }
-  }
-  if (
-    !chosenKey ||
-    chosenKey === "unknown" ||
-    confidence === undefined ||
-    confidence < minConfidence
-  )
-    return null;
-  const validated = spendingGroupSchema.safeParse(chosenKey);
-  if (!validated.success) return null;
-  return { groupId: validated.data, confidence };
-}
-
-type WorkersAiRunner = {
-  run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
-};
-
-type ClefContext = {
-  notes?: string | null;
-  paymentMethod?: string | null;
-  amountMinor?: number;
-  currency?: string;
-  minConfidence?: number;
-};
-
-// Throws when the model call fails, so a caller can tell an outage from an abstention.
-export async function askClefForGroup(
-  env: Pick<Env, "AI">,
-  counterparty: string,
-  context: ClefContext = {},
-): Promise<{ groupId: SpendingGroupId; confidence: number } | null> {
-  if (!env.AI) return null;
-  const ai = env.AI as unknown as WorkersAiRunner;
-  const state = {
-    counterparty: counterparty.trim(),
-    ...(context.notes ? { notes: context.notes } : {}),
-    ...(context.paymentMethod ? { paymentMethod: context.paymentMethod } : {}),
-    ...(context.amountMinor !== undefined ? { amountMinor: context.amountMinor } : {}),
-    ...(context.currency ? { currency: context.currency } : {}),
-  };
-  const raw = await ai.run(CLEF_MODEL, {
-    model: "clef-flash",
-    state,
-    questions: {
-      group: {
-        type: "choice",
-        instructions:
-          "Classify this merchant into the single best personal finance spending group, or pick unknown if ambiguous.",
-        criteria: CLEF_CRITERIA,
-      },
-    },
-  });
-  return parseClefGroupResponse(raw, context.minConfidence ?? DEFAULT_CLEF_CONFIDENCE);
-}
-
-export async function suggestGroupWithClef(
-  env: Pick<Env, "AI">,
-  counterparty: string,
-  context: ClefContext = {},
-): Promise<{ groupId: SpendingGroupId; confidence: number } | null> {
-  try {
-    return await askClefForGroup(env, counterparty, context);
-  } catch {
-    return null;
-  }
-}
-
-export async function resolveGroupSuggestion(
-  env: Pick<Env, "AI">,
-  counterparty: string,
-  payees: ReadonlyMap<string, GroupId>,
-  context: {
-    notes?: string | null;
-    paymentMethod?: string | null;
-    amountMinor?: number;
-    currency?: string;
-    allowOwn?: boolean;
-  } = {},
-): Promise<{
-  payeeKey: string;
-  groupId: GroupId | null;
-  source: "deterministic" | "clef" | "none";
-  confidence: number | null;
-}> {
-  const key = payeeKey(counterparty);
-  const existing = payees.get(key) ?? null;
-  if (existing !== null) {
-    if (!context.allowOwn && existing === "own")
-      return { payeeKey: key, groupId: null, source: "none", confidence: null };
-    return { payeeKey: key, groupId: existing, source: "deterministic", confidence: 1 };
-  }
-  const deterministic = suggestGroup(key, payees);
-  if (deterministic !== null) {
-    return { payeeKey: key, groupId: deterministic, source: "deterministic", confidence: 1 };
-  }
-  const clef = await suggestGroupWithClef(env, counterparty, context);
-  if (clef !== null) {
-    return {
-      payeeKey: key,
-      groupId: clef.groupId,
-      source: "clef",
-      confidence: clef.confidence,
-    };
-  }
-  return { payeeKey: key, groupId: null, source: "none", confidence: null };
 }
