@@ -64,7 +64,7 @@
   class:credit
   onclick={inPlace(() => {
     markSeen(transaction._id);
-    openPayee(payeeKey(transaction.counterparty));
+    openPayee(payeeKey(transaction.counterparty), transaction);
   })}
 >
   <GroupIcon group={transaction.group} />

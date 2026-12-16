@@ -160,7 +160,7 @@ async function askGemini(
 async function savedPayees(db: D1Database, userId: string) {
   const { results } = await db
     .prepare(
-      `SELECT p.name, p."group", (SELECT COUNT(*) FROM transactions t
+      `SELECT p.name, p."group", (SELECT COUNT(*) FROM liveTransactions t
          WHERE t.userId = p.userId AND t.payeeKey = p.name) AS transactions
        FROM payees p WHERE p.userId = ?1`,
     )
@@ -181,7 +181,7 @@ async function candidates(env: AiEnv, userId: string) {
   const [{ results }, { payees, hints }] = await Promise.all([
     // SQLite returns the bare columns of the row that holds MAX(occurredAt).
     env.DB.prepare(
-      `SELECT payeeKey AS name, amountMinor, currency, MAX(occurredAt) AS latest FROM transactions t
+      `SELECT payeeKey AS name, amountMinor, currency, MAX(occurredAt) AS latest FROM liveTransactions t
        WHERE userId = ?1 AND direction = 'debit' AND incoming = 0 AND bankTransfer = 0
          AND EXISTS (SELECT 1 FROM gmailConnections c WHERE c.userId = t.userId)
          AND NOT EXISTS (SELECT 1 FROM payees p WHERE p.userId = t.userId AND p.name = t.payeeKey)

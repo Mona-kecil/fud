@@ -106,7 +106,7 @@ export class AiRecord {
       this.db
         .prepare(
           `SELECT t._id AS id, t.payeeKey, t.counterparty, t.amountMinor, t.currency, t.direction, t.incoming, t.occurredAt, p."group" AS groupId
-        FROM transactions t LEFT JOIN payees p ON p.userId = t.userId AND p.name = t.payeeKey
+        FROM liveTransactions t LEFT JOIN payees p ON p.userId = t.userId AND p.name = t.payeeKey
         WHERE t.userId = ? AND t.occurredAt >= ? AND t.occurredAt < ?
         AND (? IS NULL OR t.payeeKey = ?) AND (? = 0 OR p."group" IS ?)
         AND (? IS NULL OR t.currency = ?) AND (t.occurredAt < ? OR (t.occurredAt = ? AND t._id < ?))
@@ -175,7 +175,7 @@ export class AiRecord {
           `SELECT t.payeeKey, p."group" AS groupId, COUNT(*) AS transactions,
         MIN(t.occurredAt) AS firstAt, MAX(t.occurredAt) AS latestAt, MAX(t.bankTransfer) AS bankTransfer, MAX(t.incoming) AS hasIncoming,
         SUM(CASE WHEN t.currency = 'IDR' AND t.incoming=0 AND (p."group" IS NULL OR p."group" != 'own') THEN CASE WHEN t.direction = 'debit' THEN t.amountMinor ELSE -t.amountMinor END ELSE 0 END) AS spentMinor
-        FROM transactions t LEFT JOIN payees p ON p.userId = t.userId AND p.name = t.payeeKey
+        FROM liveTransactions t LEFT JOIN payees p ON p.userId = t.userId AND p.name = t.payeeKey
         WHERE t.userId = ? AND t.payeeKey > ? AND (? = 0 OR p."group" IS ?)
         GROUP BY t.payeeKey ORDER BY t.payeeKey LIMIT ?`,
         )

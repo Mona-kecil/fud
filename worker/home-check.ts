@@ -18,7 +18,7 @@ export async function checkHome(db: D1Database, now: number) {
   const row = await db
     .prepare(
       `SELECT
-    (SELECT MAX(occurredAt) FROM transactions WHERE userId=?1 AND occurredAt<?2) AS latest,
+    (SELECT MAX(occurredAt) FROM liveTransactions WHERE userId=?1 AND occurredAt<?2) AS latest,
     (SELECT MAX(date) FROM ownerDailySpending WHERE userId=?1 AND date<?3) AS projected`,
     )
     .bind(userId, before, jakartaDate(before))
@@ -38,7 +38,7 @@ export async function checkHome(db: D1Database, now: number) {
     SELECT COUNT(*) AS txCount,COALESCE(SUM(1-t.incoming),0) AS nonIncomingCount,
       COALESCE(SUM(CASE WHEN t.currency='IDR' AND t.incoming=0 AND COALESCE(p."group",'')!='own'
       THEN iif(t.direction='debit',t.amountMinor,-t.amountMinor) ELSE 0 END),0) AS spentMinor
-    FROM transactions t LEFT JOIN payees p ON p.userId=t.userId AND p.name=t.payeeKey
+    FROM liveTransactions t LEFT JOIN payees p ON p.userId=t.userId AND p.name=t.payeeKey
     WHERE t.userId=?1 AND t.occurredAt>=?2 AND t.occurredAt<?3
   ) SELECT 1 FROM actual a LEFT JOIN ownerDailySpending d ON d.userId=?1 AND d.date=?4
     WHERE a.txCount<>COALESCE(d.txCount,0) OR a.nonIncomingCount<>COALESCE(d.nonIncomingCount,0)

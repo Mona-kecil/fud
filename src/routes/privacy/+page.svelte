@@ -118,7 +118,7 @@
       Kamu bisa menyambungkan klien AI, misalnya asisten WhatsApp, melalui OAuth WorkOS. Dengan
       akses baca, asisten bisa membaca transaksi, Payee, Grup, ringkasan, dan aturan pengeluaran,
       termasuk transaksi dari Gmail. Asisten tidak menerima email, subjek, atau nomor referensi.
-      Dengan akses tulis, asisten bisa menambah transaksi dan mengubah Grup. Mengubah aturan
+      Dengan akses tulis, asisten bisa menambah dan menghapus transaksi serta mengubah Grup. Mengubah aturan
       pengeluaran perlu izin terpisah. Ubah atau cabut akses kapan saja di Pengaturan, bagian Akses
       AI. Data yang diterima asisten tunduk pada kebijakan penyedia asisten itu.
     </p>
@@ -278,7 +278,7 @@
       You can connect an AI client, such as a WhatsApp assistant, through WorkOS OAuth. With read
       access, the assistant can read transactions, payees, Groups, summaries, and spending rules,
       including transactions from Gmail. It does not receive email messages, subjects, or reference
-      numbers. With write access, it can add transactions and change Groups. Changing spending rules
+      numbers. With write access, it can add and delete transactions and change Groups. Changing spending rules
       needs a separate permission. Change or revoke access at any time in Settings, under Akses AI
       (AI access). Data the assistant receives falls under that assistant provider’s policy.
     </p>

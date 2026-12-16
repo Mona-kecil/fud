@@ -139,6 +139,25 @@ export async function saveSnapshot(owner: string, path: string, data: OwnerRecor
   }
 }
 
+/** Forget one Owner's stored records, so a deleted Transaction cannot return from storage. */
+export async function dropSnapshots(owner: string): Promise<void> {
+  const db = await database();
+  try {
+    const transaction = db.transaction("owners", "readwrite");
+    await bounded(
+      transaction,
+      new Promise<void>((resolve, reject) => {
+        transaction.objectStore("owners").delete(owner);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error);
+      }),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 export async function clearSnapshots(): Promise<void> {
   invalidate();
   const db = await database();

@@ -3,7 +3,13 @@ import { SvelteURL } from "svelte/reactivity";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { GmailStatus } from "../domain/gmail";
 import { defaultPreferences } from "../domain/preferences";
-import { generationKey, clearSnapshots, readSnapshot, saveSnapshot } from "../app/snapshot";
+import {
+  generationKey,
+  clearSnapshots,
+  dropSnapshots,
+  readSnapshot,
+  saveSnapshot,
+} from "../app/snapshot";
 import type { Bootstrap, Loaded } from "../src/lib/bootstrap";
 import type { RecordData } from "../src/lib/record-types";
 import { createOwner } from "../src/lib/owner.svelte";
@@ -16,6 +22,7 @@ vi.mock("../app/snapshot", () => ({
   readSnapshot: vi.fn(async () => undefined),
   saveSnapshot: vi.fn(async () => {}),
   clearSnapshots: vi.fn(async () => {}),
+  dropSnapshots: vi.fn(async () => {}),
 }));
 
 const gmail = { configured: true, connection: null };
@@ -27,7 +34,7 @@ const record = (today = day, spentMinor = 100): RecordData => ({
   latestEmailAt: null,
   publicKey: null,
 });
-const fetch = vi.fn<(path: string) => Promise<Response>>();
+const fetch = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>();
 let visibility: DocumentVisibilityState;
 let dispose: () => void;
 
@@ -390,4 +397,34 @@ test("Home checks a private revision, requests history only on demand and never 
   await vi.advanceTimersByTimeAsync(0);
   expect(owner.live.home?.spentMinor).toBe(0);
   expect(fetch).toHaveBeenCalledWith("/api/fud/home?today=2026-11-01", expect.anything());
+});
+
+test("a delete refreshes the record whether the server answers or not, and a success drops the stored snapshots first", async () => {
+  fetch.mockImplementation(async (path, init) => {
+    if (path.endsWith("gmail")) return Response.json(gmail);
+    if (path.endsWith("transaction/delete")) {
+      const { id } = JSON.parse(String(init?.body)) as { id: string };
+      if (id === "lost") throw new TypeError("offline");
+      if (id === "refused") return new Response(null, { status: 500 });
+      return Response.json({ deleted: true, id });
+    }
+    return Response.json(record());
+  });
+  const { live } = start();
+  const reads = () => fetch.mock.calls.filter(([path]) => path.includes("dashboard?")).length;
+  const base = reads();
+
+  await expect(live.deleteTransaction("lost")).rejects.toThrow();
+  expect(reads()).toBe(base + 1);
+  await expect(live.deleteTransaction("refused")).rejects.toThrow();
+  expect(reads()).toBe(base + 2);
+  expect(dropSnapshots).not.toHaveBeenCalled();
+
+  const order: string[] = [];
+  vi.mocked(dropSnapshots).mockImplementationOnce(async () => void order.push("drop"));
+  vi.mocked(saveSnapshot).mockImplementationOnce(async () => void order.push("save"));
+  await live.deleteTransaction("kept");
+  expect(reads()).toBe(base + 3);
+  expect(dropSnapshots).toHaveBeenCalledExactlyOnceWith("first");
+  expect(order).toEqual(["drop", "save"]);
 });

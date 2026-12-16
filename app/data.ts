@@ -31,6 +31,7 @@ async function write<T = unknown>(path: string, body: unknown): Promise<T | unde
 
 export const setPayeeGroup = (counterparty: string, group: GroupId | null, onlyUnassigned?: true) =>
   write<{ id: string | null }>("payee-group", { counterparty, group, onlyUnassigned });
+export const deleteTransaction = (id: string) => write("transaction/delete", { id });
 export const undoCorrection = (id: string) => write("ai/undo", { id });
 export const endRepeatingPayment = (payment: RepeatingPaymentEnd) =>
   write("repeating-end", payment);

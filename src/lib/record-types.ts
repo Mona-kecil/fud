@@ -75,5 +75,6 @@ export type Live = {
     onlyUnassigned?: true,
   ) => Promise<unknown>;
   undoCorrection?: (id: string) => Promise<void>;
+  deleteTransaction: (id: string) => Promise<unknown>;
   endRepeatingPayment: (payment: RepeatingPaymentEnd) => Promise<unknown>;
 };

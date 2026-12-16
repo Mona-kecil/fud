@@ -100,6 +100,11 @@ export const rejectDraftInput = z.strictObject({
   id: z.string().uuid(),
 });
 
+// Migrated rows keep ids that are not UUIDs, so accept any bounded string.
+export const deleteTransactionInput = z.strictObject({
+  id: z.string().min(1).max(200),
+});
+
 export type DuplicateCandidate = {
   transactionId: string;
   counterparty: string;

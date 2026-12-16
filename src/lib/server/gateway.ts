@@ -15,6 +15,7 @@ const writes = new Set([
   "preferences",
   "payee-group",
   "repeating-end",
+  "transaction/delete",
   "push/subscribe",
   "push/unsubscribe",
   "push/status",

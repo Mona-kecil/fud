@@ -752,3 +752,230 @@ test("BCA imports persist explicit transfer evidence and keep the full amount un
     [],
   );
 });
+
+const daily = (user: string, date: string) =>
+  db
+    .prepare("SELECT spentMinor, txCount FROM ownerDailySpending WHERE userId = ? AND date = ?")
+    .bind(user, date)
+    .first();
+const revisionOf = async (user: string) =>
+  Number(
+    await db
+      .prepare("SELECT revision FROM ownerHomeState WHERE userId = ?")
+      .bind(user)
+      .first("revision"),
+  );
+const rowCount = (table: "transactions" | "liveTransactions", user: string) =>
+  db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE userId = ?`).bind(user).first("n");
+const idOf = (user: string, amountMinor: number) =>
+  db
+    .prepare("SELECT _id FROM transactions WHERE userId = ? AND amountMinor = ?")
+    .bind(user, amountMinor)
+    .first<string>("_id");
+const mark = (id: string) =>
+  db
+    .prepare("SELECT deletedAt, deletedBy, deletedConsentId FROM transactions WHERE _id = ?")
+    .bind(id)
+    .first<{
+      deletedAt: number | null;
+      deletedBy: string | null;
+      deletedConsentId: string | null;
+    }>();
+
+test("deleting a Gmail Transaction marks it, fixes the day total and revision once, and a later sync cannot bring it back", async () => {
+  const alice = new Ledger(db, "alice");
+  const bob = new Ledger(db, "bob");
+  await alice.receive(bcaQrisEmail, "alice-connection");
+  await bob.receive(bcaQrisEmail, "bob-connection");
+  const [{ _id }] = (await alice.payee(payeeKey(bcaQrisTransaction.counterparty), "2026-10-09"))
+    .transactions;
+  const day = jakartaDate(bcaQrisTransaction.occurredAt);
+  const spent = { spentMinor: bcaQrisTransaction.amountMinor, txCount: 1 };
+  expect(await daily("alice", day)).toEqual(spent);
+  const before = await revisionOf("alice");
+  const bobBefore = await revisionOf("bob");
+
+  const started = Date.now();
+  await expect(alice.deleteTransaction(_id)).resolves.toEqual({ deleted: true, id: _id });
+
+  const marked = await mark(_id);
+  expect(marked).toMatchObject({ deletedBy: "owner", deletedConsentId: null });
+  expect(marked!.deletedAt).toBeGreaterThanOrEqual(started);
+  expect(marked!.deletedAt).toBeLessThanOrEqual(Date.now());
+  expect(await rowCount("transactions", "alice")).toBe(1);
+  expect(await rowCount("liveTransactions", "alice")).toBe(0);
+  expect(await daily("alice", day)).toBeNull();
+  expect(await revisionOf("alice")).toBe(before + 1);
+  expect(await revisionOf("bob")).toBe(bobBefore);
+  expect(await rowCount("liveTransactions", "bob")).toBe(1);
+  expect(await daily("bob", day)).toEqual(spent);
+  expect((await alice.recentEmails())[0].parse).toEqual({ status: "parsed", transactionId: _id });
+  expect(await alice.isParsed(bcaQrisEmail.gmailMessageId, "alice@gmail.example.com")).toBe(true);
+  expect(await alice.receive(bcaQrisEmail, "alice-connection")).toEqual({
+    inserted: false,
+    newTransaction: false,
+  });
+  expect(await rowCount("liveTransactions", "alice")).toBe(0);
+  expect((await alice.payee(payeeKey(bcaQrisTransaction.counterparty), "2026-10-09")).count).toBe(
+    0,
+  );
+});
+
+test("a hard delete of a deleted row or of its email takes nothing from the day total a second time", async () => {
+  const alice = new Ledger(db, "alice");
+  await seed("alice", [
+    transaction("Cafe", 40_000, "2026-10-12T10:00:00+07:00"),
+    transaction("Kiosk", 25_000, "2026-10-12T11:00:00+07:00"),
+  ]);
+  const [cafe, kiosk] = await Promise.all([idOf("alice", 40_000), idOf("alice", 25_000)]);
+  await alice.deleteTransaction(cafe!);
+  const kept = { spentMinor: 25_000, txCount: 1 };
+  expect(await daily("alice", "2026-10-12")).toEqual(kept);
+  const revision = await revisionOf("alice");
+
+  await db.prepare("DELETE FROM transactions WHERE _id = ?").bind(cafe).run();
+  expect(await daily("alice", "2026-10-12")).toEqual(kept);
+  expect(await revisionOf("alice")).toBe(revision);
+
+  await alice.deleteTransaction(kiosk!);
+  expect(await daily("alice", "2026-10-12")).toBeNull();
+  const emailId = await db
+    .prepare("SELECT emailId FROM transactions WHERE _id = ?")
+    .bind(kiosk)
+    .first<string>("emailId");
+  await db.prepare("DELETE FROM inboundEmails WHERE _id = ?").bind(emailId).run();
+  expect(await rowCount("transactions", "alice")).toBe(0);
+  expect(await daily("alice", "2026-10-12")).toBeNull();
+});
+
+test("a reference copy of a deleted Transaction stays out and announces nothing", async () => {
+  const alice = new Ledger(db, "alice");
+  const fixture = appleFixtures[0];
+  expect(await alice.receive(fixture.email, "alice-connection")).toEqual({
+    inserted: true,
+    newTransaction: true,
+  });
+  const name = payeeKey(fixture.transaction.counterparty);
+  const [{ _id }] = (await alice.payee(name, "2026-10-09")).transactions;
+  await alice.deleteTransaction(_id);
+
+  expect(
+    await alice.receive(
+      { ...fixture.email, gmailMessageId: "copy-after-delete" },
+      "alice-connection",
+    ),
+  ).toEqual({ inserted: true, newTransaction: false });
+
+  expect(await rowCount("liveTransactions", "alice")).toBe(0);
+  expect(await rowCount("transactions", "alice")).toBe(1);
+  expect((await alice.payee(name, "2026-10-09")).count).toBe(0);
+  expect(
+    await db
+      .prepare("SELECT COUNT(*) AS n FROM ownerDailySpending WHERE userId = 'alice'")
+      .first("n"),
+  ).toBe(0);
+  expect((await alice.recentEmails())[0].parse).toEqual({ status: "parsed", transactionId: _id });
+});
+
+test("a second delete succeeds and keeps the first mark, while an unknown or foreign id is a 404 that touches nothing", async () => {
+  const alice = new Ledger(db, "alice");
+  const bob = new Ledger(db, "bob");
+  await bob.receive(bcaQrisEmail, "bob-connection");
+  const [{ _id }] = (await bob.payee(payeeKey(bcaQrisTransaction.counterparty), "2026-10-09"))
+    .transactions;
+
+  await expect(alice.deleteTransaction(_id)).rejects.toMatchObject({ status: 404 });
+  await expect(alice.deleteTransaction("no-such-id")).rejects.toMatchObject({ status: 404 });
+  expect(await mark(_id)).toEqual({ deletedAt: null, deletedBy: null, deletedConsentId: null });
+  expect(await rowCount("liveTransactions", "bob")).toBe(1);
+
+  await bob.deleteTransaction(_id);
+  const first = await mark(_id);
+  await expect(bob.deleteTransaction(_id)).resolves.toEqual({ deleted: true, id: _id });
+  expect(await mark(_id)).toEqual(first);
+  await expect(alice.deleteTransaction(_id)).rejects.toMatchObject({ status: 404 });
+});
+
+test("a Payee moved to My accounts and back changes the day total only by its live Transactions", async () => {
+  const alice = new Ledger(db, "alice");
+  await seed("alice", [
+    transaction("Cafe", 40_000, "2026-10-12T10:00:00+07:00"),
+    transaction("Cafe", 25_000, "2026-10-12T11:00:00+07:00"),
+  ]);
+  await alice.deleteTransaction((await idOf("alice", 40_000))!);
+  expect(await daily("alice", "2026-10-12")).toEqual({ spentMinor: 25_000, txCount: 1 });
+
+  await alice.setPayeeGroup({ counterparty: "Cafe", group: "own" });
+  expect(await daily("alice", "2026-10-12")).toEqual({ spentMinor: 0, txCount: 1 });
+  await alice.setPayeeGroup({ counterparty: "Cafe", group: "food" });
+  expect(await daily("alice", "2026-10-12")).toEqual({ spentMinor: 25_000, txCount: 1 });
+});
+
+test("an edit to a deleted row moves no total, and clearing the mark counts the Transaction once again", async () => {
+  const alice = new Ledger(db, "alice");
+  await seed("alice", [
+    transaction("Cafe", 40_000, "2026-10-12T10:00:00+07:00"),
+    transaction("Kiosk", 25_000, "2026-10-12T11:00:00+07:00"),
+  ]);
+  const id = (await idOf("alice", 40_000))!;
+  await alice.deleteTransaction(id);
+  const kept = { spentMinor: 25_000, txCount: 1 };
+  const revision = await revisionOf("alice");
+
+  await db.prepare("UPDATE transactions SET amountMinor = 90_000 WHERE _id = ?").bind(id).run();
+  expect(await daily("alice", "2026-10-12")).toEqual(kept);
+  expect(await revisionOf("alice")).toBe(revision);
+
+  await db
+    .prepare("UPDATE transactions SET deletedAt = NULL, deletedBy = NULL WHERE _id = ?")
+    .bind(id)
+    .run();
+  expect(await daily("alice", "2026-10-12")).toEqual({ spentMinor: 115_000, txCount: 2 });
+  expect(await revisionOf("alice")).toBe(revision + 1);
+  expect(await rowCount("liveTransactions", "alice")).toBe(2);
+});
+
+test("the mark is all or nothing: a deleter needs a time, and the time needs a deleter", async () => {
+  await seed("alice", [transaction("Cafe", 40_000, "2026-10-12T10:00:00+07:00")]);
+  const id = (await idOf("alice", 40_000))!;
+  const update = (set: string) =>
+    db.prepare(`UPDATE transactions SET ${set} WHERE _id = ?`).bind(id).run();
+  await expect(update("deletedBy = 'owner'")).rejects.toThrow(/CHECK/i);
+  await expect(update("deletedAt = 1")).rejects.toThrow(/CHECK/i);
+  await expect(update("deletedAt = 1, deletedBy = 'robot'")).rejects.toThrow(/CHECK/i);
+  expect(await mark(id)).toEqual({ deletedAt: null, deletedBy: null, deletedConsentId: null });
+});
+
+test("every Ledger read leaves a deleted Transaction out", async () => {
+  const alice = new Ledger(db, "alice");
+  await seed("alice", [
+    transaction("Cafe", 40_000, "2026-10-05T10:00:00+07:00"),
+    transaction("Kiosk", 70_000, "2026-09-05T10:00:00+07:00"),
+  ]);
+  const today = "2026-10-09";
+  const before = await alice.dashboard("2026-10", today);
+  expect(before.data.earliestMonth).toBe("2026-09");
+  expect((await alice.spending("2026-09-01", "2026-10-01")).spentMinor).toBe(70_000);
+  await alice.deleteTransaction((await idOf("alice", 70_000))!);
+
+  const after = await alice.dashboard("2026-10", today);
+  expect(after.data.earliestMonth).toBe("2026-10");
+  expect((await alice.payee(payeeKey("Kiosk"), today)).count).toBe(0);
+  expect((await alice.month({ month: "2026-09" })).transactions).toEqual([]);
+  expect((await alice.history(today)).map(({ amountMinor }) => amountMinor)).toEqual([40_000]);
+  expect((await alice.spending("2026-09-01", "2026-10-01")).spentMinor).toBe(0);
+  expect(
+    (await alice.exportReport({ period: "monthly", anchorDate: "2026-09-15", today })).transactions,
+  ).toEqual([]);
+  expect(JSON.stringify(await alice.trends(today))).not.toContain("70000");
+});
+
+test("the live view lists every column of the table, so a new column cannot go missing from reads", async () => {
+  const columns = async (table: string) =>
+    (
+      await db
+        .prepare(`SELECT name FROM pragma_table_xinfo('${table}') ORDER BY name`)
+        .all<{ name: string }>()
+    ).results.map(({ name }) => name);
+  expect(await columns("liveTransactions")).toEqual(await columns("transactions"));
+});

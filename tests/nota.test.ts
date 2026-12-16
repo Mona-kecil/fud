@@ -1110,3 +1110,167 @@ test("an incoming transfer has a positive amount and never offers to classify a 
   expect(text(panel)).toContain("Masuk di Oktober Rp 50.000");
   expect(text(panel)).not.toMatch(/Ubah|Rata-rata pembayaran|Pengeluaran tiap bulan/);
 });
+
+const panel = () => container.querySelector<HTMLElement>('[role="dialog"]')!;
+const render = (live: Live) => act(async () => root.render(createElement(Nota, { live })));
+const picked = () => panel().querySelector('[aria-label="Transaksi yang dipilih"]');
+async function pickRide(live: Live, url = "/?month=2026-10") {
+  await mount(live, url);
+  await click(button(/Lantern Gate → Maple Court/));
+  await render(live);
+  expect(window.location.pathname).toBe("/payee");
+}
+const confirmDelete = async () => {
+  await click(button(/^Hapus transaksi /, panel()));
+  await click(button("Hapus", panel()));
+};
+
+test("a tapped Transaction is deleted only after a confirmation that names it", async () => {
+  const remove = vi.fn(() => new Promise<void>(() => {}));
+  const live = liveData({ deleteTransaction: remove });
+  await pickRide(live);
+
+  expect(text(picked()!)).toContain("Lantern Gate → Maple Court");
+  await click(button(/^Hapus transaksi Lantern Gate → Maple Court Rp\s101$/, panel()));
+  const ask = panel().querySelector('[role="group"]')!;
+  expect(text(ask)).toBe(
+    "Hapus transaksi ini? Lantern Gate → Maple Court · Rp 101 Tidak bisa dibatalkan. Hapus Batal",
+  );
+  expect(document.activeElement && text(document.activeElement)).toBe("Batal");
+  expect(remove).not.toHaveBeenCalled();
+
+  await click(button("Batal", panel()));
+  expect(panel().querySelector('[role="group"]')).toBeNull();
+  expect(picked()).not.toBeNull();
+  expect(remove).not.toHaveBeenCalled();
+
+  await confirmDelete();
+  expect(remove).toHaveBeenCalledExactlyOnceWith("ride");
+});
+
+test("Escape in the confirmation cancels it and keeps the panel open", async () => {
+  const remove = vi.fn(async () => {});
+  const live = liveData({ deleteTransaction: remove });
+  await pickRide(live);
+  await click(button(/^Hapus transaksi /, panel()));
+  await act(async () =>
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(panel().querySelector('[role="group"]')).toBeNull();
+  expect(button(/^Hapus transaksi /, panel())).toBe(document.activeElement);
+  expect(window.location.pathname).toBe("/payee");
+  expect(remove).not.toHaveBeenCalled();
+});
+
+test("confirming Hapus removes the row from the month list and the Payee panel before the server answers", async () => {
+  const pending = Promise.withResolvers<void>();
+  const live = liveData({ deleteTransaction: vi.fn(() => pending.promise) });
+  await pickRide(live);
+  const mentions = () => container.textContent!.match(/Lantern Gate → Maple Court/g)?.length ?? 0;
+  expect(mentions()).toBeGreaterThan(1);
+  expect(container.querySelector("#nota-ride")).not.toBeNull();
+
+  await confirmDelete();
+
+  expect(mentions()).toBe(0);
+  expect(container.querySelector("#nota-ride")).toBeNull();
+  expect(picked()).toBeNull();
+  expect(panel().querySelector('[aria-label="Transaksi penerima"]')!.textContent).not.toContain(
+    "Lantern Gate",
+  );
+  expect(text(panel())).toContain("Grab");
+  expect(window.location.pathname).toBe("/payee");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => pending.resolve());
+});
+
+test("confirming Hapus removes the row from Home's timeline at once", async () => {
+  const pending = Promise.withResolvers<void>();
+  const month = monthData();
+  const home = {
+    transactions: month.transactions,
+    spentMinor: month.spentMinor,
+    usualSpentMinor: month.usualSpentMinor,
+    rules: defaultPolicy,
+    days: [],
+    transfer: null,
+  };
+  const live = liveData({
+    data: undefined,
+    home,
+    deleteTransaction: vi.fn(() => pending.promise),
+  });
+  await pickRide(live, "/");
+  expect(container.querySelector("#nota-ride")).not.toBeNull();
+
+  await confirmDelete();
+
+  expect(container.querySelector("#nota-ride")).toBeNull();
+  expect(container.textContent).not.toContain("Lantern Gate");
+  await act(async () => pending.resolve());
+});
+
+test("a failed delete brings the row back with the failure and a retry that removes it again", async () => {
+  const remove = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("private"))
+    .mockReturnValueOnce(new Promise(() => {}));
+  const live = liveData({ deleteTransaction: remove });
+  await pickRide(live);
+  await confirmDelete();
+
+  const failure = container.querySelector('[role="alert"]')!;
+  expect(text(failure)).toBe("Gagal menghapus transaksi Grab. Coba lagi");
+  expect(text(container)).not.toContain("private");
+  expect(picked()).not.toBeNull();
+  expect(container.querySelector("#nota-ride")).not.toBeNull();
+
+  await click(button("Coba lagi"));
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(picked()).toBeNull();
+  expect(container.querySelector("#nota-ride")).toBeNull();
+});
+
+test("a second tap on the same delete while it is pending sends nothing more", async () => {
+  const remove = vi.fn(() => new Promise<void>(() => {}));
+  await pickRide(liveData({ deleteTransaction: remove }));
+  await confirmDelete();
+  expect(remove).toHaveBeenCalledOnce();
+  expect(container.querySelector('[role="group"]')).toBeNull();
+});
+
+test("after deleting one of several Transactions, focus lands on the Payee heading", async () => {
+  const live = liveData({ deleteTransaction: vi.fn(() => new Promise<void>(() => {})) });
+  await pickRide(live);
+  await confirmDelete();
+
+  const heading = panel().querySelector("h1")!;
+  expect(heading.getAttribute("tabindex")).toBe("-1");
+  expect(document.activeElement).toBe(heading);
+});
+
+test("deleting the last Transaction of a Payee closes the panel", async () => {
+  const only = payeeData();
+  const rest = only.transactions.filter(({ _id }) => _id === "ride");
+  const live = liveData({
+    usePayee: () => ({ ...only, ...summarizePayee(rest, null, "2026-10-09"), transactions: rest }),
+    deleteTransaction: vi.fn(() => new Promise<void>(() => {})),
+  });
+  await pickRide(live);
+  const back = vi.spyOn(window.history, "back");
+
+  await confirmDelete();
+
+  expect(back).toHaveBeenCalledOnce();
+});
+
+test("opening a Payee from a Suggestion or report offers no delete", async () => {
+  await mount(liveData(), "/payee?name=GRAB&month=2026-10");
+  expect(picked()).toBeNull();
+  expect(
+    [...panel().querySelectorAll("button")].some((item) => /^Hapus/.test(text(item) ?? "")),
+  ).toBe(false);
+});

@@ -105,7 +105,7 @@ type Query = [string, ...(number | string)[]];
 const visibleSql = DAY_LIMITS.map((limit, offset) => {
   const midnight = `(SELECT unixepoch(date || 'T00:00:00+07:00')*1000 FROM ownerDailySpending
     WHERE userId=?1 AND date BETWEEN ?2 AND ?3 ORDER BY date DESC LIMIT 1 OFFSET ${offset})`;
-  return `SELECT * FROM (SELECT ${transactionColumns} FROM transactions
+  return `SELECT * FROM (SELECT ${transactionColumns} FROM liveTransactions
     WHERE userId=?1 AND occurredAt>=${midnight} AND occurredAt<${midnight}+86400000
     ORDER BY occurredAt DESC,_id DESC LIMIT ${limit})`;
 }).join(" UNION ALL ");
@@ -144,7 +144,7 @@ export function homeQueries(userId: string, today: string): Query[] {
     ],
     [visibleSql, userId, month + "-01", today],
     [
-      `SELECT ${aliasedTransactionColumns} FROM transactions t
+      `SELECT ${aliasedTransactionColumns} FROM liveTransactions t
        LEFT JOIN payees p ON p.userId=t.userId AND p.name=t.payeeKey
        WHERE t.userId=?1 AND t.occurredAt>=?2 AND t.occurredAt<?3
          AND t.bankTransfer=1 AND t.currency='IDR' AND t.direction='debit'
@@ -259,7 +259,7 @@ export async function reconcileHome(
            ) AS spentMinor,
            COUNT(*) AS txCount,
            SUM(CASE WHEN t.incoming = 0 THEN 1 ELSE 0 END) AS nonIncomingCount
-         FROM transactions t
+         FROM liveTransactions t
          LEFT JOIN payees p ON p.userId = t.userId AND p.name = t.payeeKey
          WHERE t.userId = ?
          GROUP BY t.userId, date`,

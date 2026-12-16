@@ -125,7 +125,7 @@ export class Ingestion {
     const { results } = await this.db
       .prepare(
         `SELECT _id AS id, amountMinor, currency, direction, counterparty, payeeKey, occurredAt
-         FROM transactions
+         FROM liveTransactions
          WHERE userId = ? AND currency = ? AND amountMinor = ? AND occurredAt >= ? AND occurredAt <= ?
          ORDER BY occurredAt DESC LIMIT 20`,
       )
@@ -242,6 +242,8 @@ export class Ingestion {
         `SELECT id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt
          FROM ingestionSources
          WHERE userId = ? AND status = ? AND (status <> 'draft' OR expiresAt > ?)
+         AND (status <> 'committed' OR EXISTS (SELECT 1 FROM liveTransactions t
+           WHERE t.userId = ingestionSources.userId AND t._id = ingestionSources.transactionId))
          ORDER BY createdAt DESC, id DESC LIMIT ?`,
       )
       .bind(this.userId, status, now, limit)
@@ -346,6 +348,15 @@ export class Ingestion {
     const now = options.now ?? Date.now();
     const row = await this.readRow(id);
     if (row.status === "committed" && row.transactionId) {
+      // A deleted Transaction keeps its source committed: the prune removes rejected
+      // sources, and its cascade would erase the deletion mark.
+      const deleted = await this.db
+        .prepare(
+          "SELECT 1 FROM transactions WHERE userId = ? AND _id = ? AND deletedAt IS NOT NULL",
+        )
+        .bind(this.userId, row.transactionId)
+        .first();
+      if (deleted) throw new HttpError(409, "This draft's Transaction was deleted.");
       return { draft: toDraftView(row), transactionId: row.transactionId, alreadyCommitted: true };
     }
     if (row.status === "rejected") throw new HttpError(409, "This draft was already rejected.");
@@ -480,7 +491,10 @@ export class Ingestion {
           error.message,
         )
       ) {
-        throw new HttpError(409, "A Transaction with this reference already exists.");
+        throw new HttpError(
+          409,
+          "A Transaction with this reference exists or was deleted. Set reference to null with update_draft to save it.",
+        );
       }
       throw error;
     }

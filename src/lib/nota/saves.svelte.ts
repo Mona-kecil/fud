@@ -2,6 +2,8 @@ import { payeeKey, type GroupSave, type RepeatingPaymentEnd } from "../../../app
 import type { Live } from "../record-types";
 import type { GroupId } from "../../../domain/groups";
 
+export type TransactionDelete = { id: string; counterparty: string };
+
 export const sameEnd = (a: RepeatingPaymentEnd, b: RepeatingPaymentEnd) =>
   payeeKey(a.counterparty) === payeeKey(b.counterparty) &&
   a.currency === b.currency &&
@@ -68,11 +70,19 @@ export function createSaves(live: () => Live) {
     ({ counterparty, currency, lastPaidAt }) =>
       live().endRepeatingPayment({ counterparty, currency, lastPaidAt }),
   );
+  const deletions = createWrites<TransactionDelete>(
+    (a, b) => a.id === b.id,
+    ({ id }) => live().deleteTransaction(id),
+  );
   return {
     corrections,
     endings,
+    deletions,
     get pendingGroups() {
       return new Map(corrections.pending.map(({ name, group }) => [name, group]));
+    },
+    get pendingDeletions(): ReadonlySet<string> {
+      return new Set(deletions.pending.map(({ id }) => id));
     },
     undo: {
       get receipt() {
@@ -122,6 +132,7 @@ export function createSaves(live: () => Live) {
       disposed = true;
       corrections.dispose();
       endings.dispose();
+      deletions.dispose();
     },
   };
 }

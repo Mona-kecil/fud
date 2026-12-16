@@ -81,3 +81,27 @@ test("snapshots stay Owner-scoped, keep the current and recent months, and clear
   expect(await afterSignOut.readSnapshot("first", path("2026-10"))).toBeUndefined();
   expect(await afterSignOut.readSnapshot("second", path("2026-08"))).toBeUndefined();
 });
+
+test("dropping one Owner's snapshots leaves no stored row to restore, and spares the others", async () => {
+  vi.resetModules();
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  localStorage.clear();
+  const { readSnapshot, saveSnapshot, dropSnapshots } = await import("../app/snapshot");
+  const data = {
+    data: monthData(),
+    trends: { today: "2026-10-09", months: [], groups: [] },
+    latestEmailAt: null,
+    publicKey: null,
+    preferences: { ...defaultPreferences, onboarded: true },
+  };
+  const path = "dashboard?month=2026-10&today=2026-10-09";
+  await saveSnapshot("first", path, data);
+  await saveSnapshot("second", path, data);
+
+  await dropSnapshots("first");
+
+  expect(await readSnapshot("first", path)).toBeUndefined();
+  expect(await readSnapshot("second", path)).toEqual(data);
+  await saveSnapshot("first", path, data);
+  expect(await readSnapshot("first", path)).toEqual(data);
+});

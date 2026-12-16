@@ -6,6 +6,7 @@
   import { setNota, type Live, type Nota } from "./context";
   import { useWide, useReducedMotion } from "./hooks.svelte";
   import { createSaves, sameEnd } from "./saves.svelte";
+  import { hideDeleted } from "./deletions.svelte";
   import { go, screenAt, screenHref, type Screen } from "./navigation";
   import AppHeader from "./AppHeader.svelte";
   import Reports from "./Reports.svelte";
@@ -60,6 +61,11 @@
   const saves = createSaves(() => live);
   const pendingGroups = $derived(saves.pendingGroups);
   const historyPending = $derived(pendingGroups.size > 0);
+  const pendingDeletions = $derived(saves.pendingDeletions);
+  const shown = hideDeleted(
+    () => live,
+    () => pendingDeletions,
+  );
 
   let targetTransaction = $state<string | null>(null);
   onDestroy(saves.dispose);
@@ -143,7 +149,7 @@
   }
   function showTransaction(id: string) {
     const next = inboxPageForTransaction({
-      transactions: live.data?.transactions ?? live.home?.transactions ?? [],
+      transactions: shown.data?.transactions ?? shown.home?.transactions ?? [],
       id,
     });
     if (next === null) return;
@@ -155,7 +161,7 @@
     void routePath;
     void selection;
     void screen;
-    void live.data;
+    void shown.data;
     const frame = requestAnimationFrame(() => {
       const row = document.getElementById(`nota-${targetTransaction}`);
       if (row) {
@@ -166,13 +172,13 @@
     return () => cancelAnimationFrame(frame);
   });
   const data = $derived.by(() => {
-    const record = live.data;
+    const record = shown.data;
     if (!record || !historyPending) return record;
     return projectMonth(record, pendingGroups, live.month, live.today);
   });
   const nota: Nota = {
     get live() {
-      return live;
+      return shown;
     },
     get data() {
       return data;
@@ -197,6 +203,8 @@
     payeeHref,
     saveGroup: saves.save,
     undo: saves.undo,
+    deleteTransaction: (transaction) => void saves.deletions.submit(transaction),
+    closePayee,
     endPayment: saves.endings.submit,
     ending: (payment) => saves.endings.pending.some((save) => sameEnd(save, payment)),
   };
@@ -258,9 +266,9 @@
               <Settings />
             {:else if screen === "reports" || screen === "trends" || screen === "repeating"}
               <Reports {screen} />
-            {:else if !live.data && !(screen === "daily" && live.home)}
+            {:else if !shown.data && !(screen === "daily" && shown.home)}
               <p class={styles.lead} role="status">
-                {live.data === null
+                {shown.data === null
                   ? "Catatan belum dapat dimuat. Coba muat ulang."
                   : "Memuat bulan ini…"}
               </p>
@@ -282,6 +290,10 @@
       errors={saves.endings.errors}
       onRetry={saves.endings.submit}
       action="mengakhiri pembayaran rutin ke"
+    /><SaveErrors
+      errors={saves.deletions.errors}
+      onRetry={saves.deletions.submit}
+      action="menghapus transaksi"
     />
   </div>
   <Notifications {showTransaction} />
