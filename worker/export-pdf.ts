@@ -6,7 +6,7 @@ import interBold from "./fonts/inter-bold";
 import interRegular from "./fonts/inter-regular";
 import jakartaBold from "./fonts/plus-jakarta-sans-bold";
 import jakartaRegular from "./fonts/plus-jakarta-sans-regular";
-import { fontRuns } from "./pdf-text";
+import { fontRuns, truncateMiddle } from "./pdf-text";
 
 const decode = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
@@ -80,10 +80,7 @@ export async function formatPdfReport(report: PeriodReport): Promise<Uint8Array>
   }
 
   function fit(value: string, size: number, width: number, weight: Weight): string {
-    if (measure(value, size, weight) <= width) return value;
-    let cut = value;
-    while (cut.length > 1 && measure(`${cut}…`, size, weight) > width) cut = cut.slice(0, -1);
-    return `${cut.trimEnd()}…`;
+    return truncateMiddle(value, (candidate) => measure(candidate, size, weight) <= width);
   }
 
   let page: PDFPage = doc.addPage([PAGE.width, PAGE.height]);
