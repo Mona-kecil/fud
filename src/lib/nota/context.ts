@@ -24,7 +24,6 @@ export type Nota = {
   saveGroup: ReturnType<typeof createSaves>["save"];
   undo: ReturnType<typeof createSaves>["undo"];
   deleteTransaction: (transaction: TransactionDelete) => void;
-  deleting: (id: string) => boolean;
   closePayee: () => void;
   endPayment: (payment: RepeatingPaymentEnd) => void;
   ending: (payment: RepeatingPaymentEnd) => boolean;

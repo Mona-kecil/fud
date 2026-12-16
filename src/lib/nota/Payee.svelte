@@ -42,6 +42,15 @@
   $effect(() => {
     if (nota.selectedTransaction && payee.transactions.length === 0) nota.closePayee();
   });
+  // The row leaves the page when the Owner confirms. Focus stays on the page, not <body>.
+  let heading = $state<HTMLHeadingElement>();
+  let wasSelected = false;
+  $effect(() => {
+    const isSelected = selected !== undefined;
+    if (wasSelected && !isSelected && payee.transactions.length > 0)
+      heading?.focus({ preventScroll: true });
+    wasSelected = isSelected;
+  });
   let visible = $state(3);
   let revealed = $state<string | null>(null);
   function revealHeading(element: HTMLHeadingElement, selected: boolean) {
@@ -91,7 +100,9 @@
   });
 </script>
 
-<h1 class={styles.screenTitle}>{displayName(payee.counterparty) || "Tanpa nama"}</h1>
+<h1 bind:this={heading} class={styles.screenTitle} tabindex="-1">
+  {displayName(payee.counterparty) || "Tanpa nama"}
+</h1>
 {#if selected}
   <section class="picked" aria-label="Transaksi yang dipilih">
     <div>

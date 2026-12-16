@@ -9,7 +9,6 @@
   const nota = getNota();
   let asking = $state(false);
   let trigger = $state<HTMLButtonElement>();
-  const pending = $derived(nota.deleting(transaction._id));
   const name = $derived(transactionName(transaction));
   const amount = $derived(
     (transaction.direction === "credit" ? "+" : "") +
@@ -26,7 +25,7 @@
   }
   // Escape ends the question and must not also close the panel behind it.
   function escape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || pending) return;
+    if (event.key !== "Escape") return;
     event.preventDefault();
     void cancel();
   }
@@ -41,23 +40,8 @@
     <p>{name} · {amount}</p>
     <p>Tidak bisa dibatalkan.</p>
     <div class="actions">
-      <button
-        class={styles.button}
-        data-danger
-        disabled={pending}
-        onclick={remove}
-        onkeydown={escape}
-      >
-        {pending ? "Menghapus…" : "Hapus"}
-      </button>
-      <button
-        class={styles.button}
-        data-quiet
-        disabled={pending}
-        onclick={cancel}
-        onkeydown={escape}
-        use:focusCancel
-      >
+      <button class={styles.button} data-danger onclick={remove} onkeydown={escape}>Hapus</button>
+      <button class={styles.button} data-quiet onclick={cancel} onkeydown={escape} use:focusCancel>
         Batal
       </button>
     </div>

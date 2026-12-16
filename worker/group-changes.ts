@@ -128,7 +128,7 @@ export class GroupChanges {
       );
     const { results } = await this.db
       .prepare(
-        `SELECT t.payeeKey, p."group",p.ownerConfirmed, COUNT(*) AS transactions FROM transactions t
+        `SELECT t.payeeKey, p."group",p.ownerConfirmed, COUNT(*) AS transactions FROM liveTransactions t
        LEFT JOIN payees p ON p.userId = t.userId AND p.name = t.payeeKey
        WHERE t.userId = ? AND t.payeeKey IN (SELECT json_extract(value, '$.payeeKey') FROM json_each(?))
        GROUP BY t.payeeKey`,

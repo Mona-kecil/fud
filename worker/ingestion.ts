@@ -125,7 +125,7 @@ export class Ingestion {
     const { results } = await this.db
       .prepare(
         `SELECT _id AS id, amountMinor, currency, direction, counterparty, payeeKey, occurredAt
-         FROM transactions
+         FROM liveTransactions
          WHERE userId = ? AND currency = ? AND amountMinor = ? AND occurredAt >= ? AND occurredAt <= ?
          ORDER BY occurredAt DESC LIMIT 20`,
       )
@@ -348,7 +348,19 @@ export class Ingestion {
     if (row.status === "committed" && row.transactionId) {
       return { draft: toDraftView(row), transactionId: row.transactionId, alreadyCommitted: true };
     }
-    if (row.status === "rejected") throw new HttpError(409, "This draft was already rejected.");
+    if (row.status === "rejected") {
+      // Deleting the Transaction retires its source, so say that instead of "rejected".
+      const deleted = await this.db
+        .prepare(
+          "SELECT 1 FROM transactions WHERE userId = ? AND sourceId = ? AND deletedAt IS NOT NULL",
+        )
+        .bind(this.userId, id)
+        .first();
+      throw new HttpError(
+        409,
+        deleted ? "This draft's Transaction was deleted." : "This draft was already rejected.",
+      );
+    }
     if (row.expiresAt <= now) throw new HttpError(409, "This draft expired. Create a new one.");
     requireCurrentGrant(row, grant);
 

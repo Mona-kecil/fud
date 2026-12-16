@@ -9,8 +9,13 @@ import { expect, test } from "vitest";
 const allowed: { file: string; sql: string; why: string }[] = [
   {
     file: "worker/ledger.ts",
-    sql: "SELECT 1 FROM transactions WHERE userId = ? AND _id = ?",
+    sql: "SELECT deletedAt FROM transactions WHERE userId = ? AND _id = ?",
     why: "A repeated delete must tell a deleted id from one this Owner never had.",
+  },
+  {
+    file: "worker/ingestion.ts",
+    sql: "SELECT 1 FROM transactions WHERE userId = ? AND sourceId = ? AND deletedAt IS NOT NULL",
+    why: "A retry on a retired draft says whether its Transaction was deleted.",
   },
   {
     file: "worker/ledger.ts",

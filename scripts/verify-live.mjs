@@ -121,7 +121,7 @@ function checkStagingD1() {
   assert.equal(bad_provenance, 0, "Transactions must satisfy emailId XOR sourceId");
 
   const [{ daily_tx, total_tx }] = d1Query(
-    "SELECT COALESCE((SELECT SUM(txCount) FROM ownerDailySpending), 0) AS daily_tx, (SELECT COUNT(*) FROM transactions) AS total_tx",
+    "SELECT COALESCE((SELECT SUM(txCount) FROM ownerDailySpending), 0) AS daily_tx, (SELECT COUNT(*) FROM liveTransactions) AS total_tx",
   );
   assert.equal(daily_tx, total_tx, `Daily rollup (${daily_tx}) != transactions (${total_tx})`);
   console.log(`PASS staging D1: ${total_tx} transactions, 0 bad provenance, 9 legacy tables gone`);

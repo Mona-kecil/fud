@@ -475,9 +475,9 @@ test("a draft stored before occurredTime existed still reads and commits", async
   );
 });
 
-async function commitGrocery(counterparty: string) {
+async function commitGrocery(counterparty: string, amountMinor: number = grocery.amountMinor) {
   const alice = new Ingestion(db, "alice");
-  const created = await alice.createDraft({ ...grocery, counterparty }, { now });
+  const created = await alice.createDraft({ ...grocery, counterparty, amountMinor }, { now });
   const committed = await alice.commitDraft(created.draft.id, { now });
   return { draft: created.draft.id, transactionId: committed.transactionId };
 }
@@ -537,7 +537,7 @@ test("a deleted Transaction no longer makes the same payment a soft duplicate", 
 
 test("pruning the retired source removes the deleted row without touching the day total again", async () => {
   const { transactionId } = await commitGrocery("Warung Prune");
-  await commitGrocery("Warung Stays");
+  await commitGrocery("Warung Stays", 7_000_000);
   await new Ledger(db, "alice").deleteTransaction(transactionId);
   const revision = await db
     .prepare("SELECT revision FROM ownerHomeState WHERE userId = 'alice'")

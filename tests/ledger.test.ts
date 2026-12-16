@@ -911,22 +911,28 @@ test("a Payee moved to My accounts and back changes the day total only by its li
   expect(await daily("alice", "2026-10-12")).toEqual({ spentMinor: 25_000, txCount: 1 });
 });
 
-test("clearing the mark counts the Transaction once again", async () => {
+test("an edit to a deleted row moves no total, and clearing the mark counts the Transaction once again", async () => {
   const alice = new Ledger(db, "alice");
-  await seed("alice", [transaction("Cafe", 40_000, "2026-10-12T10:00:00+07:00")]);
+  await seed("alice", [
+    transaction("Cafe", 40_000, "2026-10-12T10:00:00+07:00"),
+    transaction("Kiosk", 25_000, "2026-10-12T11:00:00+07:00"),
+  ]);
   const id = (await idOf("alice", 40_000))!;
-  const whole = { spentMinor: 40_000, txCount: 1 };
   await alice.deleteTransaction(id);
+  const kept = { spentMinor: 25_000, txCount: 1 };
   const revision = await revisionOf("alice");
+
+  await db.prepare("UPDATE transactions SET amountMinor = 90_000 WHERE _id = ?").bind(id).run();
+  expect(await daily("alice", "2026-10-12")).toEqual(kept);
+  expect(await revisionOf("alice")).toBe(revision);
 
   await db
     .prepare("UPDATE transactions SET deletedAt = NULL, deletedBy = NULL WHERE _id = ?")
     .bind(id)
     .run();
-
-  expect(await daily("alice", "2026-10-12")).toEqual(whole);
+  expect(await daily("alice", "2026-10-12")).toEqual({ spentMinor: 115_000, txCount: 2 });
   expect(await revisionOf("alice")).toBe(revision + 1);
-  expect(await rowCount("liveTransactions", "alice")).toBe(1);
+  expect(await rowCount("liveTransactions", "alice")).toBe(2);
 });
 
 test("the mark is all or nothing: a deleter needs a time, and the time needs a deleter", async () => {
@@ -968,7 +974,7 @@ test("the live view lists every column of the table, so a new column cannot go m
   const columns = async (table: string) =>
     (
       await db
-        .prepare(`SELECT name FROM pragma_table_info('${table}') ORDER BY name`)
+        .prepare(`SELECT name FROM pragma_table_xinfo('${table}') ORDER BY name`)
         .all<{ name: string }>()
     ).results.map(({ name }) => name);
   expect(await columns("liveTransactions")).toEqual(await columns("transactions"));

@@ -2,7 +2,7 @@ import { jakartaDate, shownMonth } from "../../app/month";
 import { defaultPreferences } from "../../domain/preferences";
 import { recordPathFor } from "../../app/recordPath";
 import * as api from "../../app/data";
-import { readSnapshot, saveSnapshot } from "../../app/snapshot";
+import { dropSnapshots, readSnapshot, saveSnapshot } from "../../app/snapshot";
 import type { Bootstrap } from "./bootstrap";
 import type { Live, PayeeData, PushState, RecordData, OwnerRecord } from "./record-types";
 import { createResource } from "./resource.svelte";
@@ -308,9 +308,14 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
       await api.undoCorrection(id);
       if (!disposed) await refresh();
     },
+    // Refresh after a failure too: a lost response may have deleted the row.
     deleteTransaction: async (id) => {
-      await api.deleteTransaction(id);
-      if (!disposed) await refresh();
+      try {
+        await api.deleteTransaction(id);
+        await dropSnapshots(bootstrap.owner).catch(() => {});
+      } finally {
+        if (!disposed) await refresh();
+      }
     },
     endRepeatingPayment: async (payment) => {
       await api.endRepeatingPayment(payment);

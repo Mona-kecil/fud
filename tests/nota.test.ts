@@ -1180,7 +1180,7 @@ test("confirming Hapus removes the row from the month list and the Payee panel b
   expect(panel().querySelector('[aria-label="Transaksi penerima"]')!.textContent).not.toContain(
     "Lantern Gate",
   );
-  expect(text(panel())).toContain("GRAB");
+  expect(text(panel())).toContain("Grab");
   expect(window.location.pathname).toBe("/payee");
   expect(container.querySelector('[role="alert"]')).toBeNull();
   await act(async () => pending.resolve());

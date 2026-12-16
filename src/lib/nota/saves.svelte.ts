@@ -81,6 +81,9 @@ export function createSaves(live: () => Live) {
     get pendingGroups() {
       return new Map(corrections.pending.map(({ name, group }) => [name, group]));
     },
+    get pendingDeletions(): ReadonlySet<string> {
+      return new Set(deletions.pending.map(({ id }) => id));
+    },
     undo: {
       get receipt() {
         return receipt;

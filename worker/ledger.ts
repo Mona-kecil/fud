@@ -125,12 +125,12 @@ export class Ledger {
       name !== undefined
         ? this.db
             .prepare(
-              `SELECT ${transactionFields} FROM transactions WHERE userId = ? AND payeeKey = ? ORDER BY occurredAt DESC`,
+              `SELECT ${transactionFields} FROM liveTransactions WHERE userId = ? AND payeeKey = ? ORDER BY occurredAt DESC`,
             )
             .bind(this.userId, name)
         : this.db
             .prepare(
-              `SELECT ${transactionFields} FROM transactions WHERE userId = ? AND occurredAt >= ? AND occurredAt < ? ORDER BY occurredAt`,
+              `SELECT ${transactionFields} FROM liveTransactions WHERE userId = ? AND occurredAt >= ? AND occurredAt < ? ORDER BY occurredAt`,
             )
             .bind(this.userId, from ?? 0, through ?? 8.64e15);
     const { results } = await statement.all<TransactionRow>();
@@ -157,7 +157,7 @@ export class Ledger {
   private async historyContext() {
     const row = await this.db
       .prepare(
-        `SELECT (SELECT MIN(occurredAt) FROM transactions WHERE userId = ?1) AS occurredAt,
+        `SELECT (SELECT MIN(occurredAt) FROM liveTransactions WHERE userId = ?1) AS occurredAt,
       (SELECT rules FROM ownerSpendingRules WHERE userId = ?1 ORDER BY revision DESC LIMIT 1) AS rules`,
       )
       .bind(this.userId)
@@ -505,25 +505,38 @@ export class Ledger {
       ? "AND EXISTS (SELECT 1 FROM mcpGrants g WHERE g.userId = ? AND g.consentId = ? AND g.clientId = ? AND g.access = 'write' AND g.generation = ?)"
       : "";
     const guardArgs = grant ? [this.userId, grant.consentId, grant.clientId, grant.generation] : [];
-    // The Inbound Email keeps its parsed status so Gmail Sync skips the receipt.
+    const now = Date.now();
+    // The row stays, marked, so a later receipt with the same reference finds it and
+    // adds nothing. The Inbound Email keeps its parsed status, so Gmail Sync skips it.
     // A source Transaction retires its source, so commit_draft cannot name a dead id.
-    const [, deleted] = await this.db.batch<{ _id: string }>([
+    const [, marked] = await this.db.batch<{ _id: string }>([
       this.db
         .prepare(
           `UPDATE ingestionSources SET status = 'rejected', transactionId = NULL, updatedAt = ?
            WHERE userId = ? AND transactionId = ? ${guard}`,
         )
-        .bind(Date.now(), this.userId, id, ...guardArgs),
+        .bind(now, this.userId, id, ...guardArgs),
       this.db
-        .prepare(`DELETE FROM transactions WHERE userId = ? AND _id = ? ${guard} RETURNING _id`)
-        .bind(this.userId, id, ...guardArgs),
+        .prepare(
+          `UPDATE transactions SET deletedAt = ?, deletedBy = ?, deletedConsentId = ?
+           WHERE userId = ? AND _id = ? AND deletedAt IS NULL ${guard} RETURNING _id`,
+        )
+        .bind(
+          now,
+          grant ? "mcp" : "owner",
+          grant?.consentId ?? null,
+          this.userId,
+          id,
+          ...guardArgs,
+        ),
     ]);
-    if (deleted.results.length > 0) return { deleted: true as const, id };
-    const exists = await this.db
-      .prepare("SELECT 1 FROM transactions WHERE userId = ? AND _id = ?")
+    if (marked.results.length > 0) return { deleted: true as const, id };
+    const row = await this.db
+      .prepare("SELECT deletedAt FROM transactions WHERE userId = ? AND _id = ?")
       .bind(this.userId, id)
-      .first();
-    if (exists) throw new HttpError(403, "AI access changed. Check Fud Settings and try again.");
+      .first<{ deletedAt: number | null }>();
+    if (row?.deletedAt != null) return { deleted: true as const, id };
+    if (row) throw new HttpError(403, "AI access changed. Check Fud Settings and try again.");
     throw new HttpError(404, "Transaction not found. Refresh your record.");
   }
 

@@ -1381,12 +1381,14 @@ const marked = (id: string) =>
       deletedConsentId: string | null;
     }>();
 const unmarked = { deletedAt: null, deletedBy: null, deletedConsentId: null };
-const dayRows = () =>
-  db
-    .prepare(
-      "SELECT date, spentMinor, txCount FROM ownerDailySpending WHERE userId = 'alice' ORDER BY date",
-    )
-    .all();
+const dayRows = async () =>
+  (
+    await db
+      .prepare(
+        "SELECT date, spentMinor, txCount FROM ownerDailySpending WHERE userId = 'alice' ORDER BY date",
+      )
+      .all<{ date: string }>()
+  ).results;
 
 test("delete_transaction marks a Transaction that list_transactions returned with the AI consent, and says what it does", async () => {
   const bearer = await enable();
@@ -1633,8 +1635,11 @@ test("Home's own check reads a deleted Transaction as gone, so it repairs nothin
 
   await checkHome(db, now);
 
-  const after = await counts();
-  expect(after!.checks).toBe(before!.checks + 1);
-  expect(after!.repairs).toBe(before!.repairs);
-  expect((await dayRows()).results.map(({ date }) => date)).toEqual(["2026-09-02", "2026-09-03"]);
+  expect(
+    await db
+      .prepare("SELECT checkedAt FROM ownerHomeState WHERE userId = 'alice'")
+      .first("checkedAt"),
+  ).toBe(now);
+  expect((await counts())!.repairs).toBe(before!.repairs);
+  expect((await dayRows()).map(({ date }) => date)).toEqual(["2026-09-02", "2026-09-03"]);
 });
