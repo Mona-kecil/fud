@@ -1,4 +1,4 @@
-import type { D1Database, Queue, R2Bucket } from "@cloudflare/workers-types";
+import type { D1Database, Fetcher, Queue, R2Bucket } from "@cloudflare/workers-types";
 
 export type Job =
   | { kind: "gmail"; userId: string; connectionId: string }
@@ -12,6 +12,7 @@ export type Env = {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   GEMINI_DECISION_MODEL?: string;
+  GEMINI_EGRESS?: Fetcher;
   WORKOS_CLIENT_ID: string;
   WORKOS_ISSUER: string;
   APP_ORIGIN: string;

@@ -4,6 +4,7 @@ import { parseClockTime, resolveOccurredAt, type DraftInput } from "../domain/in
 import { validateToday } from "../domain/spendingRules";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
+import { geminiErrorStatus, geminiFetch } from "./gemini";
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
@@ -68,7 +69,7 @@ function normalizeDate(candidate: string | null | undefined, fallback: string): 
 }
 
 export async function extractWithGemini(
-  env: Pick<Env, "GEMINI_API_KEY" | "GEMINI_MODEL">,
+  env: Pick<Env, "GEMINI_API_KEY" | "GEMINI_MODEL" | "GEMINI_EGRESS">,
   media: { bytes: Uint8Array; mimeType: string; kind: "voice" | "receipt_image" },
   options: { jakartaToday: string; receivedAt?: number; fetchImpl?: typeof fetch },
 ): Promise<DraftInput> {
@@ -126,7 +127,8 @@ export async function extractWithGemini(
     },
   };
 
-  const caller = options.fetchImpl ?? fetch;
+  const caller =
+    options.fetchImpl ?? ((url: string, init: RequestInit) => geminiFetch(env, url, init));
   let response: Response;
   try {
     response = await caller(endpoint, {
@@ -141,6 +143,9 @@ export async function extractWithGemini(
     throw new HttpError(502, "Media extractor could not be reached. Try again.");
   }
   if (!response.ok) {
+    console.error(
+      `fud_media_extract_failed http_${response.status}_${await geminiErrorStatus(response)}`,
+    );
     throw new HttpError(response.status === 429 ? 429 : 502, "Media extractor failed. Try again.");
   }
   let parsedJson: unknown;
