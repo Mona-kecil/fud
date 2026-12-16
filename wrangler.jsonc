@@ -56,6 +56,7 @@
         },
       ],
       "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "fud-reports-staging" }],
+      "services": [{ "binding": "GEMINI_EGRESS", "service": "fud-gemini" }],
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "fud-jobs-staging" }],
         "consumers": [
@@ -88,6 +89,7 @@
         },
       ],
       "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "fud-reports" }],
+      "services": [{ "binding": "GEMINI_EGRESS", "service": "fud-gemini" }],
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "fud-jobs" }],
         "consumers": [

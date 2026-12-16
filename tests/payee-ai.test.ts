@@ -326,7 +326,7 @@ describe("payeeAiGroups in D1", () => {
     await seed("alice", "Bad Call");
     await expect(classifyUnknownPayees(env(), "alice", 10)).resolves.toBeUndefined();
     expect(await cached()).toEqual([]);
-    expect(error).toHaveBeenCalledWith("fud_payee_ai_failed", "http_500");
+    expect(error).toHaveBeenCalledWith("fud_payee_ai_failed", "http_500_unknown");
 
     respond = answerAll("shopping", 0.85);
     await classifyUnknownPayees(env(), "alice", 10);
@@ -411,16 +411,16 @@ describe("payeeAiGroups in D1", () => {
     expect((await cached())[0].model).toBe("gemini-decision-1/owner-examples-v1");
   });
 
-  test("sends at most 25 names per call and respects the limit and the Owner", async () => {
-    for (let i = 0; i < 30; i++) await seed("alice", `Mart ${String(i).padStart(2, "0")}`);
+  test("sends at most 300 names per call and respects the limit and the Owner", async () => {
+    for (let i = 0; i < 305; i++) await seed("alice", `Mart ${String(i).padStart(3, "0")}`);
     await seed("bob", "Bob Only Shop");
-    await classifyUnknownPayees(env(), "alice", 30);
+    await classifyUnknownPayees(env(), "alice", 305);
     expect(
       requests()
         .map((req) => Object.keys(req.questions).length)
         .sort((a, b) => a - b),
-    ).toEqual([5, 25]);
-    expect(await cached()).toHaveLength(30);
+    ).toEqual([5, 300]);
+    expect(await cached()).toHaveLength(305);
 
     await classifyUnknownPayees(env(), "bob", 10);
     expect((await cached()).filter(({ name }) => name === "BOB ONLY SHOP")).toEqual([]);
@@ -431,6 +431,30 @@ describe("payeeAiGroups in D1", () => {
     fetchMock.mockClear();
     await classifyUnknownPayees(env(), "alice", 2);
     expect(requests().flatMap((req) => Object.keys(req.questions))).toHaveLength(2);
+  }, 30_000);
+
+  test("a deployed Worker asks through the Gemini egress binding and logs Google's error status", async () => {
+    await seed("alice", "Egress Mart");
+    const egress = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json(
+        { error: { status: "FAILED_PRECONDITION", message: "User location is not supported." } },
+        { status: 400 },
+      ),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await classifyUnknownPayees(
+      { ...env(), GEMINI_EGRESS: { fetch: egress } as never },
+      "alice",
+      10,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(egress.mock.calls[0][0]).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/decisions",
+    );
+    expect(logged).toHaveBeenCalledWith("fud_payee_ai_failed", "http_400_FAILED_PRECONDITION");
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("location");
+    logged.mockRestore();
+    expect(await cached()).toEqual([]);
   });
 
   test("writes nothing after the Gmail connection is gone", async () => {

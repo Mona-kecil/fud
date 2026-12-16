@@ -6,12 +6,14 @@ import { payeeKey } from "../domain/payee";
 import { pickOwnerExamples, type SavedPayee } from "../domain/payeeExamples";
 import { readCategories } from "./category-book";
 import type { Env } from "./env";
+import { geminiErrorStatus, geminiFetch } from "./gemini";
 
 export const IMPORT_CLASSIFY_LIMIT = 20;
 const DEFAULT_DECISION_MODEL = "gemini-decision-2";
-const BACKFILL_NAMES_PER_OWNER = 25;
+const BACKFILL_NAMES_PER_OWNER = 300;
 const BACKFILL_OWNERS = 20;
-const BATCH_SIZE = 25;
+// One Decisions call answered 300 questions in about 1.8 s.
+const BATCH_SIZE = 300;
 const CONCURRENCY = 4;
 // Benchmarked on 299 real hard Payees: 0.60 gave 94.4% precision with 0 people false positives.
 const MIN_CONFIDENCE = 0.6;
@@ -22,7 +24,7 @@ const PROMPT_VERSION = "owner-examples-v1";
 const DECISIONS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 type Question = { name: string; amountMinor?: number; currency?: string };
-type AiEnv = Pick<Env, "DB" | "GEMINI_API_KEY" | "GEMINI_DECISION_MODEL">;
+type AiEnv = Pick<Env, "DB" | "GEMINI_API_KEY" | "GEMINI_DECISION_MODEL" | "GEMINI_EGRESS">;
 type AskableGroupId = Exclude<GroupId, "own">;
 type Answer = { group: AskableGroupId | null; confidence: number | null };
 
@@ -123,7 +125,7 @@ async function askGemini(
 ): Promise<Answer[]> {
   let response: Response;
   try {
-    response = await fetch(DECISIONS_ENDPOINT, {
+    response = await geminiFetch(env, DECISIONS_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY ?? "" },
       body: JSON.stringify({
@@ -135,7 +137,8 @@ async function askGemini(
   } catch {
     throw new DecisionError("network");
   }
-  if (!response.ok) throw new DecisionError(`http_${response.status}`);
+  if (!response.ok)
+    throw new DecisionError(`http_${response.status}_${await geminiErrorStatus(response)}`);
   let body: unknown;
   try {
     body = await response.json();
