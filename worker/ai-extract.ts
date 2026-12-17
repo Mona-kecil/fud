@@ -40,7 +40,7 @@ const mediaExtraction = {
   voice: {
     maxItems: 20,
     instruction:
-      "List every separate payment the person mentions, one item each, in the order spoken. One purchase stays one item. Do not split one payment into its parts.",
+      "List every separate payment the person mentions, one item each, in the order spoken, at most 20. One purchase stays one item. Do not split one payment into its parts. When no merchant is named, set counterparty to what was paid for, such as Kopi or Parkir.",
   },
   receipt_image: {
     maxItems: 1,
@@ -132,8 +132,8 @@ export async function extractWithGemini(
         properties: {
           transactions: {
             type: "ARRAY",
+            // Gemini refuses maxItems 20 on this item shape as "too many states". Zod enforces the limit.
             minItems: 1,
-            maxItems: rule.maxItems,
             items: {
               type: "OBJECT",
               properties: {

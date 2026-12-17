@@ -241,23 +241,36 @@ test("a voice note with no readable payment is refused", async () => {
   ).rejects.toMatchObject({ status: 422 });
 });
 
-test("a receipt asks for one transaction and refuses a reply with two", async () => {
-  let body = "";
-  const inner = replying([
-    { amount: 25000, counterparty: "Kopi" },
-    { amount: 5000, counterparty: "Parkir" },
-  ]);
-  const fetchImpl: typeof fetch = async (input, init) => {
-    body = String(init?.body);
-    return inner(input, init);
-  };
+test("a receipt refuses a reply with two transactions", async () => {
   await expect(
-    extractWithGemini({ GEMINI_API_KEY: "fixture-key" }, photo, { ...options, fetchImpl }),
+    extractWithGemini({ GEMINI_API_KEY: "fixture-key" }, photo, {
+      ...options,
+      fetchImpl: replying([
+        { amount: 25000, counterparty: "Kopi" },
+        { amount: 5000, counterparty: "Parkir" },
+      ]),
+    }),
   ).rejects.toMatchObject({
     status: 502,
     message: "Media extractor returned an unreadable response.",
   });
-  expect(JSON.parse(body).generationConfig.responseSchema.properties.transactions.maxItems).toBe(1);
+});
+
+test("the schema sent to Gemini sets no array length limit", async () => {
+  for (const media of [voice, photo]) {
+    let body = "";
+    const inner = replying([{ amount: 25000, counterparty: "Kopi" }]);
+    await extractWithGemini({ GEMINI_API_KEY: "fixture-key" }, media, {
+      ...options,
+      fetchImpl: async (input, init) => {
+        body = String(init?.body);
+        return inner(input, init);
+      },
+    });
+    expect(
+      JSON.parse(body).generationConfig.responseSchema.properties.transactions,
+    ).not.toHaveProperty("maxItems");
+  }
 });
 
 test("a voice note with more than twenty payments is refused as unreadable", async () => {
