@@ -1898,6 +1898,9 @@ test("every tool has a display title, and the text the assistant reads stays out
   ).result.instructions;
   expect(instructions).toMatch(/Reply in the language they wrote in/);
   expect(instructions).toMatch(/Save at once, without asking/);
+  expect(instructions).toMatch(/Never transcribe, play or describe it first/);
+  const upload = tools.find(({ name }) => name === "create_media_upload");
+  expect(upload?.description).toMatch(/upload it untouched, with no transcript/);
 });
 
 test("a typed payment saves in two calls and answers with the line to send", async () => {
