@@ -117,6 +117,48 @@ function draftResult(
   };
 }
 
+function stagedPayload(
+  input: DraftInput,
+  payees: Map<string, GroupId>,
+  now: number,
+  byAi: boolean,
+): StoredDraftPayload {
+  const occurredTime = input.occurredTime ?? null;
+  const occurredAt =
+    input.occurredAt ??
+    resolveOccurredAt({ date: input.occurredDate, time: occurredTime, receivedAt: now });
+  let suggestedGroupId = input.suggestedGroupId ?? null;
+  let suggestionSource = input.suggestionSource ?? (suggestedGroupId ? "owner" : null);
+  if (suggestedGroupId === null) {
+    const existingGroup = payees.get(payeeKey(input.counterparty)) ?? null;
+    if (existingGroup && !(byAi && existingGroup === "own")) {
+      suggestedGroupId = existingGroup;
+      suggestionSource = "deterministic";
+    } else {
+      const deterministic = suggestGroup(payeeKey(input.counterparty), payees);
+      if (deterministic) {
+        suggestedGroupId = deterministic;
+        suggestionSource = "deterministic";
+      }
+    }
+  }
+  return {
+    amountMinor: input.amountMinor,
+    currency: input.currency,
+    direction: input.direction,
+    counterparty: input.counterparty,
+    occurredDate: input.occurredDate,
+    occurredTime,
+    occurredAt,
+    suggestedGroupId,
+    suggestionSource,
+    paymentMethod: input.paymentMethod ?? null,
+    notes: input.notes ?? null,
+    confidence: input.confidence ?? null,
+    reference: input.reference ?? null,
+  };
+}
+
 export class Ingestion {
   private readonly changes: GroupChanges;
 
@@ -178,72 +220,61 @@ export class Ingestion {
     rawInput: DraftInput,
     options: { caller?: McpOwner; id?: string; now?: number } = {},
   ): Promise<DraftResult> {
-    const input = draftInput.parse(rawInput);
+    const { id, ...rest } = options;
+    const [result] = await this.createDrafts([rawInput], { ...rest, ids: id ? [id] : undefined });
+    return result;
+  }
+
+  // One batch writes every row or none. A failed media upload releases its link for retry,
+  // so a partial write would leave duplicate drafts behind.
+  async createDrafts(
+    rawInputs: DraftInput[],
+    options: { caller?: McpOwner; ids?: string[]; now?: number } = {},
+  ): Promise<DraftResult[]> {
+    const inputs = rawInputs.map((input) => draftInput.parse(input));
     const grant = options.caller ? await this.requireWriteGrant(options.caller) : null;
-    if (options.caller && input.suggestedGroupId === "own")
+    if (options.caller && inputs.some((input) => input.suggestedGroupId === "own"))
       throw new HttpError(403, "My accounts can only be changed in Fud.");
+    if (inputs.length === 0) return [];
 
     const now = options.now ?? Date.now();
-    const id = options.id ?? crypto.randomUUID();
-    const occurredTime = input.occurredTime ?? null;
-    const occurredAt =
-      input.occurredAt ??
-      resolveOccurredAt({ date: input.occurredDate, time: occurredTime, receivedAt: now });
-    let suggestedGroupId = input.suggestedGroupId ?? null;
-    let suggestionSource = input.suggestionSource ?? (suggestedGroupId ? "owner" : null);
-    if (suggestedGroupId === null) {
-      const payees = await this.payees();
-      const existingGroup = payees.get(payeeKey(input.counterparty)) ?? null;
-      if (existingGroup && !(options.caller && existingGroup === "own")) {
-        suggestedGroupId = existingGroup;
-        suggestionSource = "deterministic";
-      } else {
-        const deterministic = suggestGroup(payeeKey(input.counterparty), payees);
-        if (deterministic) {
-          suggestedGroupId = deterministic;
-          suggestionSource = "deterministic";
-        }
-      }
-    }
+    const payees = inputs.some((input) => (input.suggestedGroupId ?? null) === null)
+      ? await this.payees()
+      : new Map<string, GroupId>();
+    const staged = inputs.map((input, index) => ({
+      id: options.ids?.[index] ?? crypto.randomUUID(),
+      kind: input.kind,
+      payload: stagedPayload(input, payees, now, options.caller !== undefined),
+    }));
+    await this.db.batch(
+      staged.map(({ id, kind, payload }) =>
+        this.db
+          .prepare(
+            `INSERT INTO ingestionSources
+             (userId, id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt)
+             VALUES (?, ?, ?, 'draft', ?, ?, NULL, ?, NULL, ?, ?, ?)`,
+          )
+          .bind(
+            this.userId,
+            id,
+            kind,
+            grant?.consentId ?? null,
+            grant?.generation ?? null,
+            JSON.stringify(payload),
+            now,
+            now,
+            now + DRAFT_TTL_MS,
+          ),
+      ),
+    );
 
-    const payload: StoredDraftPayload = {
-      amountMinor: input.amountMinor,
-      currency: input.currency,
-      direction: input.direction,
-      counterparty: input.counterparty,
-      occurredDate: input.occurredDate,
-      occurredTime,
-      occurredAt,
-      suggestedGroupId,
-      suggestionSource,
-      paymentMethod: input.paymentMethod ?? null,
-      notes: input.notes ?? null,
-      confidence: input.confidence ?? null,
-      reference: input.reference ?? null,
-    };
-    const expiresAt = now + DRAFT_TTL_MS;
-    await this.db
-      .prepare(
-        `INSERT INTO ingestionSources
-         (userId, id, kind, status, consentId, grantGeneration, r2Key, extraction, transactionId, createdAt, updatedAt, expiresAt)
-         VALUES (?, ?, ?, 'draft', ?, ?, NULL, ?, NULL, ?, ?, ?)`,
-      )
-      .bind(
-        this.userId,
-        id,
-        input.kind,
-        grant?.consentId ?? null,
-        grant?.generation ?? null,
-        JSON.stringify(payload),
-        now,
-        now,
-        expiresAt,
-      )
-      .run();
-
-    const row = await this.readRow(id);
-    const duplicates = await this.checkDuplicates(payload);
-    return draftResult(toDraftView(row), duplicates, dateWarning(occurredAt, now));
+    return Promise.all(
+      staged.map(async ({ id, payload }) => {
+        const row = await this.readRow(id);
+        const duplicates = await this.checkDuplicates(payload);
+        return draftResult(toDraftView(row), duplicates, dateWarning(payload.occurredAt, now));
+      }),
+    );
   }
 
   async listDrafts(

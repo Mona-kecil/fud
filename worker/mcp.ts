@@ -146,7 +146,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
     const handler = createMcpHandler(
       () => {
         const server = new McpServer(
-          { name: "fud", version: "1.1.0" },
+          { name: "fud", version: "1.2.0" },
           {
             jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
             maxToolInputElements: 400,
@@ -164,7 +164,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
               "- Every new record goes through draft_transaction, then commit_draft. It is not saved until commit_draft succeeds, so never say it is saved before that.",
               "- Save at once, without asking, when the person typed the amount and merchant themselves and the draft has no duplicates and no dateWarning. Reply with commit_draft's summaryText.",
               '- Otherwise ask once before commit_draft: voice notes, photos, PDFs, CSV imports, possible duplicates, a dateWarning, or anything you had to guess. Ask like "Simpan pengeluaran ini? <summaryText>" with Ya / Ubah / Batal. Ubah means update_draft. Batal means reject_draft.',
-              "- For a voice note, photo or PDF, call create_media_upload and POST the file to its uploadUrl. The reply is the draft.",
+              "- For a voice note, photo or PDF, call create_media_upload and POST the file to its uploadUrl. The reply lists one draft per payment, and a voice note can hold several. Ask once for all of them, one summaryText per line, numbered when there are several. Ya saves each with commit_draft. If skipped is not empty, ask for the missing detail of those.",
               "- A dateWarning means the date is more than 7 days back or after today. Show its message, then update_draft to today's date, or commit_draft with confirmDate:true after they confirm the date.",
               "",
               "Deleting: delete_transaction is permanent. First name the merchant, amount and date and wait for a yes. When the person asks to undo a record you just saved, that request is the yes.",
@@ -272,7 +272,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
         tool(
           "create_media_upload",
           "Kirim pesan suara, foto, atau PDF",
-          "Get a one-time link for a voice note, receipt photo or PDF the Owner sent. POST the file's raw bytes as the request body to uploadUrl with Content-Type set to the file's type (a WhatsApp voice note is audio/ogg) and no Authorization header. Accepts audio (ogg, mp3, m4a, wav, webm), images (jpeg, png, webp) and PDF up to 10 MiB. The response matches draft_transaction. Files always need one question before commit_draft. The link works once, until expiresAt (15 minutes). After a failed upload, fix it and POST to the same link again.",
+          "Get a one-time link for a voice note, receipt photo or PDF the Owner sent. POST the file's raw bytes as the request body to uploadUrl with Content-Type set to the file's type (a WhatsApp voice note is audio/ogg) and no Authorization header. Accepts audio (ogg, mp3, m4a, wav, webm), images (jpeg, png, webp) and PDF up to 10 MiB. The response is { drafts, skipped }: one draft per payment, each matching draft_transaction, and skipped lists payments missing an amount or merchant. Files always need one question before commit_draft. The link works once, until expiresAt (15 minutes). After a failed upload, fix it and POST to the same link again.",
           empty,
           () => createMediaUpload(env, owner, grant, resource.origin),
           false,
@@ -365,25 +365,20 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
             });
             if (!result.mapping)
               throw new HttpError(400, "Could not detect date, counterparty, and amount columns.");
-            const drafts = [];
-            for (const row of result.rows) {
-              drafts.push(
-                await ingestion.createDraft(
-                  {
-                    kind: "import",
-                    amountMinor: row.amountMinor,
-                    currency: row.currency,
-                    direction: row.direction,
-                    counterparty: row.counterparty,
-                    occurredDate: row.occurredDate,
-                    occurredTime: row.occurredTime,
-                    occurredAt: row.occurredAt,
-                    reference: row.reference,
-                  },
-                  { caller: owner },
-                ),
-              );
-            }
+            const drafts = await ingestion.createDrafts(
+              result.rows.map((row) => ({
+                kind: "import" as const,
+                amountMinor: row.amountMinor,
+                currency: row.currency,
+                direction: row.direction,
+                counterparty: row.counterparty,
+                occurredDate: row.occurredDate,
+                occurredTime: row.occurredTime,
+                occurredAt: row.occurredAt,
+                reference: row.reference,
+              })),
+              { caller: owner },
+            );
             return {
               created: drafts.length,
               drafts,
