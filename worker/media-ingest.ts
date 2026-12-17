@@ -70,41 +70,39 @@ export async function ingestMediaUpload(
   const receivedAt = Date.now();
   const jakartaToday = resolveAnchorDate(request.headers.get("X-Fud-Date"), receivedAt);
   const bytes = await readBoundedBytes(request, spec.maxBytes);
-  const extracted = await extractWithGemini(
+  const { drafts, skipped } = await extractWithGemini(
     env,
     { bytes, mimeType: spec.mimeType, kind: spec.kind },
     { jakartaToday, receivedAt },
   );
 
-  const ledger = new Ledger(env.DB, userId);
-  const payees = await ledger.payeeMap();
-  const suggestion = await resolveGroupSuggestion(env, userId, extracted.counterparty, payees, {
-    amountMinor: extracted.amountMinor,
-    currency: extracted.currency,
-    allowOwn: options.caller === undefined,
-  });
-
+  const payees = await new Ledger(env.DB, userId).payeeMap();
   // The Owner's saved Payees and keywords win, then the guess shown the Owner's own examples,
   // then the extractor's guess, which knows nothing of the Owner's conventions.
-  const suggestedGroupId = suggestion.groupId ?? extracted.suggestedGroupId ?? null;
-  const suggestionSource =
-    suggestion.groupId !== null
-      ? suggestion.source === "deterministic"
-        ? "deterministic"
-        : "gemini"
-      : (extracted.suggestionSource ?? null);
-
-  const ingestion = new Ingestion(env.DB, userId);
-  return ingestion.createDraft(
-    {
-      ...extracted,
-      suggestedGroupId,
-      suggestionSource,
-    },
-    {
-      caller: options.caller,
-    },
+  const staged = await Promise.all(
+    drafts.map(async (draft) => {
+      const suggestion = await resolveGroupSuggestion(env, userId, draft.counterparty, payees, {
+        amountMinor: draft.amountMinor,
+        currency: draft.currency,
+        allowOwn: options.caller === undefined,
+      });
+      return {
+        ...draft,
+        suggestedGroupId: suggestion.groupId ?? draft.suggestedGroupId ?? null,
+        suggestionSource:
+          suggestion.groupId !== null
+            ? suggestion.source === "deterministic"
+              ? ("deterministic" as const)
+              : ("gemini" as const)
+            : (draft.suggestionSource ?? null),
+      };
+    }),
   );
+
+  const created = await new Ingestion(env.DB, userId).createDrafts(staged, {
+    caller: options.caller,
+  });
+  return { drafts: created, skipped };
 }
 
 const UPLOAD_TTL_MS = 15 * 60_000;

@@ -145,7 +145,9 @@ async function checkLiveGemini(aiMod) {
   }
 
   const t0 = Date.now();
-  const pdfResult = await aiMod.extractWithGemini(
+  const {
+    drafts: [pdfResult],
+  } = await aiMod.extractWithGemini(
     { GEMINI_API_KEY: key },
     { bytes: samplePdfBytes(), mimeType: "application/pdf", kind: "receipt_image" },
     { jakartaToday: "2026-12-16" },

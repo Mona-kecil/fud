@@ -69,7 +69,7 @@ beforeAll(async () => {
             ),
           })
           .parse(await request.json());
-        let override: object = {};
+        let override: Record<string, unknown> = {};
         try {
           override = z
             .record(z.string(), z.unknown())
@@ -77,29 +77,25 @@ beforeAll(async () => {
         } catch {
           // Not JSON.
         }
+        const defaults = {
+          amount: 45000,
+          currency: "IDR",
+          direction: "debit",
+          counterparty: "Kopi Kenangan",
+          occurredDate: "2026-09-10",
+          suggestedGroupId: "food",
+          paymentMethod: "QRIS",
+          notes: "Es kopi susu",
+          reference: null,
+        };
+        const items = Array.isArray(override.transactions)
+          ? override.transactions.map((item) => ({
+              ...defaults,
+              ...z.object({}).loose().parse(item),
+            }))
+          : [{ ...defaults, ...override }];
         return Response.json({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      amount: 45000,
-                      currency: "IDR",
-                      direction: "debit",
-                      counterparty: "Kopi Kenangan",
-                      occurredDate: "2026-09-10",
-                      suggestedGroupId: "food",
-                      paymentMethod: "QRIS",
-                      notes: "Es kopi susu",
-                      reference: null,
-                      ...override,
-                    }),
-                  },
-                ],
-              },
-            },
-          ],
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ transactions: items }) }] } }],
         });
       }
       return Response.json({ keys: [jwk] });
@@ -949,21 +945,29 @@ test("Path A one-tap OAuth onboarding initializes sensible defaults, ingests voi
   expect(upload.status).toBe(201);
   const uploaded = z
     .object({
-      draft: z.object({
-        id: z.string().uuid(),
-        kind: z.literal("voice"),
-        amountMinor: z.literal(4_500_000),
-        counterparty: z.literal("Kopi Kenangan"),
-        suggestedGroupId: z.literal("food"),
-      }),
-      duplicates: z.array(z.unknown()),
+      drafts: z
+        .array(
+          z.object({
+            draft: z.object({
+              id: z.string().uuid(),
+              kind: z.literal("voice"),
+              amountMinor: z.literal(4_500_000),
+              counterparty: z.literal("Kopi Kenangan"),
+              suggestedGroupId: z.literal("food"),
+            }),
+            duplicates: z.array(z.unknown()),
+          }),
+        )
+        .length(1),
+      skipped: z.tuple([]),
     })
     .parse(await upload.json());
+  const [{ draft: uploadedDraft }] = uploaded.drafts;
 
   const committed = data(
     await tool(
       "commit_draft",
-      { id: uploaded.draft.id, groupId: "food", confirmDate: true },
+      { id: uploadedDraft.id, groupId: "food", confirmDate: true },
       dadBearer,
     ),
   );
@@ -1336,11 +1340,15 @@ const mediaLink = z.object({
   uploadUrl: z.string().regex(/^https:\/\/api\.fud\.fixture\/media\/[\w-]{43}$/),
   expiresAt: z.string(),
 });
-const voiceNote = (url: string, contentType = "audio/ogg; codecs=opus") =>
+const voiceNote = (
+  url: string,
+  contentType = "audio/ogg; codecs=opus",
+  body: Uint8Array = new Uint8Array([79, 103, 103, 83]),
+) =>
   runtime.dispatchFetch(url, {
     method: "POST",
     headers: { "Content-Type": contentType, "X-Fud-Date": "2026-09-10" },
-    body: new Uint8Array([79, 103, 103, 83]),
+    body,
   });
 const geminiCalls = () => calls.filter((url) => url.includes("generativelanguage")).length;
 
@@ -1349,8 +1357,14 @@ test("a WhatsApp voice note posted to a one-time link with no Authorization head
   const link = mediaLink.parse(data(await tool("create_media_upload", {}, bearer)));
   const response = await voiceNote(link.uploadUrl);
   expect(response.status).toBe(201);
-  const { draft } = z
-    .object({ draft: z.object({ id: z.string(), kind: z.literal("voice") }) })
+  const {
+    drafts: [{ draft }],
+  } = z
+    .object({
+      drafts: z
+        .array(z.object({ draft: z.object({ id: z.string(), kind: z.literal("voice") }) }))
+        .length(1),
+    })
     .parse(await response.json());
   expect(data(await tool("list_drafts", {}, bearer))).toMatchObject({
     drafts: [{ id: draft.id, counterparty: "Kopi Kenangan" }],
@@ -1361,6 +1375,42 @@ test("a WhatsApp voice note posted to a one-time link with no Authorization head
   expect(geminiCalls()).toBe(before);
   const stored = JSON.stringify((await db.prepare("SELECT * FROM mediaUploads").all()).results);
   expect(stored).not.toContain(link.uploadUrl.slice(-43));
+});
+
+test("a voice note naming three payments becomes three drafts in the Owner's list", async () => {
+  const bearer = await enable("dad");
+  const link = mediaLink.parse(data(await tool("create_media_upload", {}, bearer)));
+  const spoken = {
+    transactions: [
+      { amount: 25000, counterparty: "Kopi" },
+      { amount: 5000, counterparty: "Parkir" },
+      { amount: 50000, counterparty: "Bensin" },
+    ],
+  };
+  const response = await voiceNote(
+    link.uploadUrl,
+    "audio/ogg",
+    new TextEncoder().encode(JSON.stringify(spoken)),
+  );
+  expect(response.status).toBe(201);
+  const { drafts, skipped } = z
+    .object({
+      drafts: z.array(z.object({ draft: z.object({ id: z.string(), counterparty: z.string() }) })),
+      skipped: z.array(z.unknown()),
+    })
+    .parse(await response.json());
+  expect(drafts.map(({ draft }) => draft.counterparty)).toEqual(["Kopi", "Parkir", "Bensin"]);
+  expect(skipped).toEqual([]);
+
+  const listed = z
+    .object({ drafts: z.array(z.object({ id: z.string(), counterparty: z.string() })) })
+    .parse(data(await tool("list_drafts", {}, bearer)));
+  expect(listed.drafts.map(({ id }) => id).sort()).toEqual(
+    drafts.map(({ draft }) => draft.id).sort(),
+  );
+  expect(await tool("list_drafts", {}, await enable("bob"))).toMatchObject({
+    result: { structuredContent: { data: { drafts: [] } } },
+  });
 });
 
 test("a failed upload can retry the same link; expiry, access changes and read-only grants refuse it", async () => {
@@ -1449,7 +1499,10 @@ async function upload(bearer: string, extraction: object) {
     body: new TextEncoder().encode(JSON.stringify(extraction)),
   });
   expect(response.status).toBe(201);
-  return draftResult.parse(await response.json());
+  const {
+    drafts: [first],
+  } = z.object({ drafts: z.array(draftResult).length(1) }).parse(await response.json());
+  return first;
 }
 
 test("an old receipt keeps its printed time, warns, and saves only after the Owner confirms the date", async () => {
@@ -1845,6 +1898,9 @@ test("every tool has a display title, and the text the assistant reads stays out
   ).result.instructions;
   expect(instructions).toMatch(/Reply in the language they wrote in/);
   expect(instructions).toMatch(/Save at once, without asking/);
+  expect(instructions).toMatch(/Never transcribe, play or describe it first/);
+  const upload = tools.find(({ name }) => name === "create_media_upload");
+  expect(upload?.description).toMatch(/upload it untouched, with no transcript/);
 });
 
 test("a typed payment saves in two calls and answers with the line to send", async () => {

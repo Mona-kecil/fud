@@ -256,6 +256,36 @@ test("MCP commit saves the suggestion unconfirmed and never assigns My accounts"
   ).rejects.toMatchObject({ status: 403 });
 });
 
+test("createDrafts writes every draft in order and writes none when one fails", async () => {
+  const alice = new Ingestion(db, "alice");
+  const rows = () =>
+    db.prepare("SELECT COUNT(*) AS n FROM ingestionSources WHERE userId = 'alice'").first("n");
+  const inputs = [
+    { ...grocery, counterparty: "Kopi", amountMinor: 2_500_000 },
+    { ...grocery, counterparty: "Parkir", amountMinor: 500_000 },
+    { ...grocery, counterparty: "Bensin", amountMinor: 5_000_000 },
+  ];
+
+  const created = await alice.createDrafts(inputs, { now, caller });
+  expect(created.map(({ draft }) => draft.counterparty)).toEqual(["Kopi", "Parkir", "Bensin"]);
+  expect(await rows()).toBe(3);
+  expect((await alice.listDrafts({ now })).map(({ id }) => id).sort()).toEqual(
+    created.map(({ draft }) => draft.id).sort(),
+  );
+
+  const invalid = [inputs[0], { ...inputs[1], amountMinor: 0 }];
+  await expect(alice.createDrafts(invalid, { now: now + 1 })).rejects.toThrow();
+  const id = crypto.randomUUID();
+  await expect(
+    alice.createDrafts(inputs, { now: now + 2, ids: [id, id, crypto.randomUUID()] }),
+  ).rejects.toThrow();
+  expect(await rows()).toBe(3);
+  await expect(
+    alice.createDrafts([{ ...grocery, suggestedGroupId: "own" }], { caller }),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(await rows()).toBe(3);
+});
+
 test("expired drafts leave the draft list and stale rows are deleted, committed rows stay", async () => {
   const alice = new Ingestion(db, "alice");
   const day = 24 * 60 * 60 * 1000;
