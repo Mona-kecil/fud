@@ -177,7 +177,8 @@ beforeAll(async () => {
       }
       return json({
         id,
-        internalDate: String((message.receivedAt ??= Date.now() - 1000)),
+        // Keep lazy fixture timestamps safely behind runThrough when a multi-step test takes over 1s on CI.
+        internalDate: String((message.receivedAt ??= Date.now() - 60_000)),
         sizeEstimate: message.size ?? 12_000,
         ...(message.labels?.length === 0 ? {} : { labelIds: message.labels ?? ["INBOX"] }),
         payload:
@@ -962,7 +963,7 @@ test("a generic candidate cannot change identity between metadata and body or pe
     self: otherReceipt({ labels: ["SENT"] }),
   };
   beforeBody = async () => {
-    messages.swapped.receivedAt = Date.now() - 30000;
+    messages.swapped.receivedAt = (messages.swapped.receivedAt ?? Date.now()) - 30_000;
   };
   await run(job);
   expect(bodyRequests()).toEqual(["swapped", "ambiguous", "failed"]);

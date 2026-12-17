@@ -374,7 +374,8 @@ test("month, trends, payee, Groups and repeating ends keep Jakarta cutoffs and p
   await ledger.setPayeeGroup({ counterparty: "Fictional cafe", group: null });
   expect((await ledger.payee("FICTIONAL CAFE", "2026-10-09")).group).toBeNull();
   expect((await other.payee("FICTIONAL CAFE", "2026-10-09")).group).toBe("shopping");
-});
+  // Sequential local D1 queries run past Vitest's 5s default on shared build machines.
+}, 30_000);
 
 test("concurrent Grab retries and long histories fit D1's query budget without sharing trip labels", async () => {
   const ledger = new Ledger(db, "alice");
