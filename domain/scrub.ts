@@ -20,7 +20,7 @@ export type ScrubbableEvent = {
   contexts?: Record<string, unknown>;
   modules?: unknown;
   server_name?: string;
-  user?: unknown;
+  user?: { id?: unknown };
 };
 
 // Contexts that describe the runtime and carry nothing the Owner typed or received.
@@ -45,8 +45,11 @@ export function scrubText(text: string): string {
   );
 }
 
-export function scrubEvent<E extends ScrubbableEvent>(event: E, userId?: string): E {
+// Call sites set `user.id` to the pseudonymous id and nothing else. The scrubber keeps that
+// id and drops every other field the SDK or a caller put on the user.
+export function scrubEvent<E extends ScrubbableEvent>(event: E): E {
   const clean: ScrubbableEvent = event;
+  const userId = typeof clean.user?.id === "string" ? clean.user.id : undefined;
   delete clean.request;
   delete clean.breadcrumbs;
   delete clean.extra;

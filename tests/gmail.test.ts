@@ -53,15 +53,16 @@ beforeAll(async () => {
       contents: `import app from './worker/index';
         export default {
           ...app,
-          async fetch(request, env) {
+          // The Sentry wrapper reads the batch queue, the controller and the context.
+          async fetch(request, env, ctx) {
             const url = new URL(request.url);
             if (url.pathname === '/__job') {
               const result = { acked: 0, retried: 0 };
-              await app.queue({messages:[{body:await request.json(),ack(){result.acked++},retry(){result.retried++}}]},env);
+              await app.queue({queue:'fud-jobs',messages:[{body:await request.json(),ack(){result.acked++},retry(){result.retried++}}]},env,ctx);
               return Response.json(result);
             }
-            if (url.pathname === '/__cron') {await app.scheduled(null,env);return Response.json({ok:true});}
-            return app.fetch(request,env);
+            if (url.pathname === '/__cron') {await app.scheduled({scheduledTime:Date.UTC(2026,0,1,0,5),cron:'*/5 * * * *'},env,ctx);return Response.json({ok:true});}
+            return app.fetch(request,env,ctx);
           },
           async queue(batch) {
             for (const message of batch.messages) await fetch('https://jobs.fixture/',{method:'POST',body:JSON.stringify(message.body)});

@@ -67,7 +67,7 @@ describe("scrubEvent", () => {
     breadcrumbs: [{ category: "ui.click", message: "button.pay > span: Rp 150.000 Warung Sari" }],
     extra: { body: "<html>Total Rp 150.000</html>" },
     modules: { jose: "6.2.13" },
-    user: { id: "user_01", email: "ayu@example.com", ip_address: "10.0.0.1", username: "Ayu" },
+    user: { id: "abc123", email: "ayu@example.com", ip_address: "10.0.0.1", username: "Ayu" },
     contexts: {
       runtime: { name: "workerd" },
       browser: { name: "Safari" },
@@ -94,7 +94,7 @@ describe("scrubEvent", () => {
   });
 
   it("removes request data, breadcrumbs and extra", () => {
-    const event = scrubEvent(leaky(), "abc123");
+    const event = scrubEvent(leaky());
     expect(event.request).toBeUndefined();
     expect(event.breadcrumbs).toBeUndefined();
     expect(event.extra).toBeUndefined();
@@ -103,19 +103,16 @@ describe("scrubEvent", () => {
   });
 
   it("keeps only the pseudonymous id on the user", () => {
-    expect(scrubEvent(leaky(), "abc123").user).toEqual({ id: "abc123" });
-    expect(scrubEvent(leaky()).user).toBeUndefined();
+    expect(scrubEvent(leaky()).user).toEqual({ id: "abc123" });
+    expect(scrubEvent({ ...leaky(), user: {} }).user).toBeUndefined();
   });
 
   it("keeps runtime contexts and drops the rest", () => {
-    expect(Object.keys(scrubEvent(leaky(), "abc123").contexts ?? {})).toEqual([
-      "runtime",
-      "browser",
-    ]);
+    expect(Object.keys(scrubEvent(leaky()).contexts ?? {})).toEqual(["runtime", "browser"]);
   });
 
   it("redacts every text field", () => {
-    const event = scrubEvent(leaky(), "abc123");
+    const event = scrubEvent(leaky());
     expect(event.message).toBe("Parsing failed for [email]");
     expect(event.transaction).toBe("GET /payee?[query]");
     const [exception] = event.exception?.values ?? [];

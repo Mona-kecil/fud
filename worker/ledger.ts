@@ -2,6 +2,7 @@ import { readCategories } from "./category-book";
 import { defaultPolicy, spendingPolicy, type SpendingPolicy } from "../domain/spendingPolicy";
 import { generalSubject } from "../domain/gmail";
 import { HttpError } from "./errors";
+import { reportParseFailure } from "./sentry";
 import { readPolicy } from "./spending-policy";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
@@ -21,7 +22,7 @@ import {
 } from "../domain/groupSuggestion";
 import type { GroupId } from "../domain/groups";
 import type { InboundEmail, ParseStatus, Transaction } from "../domain/model";
-import { parseEmail, type ParsedGrabReceipt } from "../domain/parsers";
+import { parseAttempt, type ParsedGrabReceipt } from "../domain/parsers";
 import { monthOverview, type MonthPeriod } from "../domain/monthOverview";
 import { payeeKey } from "../domain/payee";
 import { GroupChanges } from "./group-changes";
@@ -551,12 +552,10 @@ export class Ledger {
       .bind(email.gmailMessageId, this.userId, connectionId)
       .first<{ parse: string | null }>();
     if (existing === null) return { inserted: false, newTransaction: false };
-    if (existing.parse !== null) {
-      const { status } = parseStatus(existing.parse);
-      if (status === "parsed" || status === "grabReceipt")
-        return { inserted: false, newTransaction: false };
-    }
-    const parsed = parseEmail(email);
+    const previous = existing.parse === null ? null : parseStatus(existing.parse).status;
+    if (previous === "parsed" || previous === "grabReceipt")
+      return { inserted: false, newTransaction: false };
+    const { result: parsed, parserId } = parseAttempt(email);
     const general = generalSubject(email.subject);
     // A candidate from the broader search may be unrelated. Keep no record of a non-match.
     if (general && parsed.status !== "parsed") return { inserted: false, newTransaction: false };
@@ -658,6 +657,9 @@ export class Ledger {
       );
     }
     const results = await this.db.batch<{ _id: string }>(statements);
+    // A retry that fails the same way is not news.
+    if (parsed.status === "failed" && previous !== "failed" && parserId)
+      reportParseFailure(parserId, parsed.reason);
     return {
       inserted: results[0].results.length > 0,
       newTransaction: parsed.status === "parsed" && results[1].results.length > 0,

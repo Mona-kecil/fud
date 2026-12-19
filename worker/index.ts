@@ -1,4 +1,5 @@
 import type { ExecutionContext, MessageBatch } from "@cloudflare/workers-types";
+import { withSentry } from "@sentry/cloudflare";
 import { z } from "zod";
 import { readGmailSettings } from "../domain/gmail";
 import { groups } from "../domain/groups";
@@ -30,6 +31,7 @@ import { receiveMediaUpload } from "./media-ingest";
 import { downloadReport } from "./reports";
 import { backfillPayeeGroups } from "./payee-ai";
 import { deliverAlert, resumeAlerts } from "./push";
+import { identify, reportError, sentryOptions } from "./sentry";
 import { policySettings, restorePolicy } from "./spending-policy";
 
 async function body(request: Request): Promise<Record<string, unknown>> {
@@ -91,6 +93,7 @@ function date(value: string | null) {
 
 async function route(request: Request, env: Env) {
   const owner = await requireOwner(request, env);
+  await identify(env, owner.userId);
   const url = new URL(request.url);
   const ledger = new Ledger(env.DB, owner.userId);
   if (request.method === "GET") {
@@ -297,6 +300,8 @@ const worker = {
           { status: 502, headers },
         );
       // Do not put provider errors, OAuth URLs, email content or credentials in logs/responses.
+      // Sentry scrubs the report before it leaves.
+      reportError(error);
       console.error("fud_request_failed");
       return Response.json(
         { error: "Your request could not be completed. Try again." },
@@ -308,10 +313,12 @@ const worker = {
     for (const message of batch.messages) {
       try {
         const job = message.body;
+        await identify(env, job.userId);
         if (job.kind === "gmail") await importGmailPage(env, job.userId, job.connectionId);
         else await deliverAlert(env, job.userId, job.month);
         message.ack();
-      } catch {
+      } catch (error) {
+        reportError(error);
         message.retry();
       }
     }
@@ -328,6 +335,7 @@ const worker = {
       hourly ? pruneStaleDrafts(env.DB, controller.scheduledTime) : undefined,
       hourly ? backfillPayeeGroups(env) : undefined,
     ]);
+    for (const result of results) if (result.status === "rejected") reportError(result.reason);
     if (results.some((result) => result.status === "rejected"))
       console.error("fud_schedule_failed");
   },
@@ -342,4 +350,4 @@ async function maintainStaging(env: Env) {
   if (due) await worker.scheduled({ scheduledTime: now }, env);
 }
 
-export default worker;
+export default withSentry(sentryOptions, worker);
