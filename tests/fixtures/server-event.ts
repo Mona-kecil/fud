@@ -50,7 +50,8 @@ export function event(
     isDataRequest: false,
     isSubRequest: false,
     isRemoteRequest: false,
-    tracing: { enabled: false, root: undefined, current: undefined },
+    // Kit types the spans from @opentelemetry/api once the Sentry SDK installs it.
+    tracing: { enabled: false, root: undefined as never, current: undefined as never },
   } satisfies RequestEvent;
 }
 

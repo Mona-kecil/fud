@@ -24,6 +24,7 @@ test("public app assets bypass AuthKit while private and similar paths use it", 
     "/_app/immutable/app.js",
     "/privacy",
     "/terms",
+    "/api/monitoring",
   ];
   const privatePaths = [
     "/",

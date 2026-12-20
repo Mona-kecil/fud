@@ -10,7 +10,7 @@
 <LegalPage title="Kebijakan Privasi · Privacy Policy · Fud">
   {#snippet id()}
     <h1>Kebijakan Privasi</h1>
-    <p>Berlaku sejak 16 Desember 2026</p>
+    <p>Berlaku sejak 19 Desember 2026</p>
 
     <h2>Siapa kami</h2>
     <p>
@@ -118,9 +118,10 @@
       Kamu bisa menyambungkan klien AI, misalnya asisten WhatsApp, melalui OAuth WorkOS. Dengan
       akses baca, asisten bisa membaca transaksi, Payee, Grup, ringkasan, dan aturan pengeluaran,
       termasuk transaksi dari Gmail. Asisten tidak menerima email, subjek, atau nomor referensi.
-      Dengan akses tulis, asisten bisa menambah dan menghapus transaksi serta mengubah Grup. Mengubah aturan
-      pengeluaran perlu izin terpisah. Ubah atau cabut akses kapan saja di Pengaturan, bagian Akses
-      AI. Data yang diterima asisten tunduk pada kebijakan penyedia asisten itu.
+      Dengan akses tulis, asisten bisa menambah dan menghapus transaksi serta mengubah Grup.
+      Mengubah aturan pengeluaran perlu izin terpisah. Ubah atau cabut akses kapan saja di
+      Pengaturan, bagian Akses AI. Data yang diterima asisten tunduk pada kebijakan penyedia asisten
+      itu.
     </p>
 
     <h2>Laporan</h2>
@@ -147,10 +148,20 @@
       <li>Cloudflare: hosting, database D1, penyimpanan R2, dan antrean kerja.</li>
       <li>WorkOS: proses masuk dan otorisasi asisten.</li>
       <li>Google: Gmail API dan Gemini API.</li>
+      <li>Sentry: laporan kesalahan, disimpan di Amerika Serikat.</li>
+      <li>PostHog: catatan pemakaian, disimpan di Uni Eropa.</li>
     </ul>
     <p>
-      Fud tidak memakai analitik, pelacak, atau iklan. Log server mencatat kesalahan tanpa token,
-      parameter URL, atau isi email. Pemroses ini dapat memproses data di luar Indonesia.
+      Fud mencatat pemakaian dengan ID acak, bukan nama atau emailmu. Catatan itu memuat layar yang
+      kamu buka, cara kamu menambah pembayaran, serta saat kamu menyambungkan Gmail atau asisten,
+      mengelompokkan Payee, mengekspor laporan, menghapus pembayaran, atau menyalakan dan mematikan
+      notifikasi. Catatan itu tidak memuat nominal, nama Payee, isi email, atau data apa pun dari
+      Gmail. Kamu bisa mematikannya di Pengaturan.
+    </p>
+    <p>
+      Laporan kesalahan memuat jenis kesalahan, letaknya di kode, dan ID acak yang sama. Fud
+      membuang token, parameter URL, nominal, alamat email, dan isi email sebelum laporan dikirim.
+      Fud tidak memasang iklan. Pemroses ini dapat memproses data di luar Indonesia.
     </p>
 
     <h2>Penyimpanan dan penghapusan</h2>
@@ -174,7 +185,7 @@
 
   {#snippet en()}
     <h1>Privacy Policy</h1>
-    <p>Effective 16 December 2026</p>
+    <p>Effective 19 December 2026</p>
 
     <h2>Who we are</h2>
     <p>
@@ -278,9 +289,10 @@
       You can connect an AI client, such as a WhatsApp assistant, through WorkOS OAuth. With read
       access, the assistant can read transactions, payees, Groups, summaries, and spending rules,
       including transactions from Gmail. It does not receive email messages, subjects, or reference
-      numbers. With write access, it can add and delete transactions and change Groups. Changing spending rules
-      needs a separate permission. Change or revoke access at any time in Settings, under Akses AI
-      (AI access). Data the assistant receives falls under that assistant provider’s policy.
+      numbers. With write access, it can add and delete transactions and change Groups. Changing
+      spending rules needs a separate permission. Change or revoke access at any time in Settings,
+      under Akses AI (AI access). Data the assistant receives falls under that assistant provider’s
+      policy.
     </p>
 
     <h2>Reports</h2>
@@ -307,10 +319,19 @@
       <li>Cloudflare: hosting, D1 database, R2 storage, and job queues.</li>
       <li>WorkOS: sign-in and assistant authorization.</li>
       <li>Google: Gmail API and Gemini API.</li>
+      <li>Sentry: error reports, stored in the United States.</li>
+      <li>PostHog: usage records, stored in the European Union.</li>
     </ul>
     <p>
-      Fud uses no analytics, trackers, or ads. Server logs record errors without tokens, URL
-      parameters, or email content. These processors may process data outside Indonesia.
+      Fud records usage under a random ID, not your name or email. It records the screens you open,
+      how you add payments, and when you connect Gmail or an assistant, group a Payee, export a
+      report, delete a payment, or turn notifications on or off. It records no amounts, Payee names,
+      email content, or any data from Gmail. You can turn this off in Settings.
+    </p>
+    <p>
+      Error reports carry the error type, where it happened in the code, and the same random ID. Fud
+      strips tokens, URL parameters, amounts, email addresses, and email content before it sends a
+      report. Fud shows no ads. These processors may process data outside Indonesia.
     </p>
 
     <h2>Retention and deletion</h2>

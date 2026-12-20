@@ -1,6 +1,7 @@
 import type { GmailSettings, GmailDisconnectResult } from "../domain/gmail";
 import type { OwnerPreferences, PreferencesInput } from "../domain/preferences";
 import type { GroupId, RepeatingPaymentEnd } from "./month";
+import type { Screen as AnalyticsScreen } from "../domain/analytics";
 import type { PushSettings } from "../src/lib/record-types";
 
 export class ReadTransportError extends Error {}
@@ -55,6 +56,19 @@ export const disconnectGmail = async () => {
   const result = await write<GmailDisconnectResult>("gmail/disconnect", {});
   if (!result) throw new Error("Couldn’t disconnect Gmail.");
   return result;
+};
+
+export const setAnalytics = (enabled: boolean) => write("analytics", { enabled });
+// A beacon survives a page change and never touches the app's own requests. A lost view is fine.
+export const trackScreen = (screen: AnalyticsScreen) => {
+  try {
+    navigator.sendBeacon?.(
+      "/api/fud/event",
+      new Blob([JSON.stringify({ name: "screen_viewed", screen })], { type: "application/json" }),
+    );
+  } catch {
+    // Nothing to do. The view stays unreported.
+  }
 };
 
 export const savePreferences = async (input: PreferencesInput) => {

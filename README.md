@@ -117,6 +117,18 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '=' | pnpm exec wrangler secret p
 
 `REPORT_LINK_SECRET` must hold at least 32 characters. Without it or the `REPORTS` binding, file formats answer 503 and `json` still works. Rotating the secret invalidates every issued link.
 
+## Error reports and analytics
+
+Both stay silent until their keys exist. Set them as Worker secrets, or in `.dev.vars` and `.env.local`.
+
+- `SENTRY_DSN`: both Workers. The Sentry region comes from the DSN host.
+- `PUBLIC_SENTRY_DSN`: the web Worker, same value. The browser reads it.
+- `POSTHOG_KEY`: the API Worker. A `phc_` project key.
+- `POSTHOG_HOST`: the API Worker. Defaults to `https://eu.i.posthog.com`.
+- `ANALYTICS_ID_SECRET`: both Workers, same value. Keys the HMAC that makes the pseudonymous id.
+
+Sentry strips request data, breadcrumbs, and quoted text, emails, URL queries, and long digit runs from messages. The browser sends reports through `/api/monitoring`, which relays only envelopes for `SENTRY_DSN`. PostHog receives a closed list of events from the API Worker. Each carries the pseudonymous id and enum values, never an amount, a name, or an email. Gmail imports send nothing. Each Owner can turn analytics off in Pengaturan. Apply migration 0022 first.
+
 ## Deploy the web app
 
 For Cloudflare GitHub builds, branch previews, runtime secrets, and rollback, follow [Deploy Fud with Cloudflare](docs/cloudflare-deployment.md).

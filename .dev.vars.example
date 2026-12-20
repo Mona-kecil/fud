@@ -20,3 +20,8 @@ TOKEN_ENCRYPTION_KEY=replace_with_32_random_bytes_in_base64url
 # GEMINI_DECISION_MODEL=gemini-decision-2
 # Optional report file links: 32 random bytes, encoded as base64url. Generate locally.
 # REPORT_LINK_SECRET=
+# Optional error reports and analytics. Both stay silent without keys.
+# SENTRY_DSN=
+# POSTHOG_KEY=
+# POSTHOG_HOST=https://eu.i.posthog.com
+# ANALYTICS_ID_SECRET=

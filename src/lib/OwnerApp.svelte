@@ -4,6 +4,7 @@
   import type { Bootstrap } from "./bootstrap";
   import { createOwner } from "./owner.svelte";
   import { mountOwner } from "./owner-lifecycle";
+  import { identifyMonitor } from "./monitor";
   import Nota from "./nota/Nota.svelte";
   let { bootstrap }: { bootstrap: Extract<Bootstrap, { kind: "owner" }> } = $props();
   const owner = untrack(() =>
@@ -12,7 +13,10 @@
   $effect(() => {
     owner.sync();
   });
-  onMount(() => mountOwner(owner));
+  onMount(() => {
+    identifyMonitor(bootstrap.monitorId);
+    return mountOwner(owner);
+  });
 </script>
 
 <Nota live={owner.live} />

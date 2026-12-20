@@ -4,6 +4,7 @@ import {
   type GmailStatus,
   type GmailDisconnectResult,
 } from "../domain/gmail";
+import { ignoreEvents, type Track } from "./analytics";
 import type { Owner } from "./auth";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
@@ -199,6 +200,7 @@ export async function finishGmail(
   env: Env,
   owner: Owner,
   input: { code?: string; state: string; error?: string },
+  track: Track = ignoreEvents,
 ) {
   const { clientId, clientSecret, redirectUri } = config(env);
   const stateHash = await hash(input.state);
@@ -263,6 +265,7 @@ export async function finishGmail(
     } catch {
       /* Durable connection remains due. */
     }
+    track({ name: "gmail_connected" });
     return { connected: true };
   } finally {
     await env.DB.prepare("DELETE FROM gmailStates WHERE stateHash = ? AND userId = ?")
@@ -272,12 +275,17 @@ export async function finishGmail(
   }
 }
 
-export async function disconnectGmail(env: Env, owner: Owner): Promise<GmailDisconnectResult> {
+export async function disconnectGmail(
+  env: Env,
+  owner: Owner,
+  track: Track = ignoreEvents,
+): Promise<GmailDisconnectResult> {
   const results = await env.DB.batch<{ id: string; tokens: string }>([
     env.DB.prepare("DELETE FROM gmailStates WHERE userId = ?").bind(owner.userId),
     env.DB.prepare("DELETE FROM gmailConnections WHERE userId = ? RETURNING *").bind(owner.userId),
   ]);
   const removed = results[1].results[0];
+  if (removed) track({ name: "gmail_disconnected" });
   if (removed && typeof removed.id === "string" && typeof removed.tokens === "string") {
     try {
       const token: unknown = JSON.parse(

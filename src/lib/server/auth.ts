@@ -12,6 +12,7 @@ import {
 } from "@workos/authkit-session";
 import type { RequestEvent } from "@sveltejs/kit";
 import type { Handle } from "@sveltejs/kit/hooks";
+import { requestApi } from "./api";
 import { privateHeaders } from "./headers";
 
 let sessionHandle: Handle | undefined;
@@ -105,6 +106,20 @@ function reentry(event: Pick<RequestEvent, "url" | "cookies">) {
   );
 }
 
+async function announceSignIn(accessToken: string) {
+  try {
+    await requestApi("event", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "signed_in" }),
+      cache: "no-store",
+      redirect: "manual",
+    });
+  } catch {
+    // A lost event never blocks a sign-in.
+  }
+}
+
 export async function callback(event: RequestEvent) {
   const resume = reentry(event);
   if (resume) return resume;
@@ -121,6 +136,10 @@ export async function callback(event: RequestEvent) {
     const result = await sdk.handleCallback(event.request, response, { code, state });
     appendHeaders(response.headers, result.headers);
     response.headers.set("Location", result.returnPathname);
+    // The API Worker owns the opt-out and the PostHog keys, so it receives the event.
+    const sent = announceSignIn(result.authResponse.accessToken);
+    if (event.platform?.ctx) event.platform.ctx.waitUntil(sent);
+    else await sent;
   } catch {
     if (state) {
       try {

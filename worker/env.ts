@@ -26,4 +26,9 @@ export type Env = {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  SENTRY_DSN?: string;
+  SENTRY_RELEASE?: string;
+  POSTHOG_KEY?: string;
+  POSTHOG_HOST?: string;
+  ANALYTICS_ID_SECRET?: string;
 };

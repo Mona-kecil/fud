@@ -1,3 +1,4 @@
+import { browserEvent } from "../../../domain/analytics";
 import { requestApi } from "./api";
 import type { RequestEvent } from "@sveltejs/kit";
 import { z } from "zod";
@@ -10,6 +11,7 @@ const reads: Record<string, readonly string[]> = {
   payee: ["name", "today"],
   gmail: [],
   ai: [],
+  analytics: [],
 };
 const writes = new Set([
   "preferences",
@@ -27,6 +29,8 @@ const writes = new Set([
   "ai/undo",
   "ai/reset-rules",
   "ai/undo-rules",
+  "analytics",
+  "event",
 ]);
 
 function failure(status: number) {
@@ -90,6 +94,14 @@ export async function forward(event: GatewayEvent) {
         : undefined;
     if (body === null || (body !== undefined && new TextEncoder().encode(body).byteLength > 8192))
       return callback ? callbackResult(false) : failure(413);
+    // A browser reports only screen views. The server fires every other event itself.
+    if (path === "event") {
+      try {
+        if (!browserEvent.safeParse(JSON.parse(body ?? "null")).success) return failure(400);
+      } catch {
+        return failure(400);
+      }
+    }
     let endpoint: string | undefined;
     if (path.startsWith("push/")) {
       let input: unknown;

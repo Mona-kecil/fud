@@ -37,6 +37,20 @@
   const routePath = $derived(url.pathname);
   const payee = $derived(routePath === "/payee" ? (params.get("name") ?? "") : null);
   const screen = $derived(screenAt(routePath, params));
+  // The closed event catalog names five screens. The month summary sections count as home.
+  const viewed = $derived(
+    payee !== null
+      ? "payee"
+      : screen === "inbox"
+        ? "emails"
+        : screen === "settings" || screen === "trends"
+          ? screen
+          : "home",
+  );
+  $effect(() => {
+    const seen = viewed;
+    untrack(() => live.trackScreen?.(seen));
+  });
   let requiredOnboarding = $state(untrack(() => live.preferences?.onboarded === false));
   $effect(() => {
     if (live.preferences?.onboarded === false) requiredOnboarding = true;

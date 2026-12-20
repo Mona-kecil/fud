@@ -1,7 +1,9 @@
 import { readCategories } from "./category-book";
 import { defaultPolicy, spendingPolicy, type SpendingPolicy } from "../domain/spendingPolicy";
 import { generalSubject } from "../domain/gmail";
+import { ignoreEvents, type Track } from "./analytics";
 import { HttpError } from "./errors";
+import { reportParseFailure } from "./sentry";
 import { readPolicy } from "./spending-policy";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
@@ -21,7 +23,7 @@ import {
 } from "../domain/groupSuggestion";
 import type { GroupId } from "../domain/groups";
 import type { InboundEmail, ParseStatus, Transaction } from "../domain/model";
-import { parseEmail, type ParsedGrabReceipt } from "../domain/parsers";
+import { parseAttempt, type ParsedGrabReceipt } from "../domain/parsers";
 import { monthOverview, type MonthPeriod } from "../domain/monthOverview";
 import { payeeKey } from "../domain/payee";
 import { GroupChanges } from "./group-changes";
@@ -104,6 +106,7 @@ export class Ledger {
   constructor(
     private readonly db: D1Database,
     private readonly userId: string,
+    private readonly track: Track = ignoreEvents,
   ) {}
 
   async alert(now: number) {
@@ -471,7 +474,7 @@ export class Ledger {
     onlyUnassigned?: boolean;
   }) {
     const name = payeeKey(counterparty);
-    const changes = new GroupChanges(this.db, this.userId);
+    const changes = new GroupChanges(this.db, this.userId, this.track);
     const version = await changes.version();
     const current = await this.db
       .prepare('SELECT "group" FROM payees WHERE userId = ? AND name = ?')
@@ -483,7 +486,7 @@ export class Ledger {
     const batch = await changes.prepare(version, [
       { payeeKey: name, from: current?.group ?? null, to: group },
     ]);
-    await changes.apply(batch.id);
+    await changes.apply(batch.id, undefined, "owner");
     return batch.id;
   }
 
@@ -530,7 +533,10 @@ export class Ledger {
         ...guardArgs,
       )
       .run<{ _id: string }>();
-    if (marked.results.length > 0) return { deleted: true as const, id };
+    if (marked.results.length > 0) {
+      this.track({ name: "payment_deleted", by: grant ? "ai" : "owner" });
+      return { deleted: true as const, id };
+    }
     const row = await this.db
       .prepare("SELECT deletedAt FROM transactions WHERE userId = ? AND _id = ?")
       .bind(this.userId, id)
@@ -551,12 +557,10 @@ export class Ledger {
       .bind(email.gmailMessageId, this.userId, connectionId)
       .first<{ parse: string | null }>();
     if (existing === null) return { inserted: false, newTransaction: false };
-    if (existing.parse !== null) {
-      const { status } = parseStatus(existing.parse);
-      if (status === "parsed" || status === "grabReceipt")
-        return { inserted: false, newTransaction: false };
-    }
-    const parsed = parseEmail(email);
+    const previous = existing.parse === null ? null : parseStatus(existing.parse).status;
+    if (previous === "parsed" || previous === "grabReceipt")
+      return { inserted: false, newTransaction: false };
+    const { result: parsed, parserId } = parseAttempt(email);
     const general = generalSubject(email.subject);
     // A candidate from the broader search may be unrelated. Keep no record of a non-match.
     if (general && parsed.status !== "parsed") return { inserted: false, newTransaction: false };
@@ -658,6 +662,9 @@ export class Ledger {
       );
     }
     const results = await this.db.batch<{ _id: string }>(statements);
+    // A retry that fails the same way is not news.
+    if (parsed.status === "failed" && previous !== "failed" && parserId)
+      reportParseFailure(parserId, parsed.reason);
     return {
       inserted: results[0].results.length > 0,
       newTransaction: parsed.status === "parsed" && results[1].results.length > 0,
@@ -678,10 +685,11 @@ export class Ledger {
     ]);
   }
 
-  async unsubscribe(endpoint: string) {
-    await this.db
+  async unsubscribe(endpoint: string): Promise<boolean> {
+    const removed = await this.db
       .prepare("DELETE FROM pushSubscriptions WHERE userId = ? AND endpoint = ?")
       .bind(this.userId, endpoint)
       .run();
+    return removed.meta.changes > 0;
   }
 }

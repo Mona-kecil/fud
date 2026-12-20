@@ -4,6 +4,7 @@ import { z } from "zod";
 import { jakartaDate, shownMonth } from "../../../app/month";
 import type { Bootstrap, Loaded } from "../bootstrap";
 import { privateHeaders } from "./headers";
+import { monitorId } from "./monitor";
 import { recordPathFor } from "../../../app/recordPath";
 import { homeSchema, gmailSchema, payeeSchema, recordSchema } from "./record";
 
@@ -58,10 +59,12 @@ export async function loadBootstrap(event: BootstrapEvent): Promise<{ bootstrap:
     )
   )
     return { bootstrap: { kind: "signed-out" } };
+  const id = await monitorId(user.id);
   return {
     bootstrap: {
       kind: "owner",
       owner: user.id,
+      ...(id ? { monitorId: id } : {}),
       now,
 
       url: inputUrl,

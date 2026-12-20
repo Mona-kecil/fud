@@ -51,9 +51,21 @@ export const registry: Parser[] = [
 ];
 
 export function parseEmail(email: EmailPayload) {
+  return parseAttempt(email).result;
+}
+
+// Also names the Parser that threw, so the Worker can report a layout break by Parser.
+export function parseAttempt(email: EmailPayload) {
+  let attempted: string | undefined;
+  const result = parseWith(email, (id) => (attempted = id));
+  return { result, parserId: attempted };
+}
+
+function parseWith(email: EmailPayload, attempt: (id: string) => void) {
   try {
     for (const parser of registry) {
       if (!parser.matchesSender(email.from)) continue;
+      attempt(parser.id);
       const output = parser.parse(email);
       if (!output) continue;
       if (output.type === "grabReceipt") {

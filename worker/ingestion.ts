@@ -20,6 +20,7 @@ import {
   type StoredDraftPayload,
 } from "../domain/ingestion";
 import { payeeKey } from "../domain/payee";
+import { ignoreEvents, type Track } from "./analytics";
 import { HttpError } from "./errors";
 import { GroupChanges } from "./group-changes";
 import type { McpOwner } from "./mcp-auth";
@@ -165,6 +166,7 @@ export class Ingestion {
   constructor(
     private readonly db: D1Database,
     private readonly userId: string,
+    private readonly track: Track = ignoreEvents,
   ) {
     this.changes = new GroupChanges(db, userId);
   }
@@ -538,8 +540,13 @@ export class Ingestion {
         }
         throw new HttpError(409, "Draft could not be committed. Check access or expiration.");
       }
-      const committed = await this.readRow(id);
-      return this.committed(toDraftView(committed), transactionId, false, assignGroup);
+      const committed = toDraftView(await this.readRow(id));
+      this.track({
+        name: "payment_added",
+        source: committed.kind,
+        via: options.caller ? "ai" : "app",
+      });
+      return this.committed(committed, transactionId, false, assignGroup);
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (
