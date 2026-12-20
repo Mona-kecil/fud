@@ -69,6 +69,16 @@ export class Analytics {
   }
 
   // Sends after the response, so a slow PostHog never holds a request open.
+  // An MCP tool can still run when its Response returns, so send once the body ends.
+  afterBody(response: Response, ctx: Pick<ExecutionContext, "waitUntil"> | undefined): Response {
+    if (!response.body) return response;
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>({
+      flush: () => this.flushAfter(ctx),
+    });
+    response.body.pipeTo(writable).catch(() => {});
+    return new Response(readable, response);
+  }
+
   async flushAfter(ctx: Pick<ExecutionContext, "waitUntil"> | undefined) {
     if (ctx) ctx.waitUntil(this.flush());
     else await this.flush();

@@ -1,6 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { aiGrant, groupBatch, groupChanges, type GroupChange } from "../domain/ai";
 import { payeeKey } from "../domain/payee";
+import { ignoreEvents, type Track } from "./analytics";
 import { HttpError } from "./errors";
 import type { McpOwner } from "./mcp-auth";
 
@@ -8,6 +9,7 @@ export class GroupChanges {
   constructor(
     private readonly db: D1Database,
     private readonly userId: string,
+    private readonly track: Track = ignoreEvents,
   ) {}
 
   async version() {
@@ -20,12 +22,14 @@ export class GroupChanges {
 
   async grant(caller: McpOwner) {
     const initialAccess = caller.scopes?.includes("fud:write") ? "write" : "read";
-    await this.db
+    const inserted = await this.db
       .prepare(
         "INSERT INTO mcpGrants (userId, consentId, clientId, access, createdAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
       )
       .bind(this.userId, caller.consentId, caller.clientId, initialAccess, Date.now())
       .run();
+    // Only the first call of a consent adds a row, so a returning client counts once.
+    if (inserted.meta.changes) this.track({ name: "ai_client_connected", access: initialAccess });
     const row = aiGrant.parse(
       await this.db
         .prepare(
@@ -178,7 +182,8 @@ export class GroupChanges {
     };
   }
 
-  async apply(id: string, caller?: McpOwner) {
+  // `by` names who chose these Groups. An undo passes none, so it counts as no grouping.
+  async apply(id: string, caller?: McpOwner, by?: "owner" | "ai") {
     if (caller) {
       const grant = await this.grant(caller);
       if (grant.access !== "write")
@@ -237,6 +242,7 @@ export class GroupChanges {
         409,
         "Batch expired, access changed, or categories changed. Prepare a new batch.",
       );
+    if (by) this.track({ name: "payee_grouped", by });
     return result;
   }
 

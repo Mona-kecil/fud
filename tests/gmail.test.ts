@@ -40,6 +40,8 @@ let beforeBody: (() => Promise<void>) | undefined;
 let tokenExpired = false;
 let quotaLimited = false;
 let revokeFails = false;
+// Gmail imports send PostHog nothing. Connecting and disconnecting are the Owner's own acts.
+const analyticsBodies: string[] = [];
 const address = (user: string) => `${user}@gmail.example.com`;
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 
@@ -100,10 +102,17 @@ beforeAll(async () => {
       VAPID_PUBLIC_KEY: vapid.publicKey,
       VAPID_PRIVATE_KEY: vapid.privateKey,
       VAPID_SUBJECT: "mailto:fictional@example.com",
+      POSTHOG_KEY: "phc_fixture",
+      POSTHOG_HOST: "https://posthog.fixture",
+      ANALYTICS_ID_SECRET: "fixture-analytics-secret",
     },
     outboundService: async (request: Request) => {
       const url = new URL(request.url);
       const body = await request.text();
+      if (url.hostname === "posthog.fixture") {
+        analyticsBodies.push(body);
+        return json({});
+      }
       requests.push({ url, headers: new Headers(request.headers), body });
       if (url.hostname === "jobs.fixture") {
         jobs.push(JSON.parse(body));
@@ -191,7 +200,12 @@ beforeAll(async () => {
   await applyMigrations(db);
 }, 30_000);
 
-afterAll(async () => runtime?.dispose());
+afterAll(async () => {
+  await runtime?.dispose();
+  // Every import in this file ran with PostHog configured. None of it reached PostHog.
+  expect(analyticsBodies.join("\n")).toContain("gmail_connected");
+  expect(analyticsBodies.join("\n")).not.toContain("payment_added");
+});
 beforeEach(async () => {
   await db.batch(
     [

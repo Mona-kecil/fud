@@ -24,12 +24,15 @@ import {
   spendingQuery,
   transactionQuery,
 } from "./ai-record";
+import type { Analytics } from "./analytics";
+import type { ExecutionContext } from "@cloudflare/workers-types";
 import type { Env } from "./env";
 import { HttpError } from "./errors";
 import { GroupChanges } from "./group-changes";
 import { Ingestion } from "./ingestion";
 import { Ledger } from "./ledger";
 import { requireMcpOwner } from "./mcp-auth";
+import { reportError } from "./sentry";
 import { createMediaUpload, ingestMediaUpload } from "./media-ingest";
 import { resolveGroupSuggestion } from "./payee-ai";
 import { listReports, storeReport } from "./reports";
@@ -104,7 +107,12 @@ const comparisonTool = {
   schema: comparisonQuery,
 } as const;
 
-export async function mcp(request: Request, env: Env): Promise<Response> {
+export async function mcp(
+  request: Request,
+  env: Env,
+  analytics: Analytics,
+  ctx?: ExecutionContext,
+): Promise<Response> {
   const url = new URL(request.url);
   const metadataPath = "/.well-known/oauth-protected-resource/mcp";
   const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
@@ -133,15 +141,16 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
   }
   try {
     const owner = await requireMcpOwner(request, env);
-    const changes = new GroupChanges(env.DB, owner.userId);
+    const track = analytics.for(owner.userId);
+    const changes = new GroupChanges(env.DB, owner.userId, track);
     const grant = await changes.grant(owner);
     if (url.pathname === "/mcp/media") {
       const result = await ingestMediaUpload(request, env, owner.userId, { caller: owner });
       return Response.json(result, { status: 201, headers });
     }
     const record = new AiRecord(env.DB, owner.userId);
-    const ledger = new Ledger(env.DB, owner.userId);
-    const ingestion = new Ingestion(env.DB, owner.userId);
+    const ledger = new Ledger(env.DB, owner.userId, track);
+    const ingestion = new Ingestion(env.DB, owner.userId, track);
     const mediaUploadUrl = new URL("/mcp/media", resource.origin).toString();
     const handler = createMcpHandler(
       () => {
@@ -402,6 +411,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
             );
             const { period, from, through, label } = report;
             if (parsed.format === "json") {
+              track({ name: "report_exported", via: "ai" });
               const inline = {
                 period,
                 from,
@@ -426,6 +436,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
               report,
               parsed.format,
             );
+            track({ name: "report_exported", via: "ai" });
             return {
               period,
               from,
@@ -550,7 +561,8 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
           "Terapkan perubahan kategori",
           "Apply a prepared category batch, all or nothing, after user approval in the AI client. Reuse the SAME id on retry: a completed batch returns its original result and never overwrites a later edit. Expires after 15 minutes; stale or revoked batches cannot apply.",
           batchInput,
-          async (input) => groupBatch.parse(await changes.apply(batchInput.parse(input).id, owner)),
+          async (input) =>
+            groupBatch.parse(await changes.apply(batchInput.parse(input).id, owner, "ai")),
           false,
         );
         tool(
@@ -575,8 +587,9 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
     const response = await handler.fetch(request);
     const result = new Response(response.body, response);
     for (const [name, value] of Object.entries(headers)) result.headers.set(name, value);
-    return result;
+    return analytics.afterBody(result, ctx);
   } catch (error) {
+    reportError(error);
     const status = error instanceof HttpError ? error.status : 503;
     return Response.json(
       {

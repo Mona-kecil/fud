@@ -1,6 +1,7 @@
 import { readCategories } from "./category-book";
 import { defaultPolicy, spendingPolicy, type SpendingPolicy } from "../domain/spendingPolicy";
 import { generalSubject } from "../domain/gmail";
+import { ignoreEvents, type Track } from "./analytics";
 import { HttpError } from "./errors";
 import { reportParseFailure } from "./sentry";
 import { readPolicy } from "./spending-policy";
@@ -105,6 +106,7 @@ export class Ledger {
   constructor(
     private readonly db: D1Database,
     private readonly userId: string,
+    private readonly track: Track = ignoreEvents,
   ) {}
 
   async alert(now: number) {
@@ -472,7 +474,7 @@ export class Ledger {
     onlyUnassigned?: boolean;
   }) {
     const name = payeeKey(counterparty);
-    const changes = new GroupChanges(this.db, this.userId);
+    const changes = new GroupChanges(this.db, this.userId, this.track);
     const version = await changes.version();
     const current = await this.db
       .prepare('SELECT "group" FROM payees WHERE userId = ? AND name = ?')
@@ -484,7 +486,7 @@ export class Ledger {
     const batch = await changes.prepare(version, [
       { payeeKey: name, from: current?.group ?? null, to: group },
     ]);
-    await changes.apply(batch.id);
+    await changes.apply(batch.id, undefined, "owner");
     return batch.id;
   }
 
@@ -531,7 +533,10 @@ export class Ledger {
         ...guardArgs,
       )
       .run<{ _id: string }>();
-    if (marked.results.length > 0) return { deleted: true as const, id };
+    if (marked.results.length > 0) {
+      this.track({ name: "payment_deleted", by: grant ? "ai" : "owner" });
+      return { deleted: true as const, id };
+    }
     const row = await this.db
       .prepare("SELECT deletedAt FROM transactions WHERE userId = ? AND _id = ?")
       .bind(this.userId, id)
@@ -680,10 +685,11 @@ export class Ledger {
     ]);
   }
 
-  async unsubscribe(endpoint: string) {
-    await this.db
+  async unsubscribe(endpoint: string): Promise<boolean> {
+    const removed = await this.db
       .prepare("DELETE FROM pushSubscriptions WHERE userId = ? AND endpoint = ?")
       .bind(this.userId, endpoint)
       .run();
+    return removed.meta.changes > 0;
   }
 }

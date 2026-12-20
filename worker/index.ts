@@ -3,10 +3,12 @@ import { withSentry } from "@sentry/cloudflare";
 import { z } from "zod";
 import { readGmailSettings } from "../domain/gmail";
 import { groups } from "../domain/groups";
+import { clientEvent } from "../domain/analytics";
 import { deleteTransactionInput } from "../domain/ingestion";
 import { readPreferencesInput } from "../domain/preferences";
 import { isMonth, validateToday } from "../domain/spendingRules";
 import { stagingOrigin } from "../domain/staging";
+import { Analytics, readAnalytics, setAnalytics } from "./analytics";
 import { requireOwner } from "./auth";
 import type { Env, Job } from "./env";
 import { HttpError } from "./errors";
@@ -91,11 +93,12 @@ function date(value: string | null) {
   return value;
 }
 
-async function route(request: Request, env: Env) {
+async function route(request: Request, env: Env, analytics: Analytics) {
   const owner = await requireOwner(request, env);
   await identify(env, owner.userId);
+  const track = analytics.for(owner.userId);
   const url = new URL(request.url);
-  const ledger = new Ledger(env.DB, owner.userId);
+  const ledger = new Ledger(env.DB, owner.userId, track);
   if (request.method === "GET") {
     if (url.pathname === "/history") return ledger.history(date(url.searchParams.get("today")));
     if (url.pathname === "/home")
@@ -117,6 +120,8 @@ async function route(request: Request, env: Env) {
     if (url.pathname === "/payee")
       return ledger.payee(text(url.searchParams.get("name")), date(url.searchParams.get("today")));
     if (url.pathname === "/gmail") return gmailStatus(env, owner);
+    if (url.pathname === "/analytics")
+      return { enabled: await readAnalytics(env.DB, owner.userId) };
     if (url.pathname === "/ai")
       return {
         ...(await new GroupChanges(env.DB, owner.userId).settings()),
@@ -203,6 +208,18 @@ async function route(request: Request, env: Env) {
     await ledger.endRepeatingPayment({ counterparty, currency, lastPaidAt: input.lastPaidAt });
     return { saved: true };
   }
+  if (url.pathname === "/event") {
+    const parsed = clientEvent.safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Invalid request.");
+    track(parsed.data);
+    return { saved: true };
+  }
+  if (url.pathname === "/analytics") {
+    const parsed = z.strictObject({ enabled: z.boolean() }).safeParse(input);
+    if (!parsed.success) throw new HttpError(400, "Invalid request.");
+    await setAnalytics(env.DB, owner.userId, parsed.data.enabled);
+    return { saved: true };
+  }
   if (url.pathname === "/push/subscribe") {
     fields(input, ["endpoint", "p256dh", "auth"]);
     const subscription = {
@@ -219,11 +236,14 @@ async function route(request: Request, env: Env) {
     if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password)
       throw new HttpError(400, "Use a valid notification subscription.");
     await ledger.subscribe(subscription);
+    track({ name: "alerts_turned_on" });
     return { saved: true };
   }
   if (url.pathname === "/push/unsubscribe") {
     fields(input, ["endpoint"]);
-    await ledger.unsubscribe(text(input.endpoint, 4096));
+    const removed = await ledger.unsubscribe(text(input.endpoint, 4096));
+    // Signing out removes the device's registration too. That is not the Owner's choice.
+    if (removed && !url.searchParams.has("release")) track({ name: "alerts_turned_off" });
     return { saved: true };
   }
   if (url.pathname === "/gmail/connect") {
@@ -236,11 +256,16 @@ async function route(request: Request, env: Env) {
     const state = text(input.state, 128);
     if (!/^[a-z\d_-]{43}$/i.test(state))
       throw new HttpError(400, "Gmail connection expired. Start again.");
-    return finishGmail(env, owner, {
-      state,
-      ...(input.code === undefined ? {} : { code: text(input.code, 4096) }),
-      ...(input.error === undefined ? {} : { error: text(input.error, 200) }),
-    });
+    return finishGmail(
+      env,
+      owner,
+      {
+        state,
+        ...(input.code === undefined ? {} : { code: text(input.code, 4096) }),
+        ...(input.error === undefined ? {} : { error: text(input.error, 200) }),
+      },
+      track,
+    );
   }
   if (url.pathname === "/gmail/sync") {
     fields(input, []);
@@ -252,61 +277,76 @@ async function route(request: Request, env: Env) {
   }
   if (url.pathname === "/gmail/disconnect") {
     fields(input, []);
-    return disconnectGmail(env, owner);
+    return disconnectGmail(env, owner, track);
   }
   throw new HttpError(404, "Record not found.");
 }
 
+async function respond(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext | undefined,
+  analytics: Analytics,
+): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  if (path.startsWith("/reports/")) return downloadReport(request, env);
+  if (path.startsWith("/media/")) return receiveMediaUpload(request, env);
+  if (
+    path === "/mcp" ||
+    path === "/mcp/media" ||
+    path === "/.well-known/oauth-protected-resource" ||
+    path === "/.well-known/oauth-protected-resource/mcp"
+  )
+    return mcp(request, env, analytics, ctx);
+  const headers = {
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+  };
+  try {
+    const data = await route(request, env, analytics);
+    if (data instanceof Response) return data;
+    if (
+      ctx &&
+      env.APP_ORIGIN === stagingOrigin &&
+      path === "/home" &&
+      !new URL(request.url).searchParams.has("revision")
+    ) {
+      ctx.waitUntil(maintainStaging(env).catch(() => console.error("fud_schedule_failed")));
+    }
+    return Response.json(data, { headers });
+  } catch (error) {
+    if (error instanceof HttpError)
+      return Response.json({ error: error.message }, { status: error.status, headers });
+    if (error instanceof GoogleError)
+      return Response.json(
+        {
+          error:
+            error.code === "reconnect"
+              ? "Reconnect Gmail to continue importing."
+              : "Gmail could not be reached. Try again.",
+        },
+        { status: 502, headers },
+      );
+    // Do not put provider errors, OAuth URLs, email content or credentials in logs/responses.
+    // Sentry scrubs the report before it leaves.
+    reportError(error);
+    console.error("fud_request_failed");
+    return Response.json(
+      { error: "Your request could not be completed. Try again." },
+      { status: 503, headers },
+    );
+  }
+}
+
 const worker = {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    const path = new URL(request.url).pathname;
-    if (path.startsWith("/reports/")) return downloadReport(request, env);
-    if (path.startsWith("/media/")) return receiveMediaUpload(request, env);
-    if (
-      path === "/mcp" ||
-      path === "/mcp/media" ||
-      path === "/.well-known/oauth-protected-resource" ||
-      path === "/.well-known/oauth-protected-resource/mcp"
-    )
-      return mcp(request, env);
-    const headers = {
-      "Cache-Control": "private, no-store",
-      "Referrer-Policy": "no-referrer",
-      "X-Content-Type-Options": "nosniff",
-    };
+    // Events leave after the response, so PostHog never holds a request open.
+    const analytics = new Analytics(env);
     try {
-      const data = await route(request, env);
-      if (data instanceof Response) return data;
-      if (
-        ctx &&
-        env.APP_ORIGIN === stagingOrigin &&
-        path === "/home" &&
-        !new URL(request.url).searchParams.has("revision")
-      ) {
-        ctx.waitUntil(maintainStaging(env).catch(() => console.error("fud_schedule_failed")));
-      }
-      return Response.json(data, { headers });
-    } catch (error) {
-      if (error instanceof HttpError)
-        return Response.json({ error: error.message }, { status: error.status, headers });
-      if (error instanceof GoogleError)
-        return Response.json(
-          {
-            error:
-              error.code === "reconnect"
-                ? "Reconnect Gmail to continue importing."
-                : "Gmail could not be reached. Try again.",
-          },
-          { status: 502, headers },
-        );
-      // Do not put provider errors, OAuth URLs, email content or credentials in logs/responses.
-      // Sentry scrubs the report before it leaves.
-      reportError(error);
-      console.error("fud_request_failed");
-      return Response.json(
-        { error: "Your request could not be completed. Try again." },
-        { status: 503, headers },
-      );
+      return await respond(request, env, ctx, analytics);
+    } finally {
+      await analytics.flushAfter(ctx);
     }
   },
   async queue(batch: MessageBatch<Job>, env: Env) {
