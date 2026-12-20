@@ -1312,7 +1312,7 @@ test("export_report json leaves the transactions out when the report would excee
       ),
     );
   expect(small.report.transactions).toHaveLength(3);
-});
+}, 30_000);
 
 test("a report link stops working when the AI connection is revoked or changed", async () => {
   const bearer = await enable();

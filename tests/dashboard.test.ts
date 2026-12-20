@@ -37,8 +37,11 @@ vi.mock("$app/navigation", async () => ({
 let owner = "fixture-owner";
 let root: Root;
 let container: HTMLDivElement;
+let beacon = vi.fn<(url: string, data: Blob) => boolean>();
 beforeEach(() => {
   owner = "fixture-owner";
+  beacon = vi.fn(() => true);
+  Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: beacon });
   vi.stubGlobal("matchMedia", (media: string) => ({
     media,
     matches: media.includes("prefers-reduced-motion"),
@@ -1063,4 +1066,47 @@ test("projected Home keeps the exact headline without extra fetches", async () =
   await act(async () => root.render(createElement(ShellRoot, { bootstrap })));
   expect(container.querySelector("strong")?.textContent?.replace(/\s/g, "")).toBe("Rp81.230");
   expect(fetch).not.toHaveBeenCalled();
+});
+
+const views = () =>
+  Promise.all(beacon.mock.calls.map(async ([, data]) => JSON.parse(await data.text())));
+
+test("opening a screen reports one view and a refresh reports none", async () => {
+  const fetch = vi.fn(async (path: string) =>
+    path === "/api/fud/gmail"
+      ? Response.json({ configured: true, connection: null })
+      : Response.json(record()),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/");
+  expect(beacon.mock.calls.map(([url]) => url)).toEqual(["/api/fud/event"]);
+  expect(await views()).toEqual([{ name: "screen_viewed", screen: "home" }]);
+  await click(button("Muat ulang"));
+  expect(beacon).toHaveBeenCalledTimes(1);
+});
+
+test("the usage data choice shows its saved state and saves a change", async () => {
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/fud/analytics" && init?.method === "POST")
+      return Response.json({ saved: true });
+    if (path === "/api/fud/analytics") return Response.json({ enabled: true });
+    if (path === "/api/fud/gmail") return Response.json({ configured: true, connection: null });
+    return Response.json(record());
+  });
+  vi.stubGlobal("fetch", fetch);
+  await mount(Dashboard, "/settings");
+  const box = await vi.waitFor(() => {
+    const found = [...container.querySelectorAll("label")]
+      .find((label) => label.textContent?.includes("Bagikan data pemakaian anonim"))
+      ?.querySelector("input");
+    expect(found).toBeTruthy();
+    return found as HTMLInputElement;
+  });
+  expect(box.checked).toBe(true);
+  await click(box);
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/fud/analytics",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ enabled: false }) }),
+  );
+  expect(box.checked).toBe(false);
 });
