@@ -7,7 +7,7 @@ import { GoogleError } from "./google";
 
 export function sentryOptions(env: Env) {
   // Without a DSN the SDK sends nothing.
-  return { dsn: env.SENTRY_DSN || undefined, ...sentryPrivacy(env.APP_ORIGIN) };
+  return { dsn: env.SENTRY_DSN || undefined, ...sentryPrivacy(env.APP_ORIGIN, env.SENTRY_RELEASE) };
 }
 
 // HttpError and a Gmail reconnect are outcomes the Owner sees and acts on, not faults.

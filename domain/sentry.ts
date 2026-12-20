@@ -28,10 +28,12 @@ const dataCollection = {
 } satisfies ExhaustiveDataCollection;
 
 // Shared by the API Worker, the web Worker and the browser. Breadcrumbs and tracing stay
-// off: a click breadcrumb carries button text, and a span carries URLs.
-export function sentryPrivacy(origin: string) {
+// off: a click breadcrumb carries button text, and a span carries URLs. The release is the
+// deployed commit, so each error names the exact code that raised it.
+export function sentryPrivacy(origin: string, release?: string) {
   return {
     environment: sentryEnvironment(origin),
+    ...(release ? { release } : {}),
     dataCollection,
     maxBreadcrumbs: 0,
     beforeBreadcrumb: () => null,

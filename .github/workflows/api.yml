@@ -45,8 +45,8 @@ jobs:
       - name: Migrate staging
         run: pnpm exec wrangler d1 migrations apply fud-staging --env staging --remote
       - name: Deploy staging
-        run: pnpm exec wrangler deploy --config wrangler.jsonc --env staging
+        run: pnpm exec wrangler deploy --config wrangler.jsonc --env staging --var SENTRY_RELEASE:${{ github.sha }}
       - name: Migrate production
         run: pnpm exec wrangler d1 migrations apply fud --env production --remote
       - name: Deploy production
-        run: pnpm deploy:worker
+        run: pnpm deploy:worker --var SENTRY_RELEASE:${{ github.sha }}

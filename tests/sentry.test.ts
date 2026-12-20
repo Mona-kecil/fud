@@ -134,3 +134,14 @@ test("the environment follows the origin", () => {
   expect(sentryEnvironment("http://localhost:3100")).toBe("development");
   expect(sentryEnvironment("http://127.0.0.1:8787")).toBe("development");
 });
+
+test("an error names the deployed commit when the deploy set one", async () => {
+  const release = "0123456789abcdef0123456789abcdef01234567";
+  const [tagged] = await sent(
+    () => void captureException(new Error("boom")),
+    env({ SENTRY_RELEASE: release }),
+  );
+  expect(tagged.release).toBe(release);
+  const [untagged] = await sent(() => void captureException(new Error("boom")));
+  expect(untagged.release).toBeUndefined();
+});

@@ -15,7 +15,7 @@ export function monitored(next: Handle): Handle {
     if (!env.SENTRY_DSN || !context) return next(input);
     return wrapRequestHandler(
       {
-        options: { dsn: env.SENTRY_DSN, ...sentryPrivacy(event.url.origin) },
+        options: { dsn: env.SENTRY_DSN, ...sentryPrivacy(event.url.origin, import.meta.env.FUD_RELEASE) },
         request: event.request as Parameters<typeof wrapRequestHandler>[0]["request"],
         context,
       },

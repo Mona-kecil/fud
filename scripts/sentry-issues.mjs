@@ -82,6 +82,9 @@ for (const issue of issues) {
     firstSeen: issue.firstSeen,
     permalink: issue.permalink,
     environment: event.tags?.find((tag) => tag.key === "environment")?.value ?? null,
+    // The deployed commit when the error last happened. `git show <release>` names the code.
+    release:
+      event.release?.version ?? event.tags?.find((tag) => tag.key === "release")?.value ?? null,
     exceptions,
   });
 }

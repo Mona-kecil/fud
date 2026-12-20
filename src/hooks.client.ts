@@ -9,7 +9,7 @@ if (env.PUBLIC_SENTRY_DSN) {
     dsn: env.PUBLIC_SENTRY_DSN,
     // A same-origin route relays envelopes, so an ad blocker cannot drop them.
     tunnel: "/api/monitoring",
-    ...sentryPrivacy(location.origin),
+    ...sentryPrivacy(location.origin, import.meta.env.FUD_RELEASE),
   });
 }
 
