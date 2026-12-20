@@ -2,7 +2,7 @@ import { z } from "zod";
 
 // Every property is an enum. A free-form string has no place here, so an amount, a merchant
 // name, an email address or any other text cannot reach PostHog.
-export const screens = ["home", "trends", "payee", "emails", "settings"] as const;
+const screens = ["home", "trends", "payee", "emails", "settings"] as const;
 
 export type Screen = (typeof screens)[number];
 
