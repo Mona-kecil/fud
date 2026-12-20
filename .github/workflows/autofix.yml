@@ -1,10 +1,11 @@
 name: Auto-fix
 
-# Three times a day, Claude takes the most frequent new Sentry error, fixes it on a branch,
-# and opens a pull request. Nothing merges without the Owner.
+# Once a day, Claude takes the most frequent new Sentry error, fixes it on a branch, and opens a
+# pull request. A day with no new error costs no Claude usage. Nothing merges without the Owner.
 on:
   schedule:
-    - cron: "17 1,9,17 * * *"
+    # 08:17 in Jakarta, so the pull request is waiting in the morning.
+    - cron: "17 1 * * *"
   workflow_dispatch:
 
 permissions:
