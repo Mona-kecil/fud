@@ -37,7 +37,7 @@
       checked={enabled}
       onchange={(event) => void change(event.currentTarget.checked)}
     />
-    <span>Bagikan data pemakaian anonim</span>
+    <span>Kirim catatan pemakaian</span>
   </label>
 {/if}
 {#if failed}

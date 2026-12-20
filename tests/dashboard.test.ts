@@ -1097,7 +1097,7 @@ test("the usage data choice shows its saved state and saves a change", async () 
   await mount(Dashboard, "/settings");
   const box = await vi.waitFor(() => {
     const found = [...container.querySelectorAll("label")]
-      .find((label) => label.textContent?.includes("Bagikan data pemakaian anonim"))
+      .find((label) => label.textContent?.includes("Kirim catatan pemakaian"))
       ?.querySelector("input");
     expect(found).toBeTruthy();
     return found as HTMLInputElement;
