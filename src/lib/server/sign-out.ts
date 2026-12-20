@@ -20,7 +20,7 @@ export async function signOut(event: RequestEvent) {
       );
     if (!accessToken) return failure();
     try {
-      const response = await requestApi("push/unsubscribe", {
+      const response = await requestApi("push/unsubscribe?release=1", {
         method: "POST",
         headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({ endpoint }),

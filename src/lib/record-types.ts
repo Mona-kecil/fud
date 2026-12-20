@@ -1,6 +1,7 @@
 import type { OwnerPreferences, PreferencesInput } from "../../domain/preferences";
 import type { Ledger } from "../../worker/ledger";
 import type { GmailSettings, GmailStatus, GmailDisconnectResult } from "../../domain/gmail";
+import type { Screen as AnalyticsScreen } from "../../domain/analytics";
 import type { GroupId } from "../../domain/groups";
 import type { MonthData, RepeatingPaymentEnd, TrendsData } from "../../app/month";
 
@@ -46,6 +47,7 @@ export type Live = {
   setPreferences?: (input: PreferencesInput) => Promise<OwnerPreferences>;
   alerts?: PushSettings;
   refresh?: () => Promise<void>;
+  trackScreen?: (screen: AnalyticsScreen) => void;
   refreshing?: boolean;
   refreshError?: boolean;
   gmail?: {

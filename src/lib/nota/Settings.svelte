@@ -7,6 +7,7 @@
   import GmailControl from "./GmailControl.svelte";
 
   import AiControl from "./AiControl.svelte";
+  import AnalyticsControl from "./AnalyticsControl.svelte";
   import styles from "../../../app/nota/nota.module.css";
   import ThemePicker from "./ThemePicker.svelte";
   import LegalLinks from "../legal/LegalLinks.svelte";
@@ -85,6 +86,10 @@
         <summary class={styles.slipTitle}>Akses AI</summary>
         {#if aiOpen}<AiControl embedded onUndo={() => void live.refresh?.()} />{/if}
       </details>
+
+      <section class={styles.settingsSection}>
+        <AnalyticsControl />
+      </section>
 
       <a class={styles.chip} href={resolve("/sign-out")} onclick={signOut} onauxclick={signOut}>
         Keluar

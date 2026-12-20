@@ -200,6 +200,7 @@ export function createOwner(bootstrap: OwnerBootstrap, url: () => URL) {
         ? { ...defaultPreferences, onboarded: record.data.preferences.onboarded }
         : record.data.preferences;
     },
+    trackScreen: api.trackScreen,
     setPreferences: async (input) => {
       const preferences = await api.savePreferences(input);
       if (!disposed) await refresh();

@@ -4,6 +4,8 @@ import { z } from "zod";
 // name, an email address or any other text cannot reach PostHog.
 export const screens = ["home", "trends", "payee", "emails", "settings"] as const;
 
+export type Screen = (typeof screens)[number];
+
 const signedIn = z.strictObject({ name: z.literal("signed_in") });
 const screenViewed = z.strictObject({ name: z.literal("screen_viewed"), screen: z.enum(screens) });
 
