@@ -2,13 +2,17 @@ import * as env from "$app/env/private";
 import { stagingOrigin } from "../domain/staging";
 import type { Handle, HandleServerError } from "@sveltejs/kit/hooks";
 import { authHandle } from "$lib/server/auth";
+import { monitored, reportServerError } from "$lib/server/monitor";
 import { privateHeaders } from "$lib/server/headers";
 
 const legalPaths = ["/privacy", "/terms"];
+// Browser error reports pass through here before sign-in, so it stays outside the auth gate.
+const monitoringPath = "/api/monitoring";
 
 export function isPublicPath(path: string) {
   return (
     legalPaths.includes(path) ||
+    path === monitoringPath ||
     path.startsWith("/_app/") ||
     /^\/(?:icon\.png|apple-icon\.png|mascot-(?:hug|sorting|welcome)-v1\.png|mascot\.png|logo\.png|manifest\.webmanifest|sw\.js|favicon\.ico)$/.test(
       path,
@@ -17,7 +21,7 @@ export function isPublicPath(path: string) {
   );
 }
 
-export const handle: Handle = async ({ event, resolve }) => {
+const serve: Handle = async ({ event, resolve }) => {
   event.locals.auth = { user: null };
   if (isPublicPath(event.url.pathname)) {
     const response = await resolve(event);
@@ -92,6 +96,10 @@ export const handle: Handle = async ({ event, resolve }) => {
   return response;
 };
 
-export const handleError: HandleServerError = () => ({
-  message: "Request could not be completed.",
-});
+export const handle = monitored(serve);
+
+export const handleError: HandleServerError = async (input) => {
+  // A framework 404 or a thrown app error is no fault. Only unknown errors are bugs.
+  if (input.kind === "unknown") await reportServerError(input.error, input.event);
+  return { message: "Request could not be completed." };
+};

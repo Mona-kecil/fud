@@ -15,4 +15,7 @@ export const variables = defineEnvVars({
   WORKOS_API_KEY: optional,
   WORKOS_COOKIE_PASSWORD: optional,
   WORKOS_REDIRECT_URI: optional,
+  SENTRY_DSN: optional,
+  PUBLIC_SENTRY_DSN: { ...optional, public: true },
+  ANALYTICS_ID_SECRET: optional,
 });

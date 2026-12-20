@@ -5,6 +5,9 @@ declare global {
     interface Locals {
       auth: AuthKitAuth;
     }
+    interface Platform {
+      ctx?: { waitUntil(promise: Promise<unknown>): void; passThroughOnException(): void };
+    }
   }
 }
 

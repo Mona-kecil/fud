@@ -9,6 +9,7 @@ export type Bootstrap =
   | {
       kind: "owner";
       owner: string;
+      monitorId?: string;
       now: number;
 
       url: string;
