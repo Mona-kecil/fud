@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="id">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><link rel="icon" href="/favicon.svg"></head>
+<body>
+<h1>Sign in</h1>
+<form id="f"><input id="owner" name="owner" aria-label="Owner" required><button>Sign in</button></form>
+<script>
+document.getElementById("f").addEventListener("submit", (e) => {
+  e.preventDefault()
+  document.cookie = "owner=" + encodeURIComponent(document.getElementById("owner").value) + "; path=/; SameSite=Lax"
+  location.assign("/")
+})
+</script>
+</body>
+</html>

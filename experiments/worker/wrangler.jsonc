@@ -1,0 +1,16 @@
+{
+  "name": "fud-experiment-worker",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "triggers": { "crons": ["* * * * *"] },
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "fud-experiment-jobs" }],
+    "consumers": [{ "queue": "fud-experiment-jobs", "max_batch_size": 1, "max_batch_timeout": 1 }]
+  },
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/mcp", "/mcp-stateless", "/__enqueue", "/__scheduled"]
+  }
+}
