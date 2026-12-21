@@ -218,7 +218,10 @@ export function repeatingSeries(
         rowIds: run.map((row) => row.id),
       };
       const hidden = dismissed.some(
-        (dismissal) => sameSeries(series, dismissal) && series.lastPaidAt <= dismissal.endedAt,
+        (dismissal) =>
+          dismissal.endedAt !== null &&
+          sameSeries(series, dismissal) &&
+          series.lastPaidAt <= dismissal.endedAt,
       );
       if (!hidden) found.push(series);
     }

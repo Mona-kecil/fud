@@ -1,0 +1,152 @@
+CREATE TABLE changes (
+  ownerId TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  undoes INTEGER,
+  PRIMARY KEY (ownerId, seq)
+) STRICT;
+
+-- The only foreign key. A dead guard inserts no change, so a failure here means exactly that.
+CREATE TABLE changeEntries (
+  ownerId TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  entity TEXT NOT NULL,
+  "key" TEXT NOT NULL,
+  "before" TEXT,
+  "after" TEXT NOT NULL,
+  PRIMARY KEY (ownerId, seq, n),
+  FOREIGN KEY (ownerId, seq) REFERENCES changes (ownerId, seq)
+) STRICT;
+CREATE INDEX changeEntries_row ON changeEntries (ownerId, entity, "key", seq);
+
+CREATE TABLE sources (
+  ownerId TEXT NOT NULL,
+  id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  extraction TEXT,
+  createdAt INTEGER NOT NULL,
+  mailbox TEXT GENERATED ALWAYS AS (source ->> 'mailbox') VIRTUAL,
+  messageId TEXT GENERATED ALWAYS AS (source ->> 'messageId') VIRTUAL,
+  PRIMARY KEY (ownerId, id)
+) STRICT;
+CREATE UNIQUE INDEX sources_message ON sources (ownerId, mailbox, messageId) WHERE messageId IS NOT NULL;
+
+CREATE TABLE transactions (
+  ownerId TEXT NOT NULL,
+  id TEXT NOT NULL,
+  sourceId TEXT NOT NULL,
+  itemIndex INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  pendingReason TEXT,
+  occurredAt INTEGER NOT NULL,
+  amount INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  idr TEXT,
+  direction TEXT NOT NULL,
+  payeeKey TEXT NOT NULL,
+  counterparty TEXT NOT NULL,
+  accountId TEXT,
+  categoryOverrideId TEXT,
+  reference TEXT,
+  bankTransfer INTEGER NOT NULL,
+  note TEXT,
+  deletedAt INTEGER,
+  PRIMARY KEY (ownerId, id)
+) STRICT;
+CREATE INDEX transactions_occurred ON transactions (ownerId, occurredAt, id);
+CREATE INDEX transactions_payee ON transactions (ownerId, payeeKey, occurredAt);
+CREATE UNIQUE INDEX transactions_reference ON transactions (ownerId, reference) WHERE reference IS NOT NULL;
+
+CREATE TABLE categories (
+  ownerId TEXT NOT NULL,
+  id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  taxKind TEXT,
+  inRepeatingPayments INTEGER NOT NULL,
+  archivedAt INTEGER,
+  PRIMARY KEY (ownerId, id)
+) STRICT;
+
+CREATE TABLE accounts (
+  ownerId TEXT NOT NULL,
+  id TEXT NOT NULL,
+  institutionText TEXT NOT NULL,
+  last4 TEXT,
+  label TEXT NOT NULL,
+  archivedAt INTEGER,
+  PRIMARY KEY (ownerId, id)
+) STRICT;
+
+CREATE TABLE payees (
+  ownerId TEXT NOT NULL,
+  "key" TEXT NOT NULL,
+  categoryId TEXT,
+  suggestedCategoryId TEXT,
+  PRIMARY KEY (ownerId, "key")
+) STRICT;
+
+CREATE TABLE balances (
+  ownerId TEXT NOT NULL,
+  accountId TEXT NOT NULL,
+  year INTEGER NOT NULL,
+  amount INTEGER,
+  PRIMARY KEY (ownerId, accountId, year)
+) STRICT;
+
+CREATE TABLE dismissals (
+  ownerId TEXT NOT NULL,
+  payeeKey TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  endedAt INTEGER,
+  PRIMARY KEY (ownerId, payeeKey, currency, direction, amount)
+) STRICT;
+
+CREATE TABLE taxYears (
+  ownerId TEXT NOT NULL,
+  year INTEGER NOT NULL,
+  lockedAt INTEGER,
+  PRIMARY KEY (ownerId, year)
+) STRICT;
+
+CREATE TABLE settings (
+  ownerId TEXT NOT NULL,
+  zone TEXT NOT NULL,
+  transferCheckMinIdr INTEGER NOT NULL,
+  PRIMARY KEY (ownerId)
+) STRICT;
+
+CREATE TABLE gmailConnections (
+  ownerId TEXT NOT NULL,
+  id TEXT NOT NULL UNIQUE,
+  emailAddress TEXT NOT NULL,
+  sources TEXT NOT NULL CHECK (json_valid(sources)),
+  days INTEGER NOT NULL,
+  consentFrom INTEGER NOT NULL,
+  tokens TEXT NOT NULL,
+  syncedThrough INTEGER NOT NULL,
+  lastImportedAt INTEGER,
+  lastError TEXT,
+  runId TEXT,
+  runFrom INTEGER,
+  runThrough INTEGER,
+  pageToken TEXT,
+  leaseToken TEXT,
+  leaseUntil INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (ownerId)
+) STRICT;
+
+CREATE TABLE mcpGrants (
+  ownerId TEXT NOT NULL,
+  consentId TEXT NOT NULL,
+  clientId TEXT NOT NULL,
+  access TEXT NOT NULL CHECK (access IN ('read', 'write', 'revoked')),
+  generation INTEGER NOT NULL DEFAULT 0,
+  createdAt INTEGER NOT NULL,
+  allowRules INTEGER NOT NULL DEFAULT 0 CHECK (allowRules IN (0, 1)),
+  PRIMARY KEY (ownerId, consentId)
+) STRICT;

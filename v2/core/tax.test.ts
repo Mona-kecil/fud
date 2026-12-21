@@ -31,8 +31,8 @@ const payeeCategories = new Map<string, string | null>([
   ["STRANGER", null],
 ]);
 const accounts: Account[] = [
-  { id: "a1", institutionText: "Fiction Bank", last4: "1234", label: "Main" },
-  { id: "a2", institutionText: "Fiction Wallet", last4: null, label: "Wallet" },
+  { id: "a1", institutionText: "Fiction Bank", last4: "1234", label: "Main", archivedAt: null },
+  { id: "a2", institutionText: "Fiction Wallet", last4: null, label: "Wallet", archivedAt: null },
 ];
 const summarize = (
   rows: ReadonlyArray<Transaction>,

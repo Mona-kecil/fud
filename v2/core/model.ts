@@ -62,6 +62,7 @@ export const Account = Schema.Struct({
   institutionText: Schema.String,
   last4: Schema.NullOr(Schema.String),
   label: Schema.String,
+  archivedAt: Schema.NullOr(Schema.Number),
 });
 export type Account = typeof Account.Type;
 
@@ -126,6 +127,14 @@ export const Extraction = Schema.Struct({
 });
 export type Extraction = typeof Extraction.Type;
 
+export const SourceRecord = Schema.Struct({
+  id: Schema.String,
+  source: Source,
+  extraction: Schema.NullOr(Extraction),
+  createdAt: Schema.Number,
+});
+export type SourceRecord = typeof SourceRecord.Type;
+
 export const PendingReason = Schema.Literals(["grounding", "draft", "fx"]);
 export type PendingReason = typeof PendingReason.Type;
 
@@ -157,24 +166,74 @@ export const Transaction = Schema.Struct({
 });
 export type Transaction = typeof Transaction.Type;
 
+export type EditableTransaction = Omit<Transaction, "id" | "sourceId" | "itemIndex" | "reference">;
+
+export const Payee = Schema.Struct({
+  key: Schema.String,
+  categoryId: Schema.NullOr(Schema.String),
+  suggestedCategoryId: Schema.NullOr(Schema.String),
+});
+export type Payee = typeof Payee.Type;
+
 export const Settings = Schema.Struct({ zone: TimeZone, transferCheckMinIdr: Minor });
 export type Settings = typeof Settings.Type;
 
 export const Cadence = Schema.Literals(["week", "month", "quarter", "year"]);
 export type Cadence = typeof Cadence.Type;
 
-export const Dismissal = Schema.Struct({
+export const SeriesKey = Schema.Struct({
   payeeKey: Schema.String,
   currency: Currency,
   direction: Direction,
   amount: Minor,
-  endedAt: Schema.Number,
+});
+export type SeriesKey = typeof SeriesKey.Type;
+
+export const Dismissal = Schema.Struct({
+  ...SeriesKey.fields,
+  endedAt: Schema.NullOr(Schema.Number),
 });
 export type Dismissal = typeof Dismissal.Type;
 
 export const YearEndBalance = Schema.Struct({
   accountId: Schema.String,
   year: Schema.Int,
-  amount: Minor,
+  amount: Schema.NullOr(Minor),
 });
 export type YearEndBalance = typeof YearEndBalance.Type;
+
+export const TaxYear = Schema.Struct({
+  year: Schema.Int,
+  lockedAt: Schema.NullOr(Schema.Number),
+});
+export type TaxYear = typeof TaxYear.Type;
+
+export const ChangeId = Schema.Int.pipe(Schema.brand("ChangeId"));
+export type ChangeId = typeof ChangeId.Type;
+
+const entryOf = <const Entity extends string, Row extends Schema.Top>(entity: Entity, row: Row) =>
+  Schema.Struct({ entity: Schema.Literal(entity), before: Schema.NullOr(row), after: row });
+
+export const ChangeEntry = Schema.Union([
+  entryOf("source", SourceRecord),
+  entryOf("transaction", Transaction),
+  entryOf("category", Category),
+  entryOf("account", Account),
+  entryOf("payee", Payee),
+  entryOf("balance", YearEndBalance),
+  entryOf("dismissal", Dismissal),
+  entryOf("taxYear", TaxYear),
+  entryOf("settings", Settings),
+]);
+export type ChangeEntry = typeof ChangeEntry.Type;
+export type Entity = ChangeEntry["entity"];
+export type Row<E extends Entity = Entity> = Extract<ChangeEntry, { entity: E }>["after"];
+
+export const Change = Schema.Struct({
+  id: ChangeId,
+  actor: Actor,
+  at: Schema.Number,
+  undoes: Schema.NullOr(ChangeId),
+  entries: Schema.Array(ChangeEntry),
+});
+export type Change = typeof Change.Type;

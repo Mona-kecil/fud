@@ -30,8 +30,28 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
 
+  model:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: v2/pnpm-lock.yaml
+      # Tear runs model tests on Bun.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:model
+
   deploy:
-    needs: verify
+    needs: [verify, model]
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-v2

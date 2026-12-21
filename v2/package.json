@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "vitest run",
+    "test:model": "tear test store/memory.tear.ts --runs 200 && tear test store/d1/d1.tear.ts --runs 20 --seed 1",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
@@ -16,8 +17,10 @@
   },
   "devDependencies": {
     "@anomaly/tear": "0.4.0",
+    "@cloudflare/workers-types": "5.20261024.1",
     "@types/node": "^24.19.5",
     "eslint": "^10.17.0",
+    "miniflare": "4.20260730.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"

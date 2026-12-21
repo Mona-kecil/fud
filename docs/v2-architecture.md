@@ -246,11 +246,11 @@ export type CommitError =
 
 **The change number is the lock.** `changes` has the primary key `(ownerId, seq)`, and a commit writes the number after the one it loaded. If another commit landed in between, that number is taken, the batch rolls back, and `commit` loads and plans again. It gives up with `Conflict` after five tries. A commit that lands therefore planned against the current rows. No row needs a version column.
 
-**Guards sit in the same batch.** The insert into `changes` selects from the live Gmail connection, or from a live write grant when the actor is an agent. When neither exists it inserts nothing, the entries break their foreign key, and the batch rolls back with `GuardFailed`. The grant check comes from the actor, so no MCP tool can forget it. This is the only foreign key in the schema.
+**Guards sit in the same batch.** The insert into `changes` selects from the live Gmail connection, or from a live write grant when the actor is an agent. When neither exists it inserts nothing, the entries break their foreign key, and the batch rolls back with `GuardFailed`. If another commit took the number as well, the entries collide with that commit's entries instead. The batch still rolls back, and the next try returns `GuardFailed`. The grant check comes from the actor, so no MCP tool can forget it. This is the only foreign key in the schema.
 
 Rules in `planCommit`:
 
-- A transaction whose local date, before or after the edit, falls in a locked year fails with `YearLocked`. So does a balance for that year, and a time zone change while any year is locked.
+- A transaction whose local date, before or after the edit, falls in a locked year fails with `YearLocked`. So does a balance for that year, and a time zone change while any year is locked. A year counts as locked when it is locked both before and after the commit, so one commit can edit a row and lock its year, and undo can reverse it.
 - Locking a year with pending rows fails with `YearHasPending`.
 - A second source with the same mailbox and message id, a second transaction with the same reference, or a reused id fails with `Duplicate`, which names the existing row.
 - An edit to a missing row, or one that points at a missing category, account or source, fails with `NotFound`.

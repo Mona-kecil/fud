@@ -1,0 +1,76 @@
+import type { D1Database } from "@cloudflare/workers-types";
+import { Miniflare } from "miniflare";
+import { readdirSync, readFileSync } from "node:fs";
+import type { Harness } from "../testing.ts";
+import { makeD1 } from "./adapter.ts";
+
+const migrations = new URL("migrations/", import.meta.url);
+
+/** A real D1 in workerd, with every migration applied. */
+export async function openD1() {
+  const miniflare = new Miniflare({
+    modules: true,
+    script: "export default { fetch: () => new Response() }",
+    d1Databases: ["DB"],
+  });
+  const db = (await miniflare.getD1Database("DB")) as unknown as D1Database;
+  const sql = readdirSync(migrations)
+    .sort()
+    .map((file) => readFileSync(new URL(file, migrations), "utf8"))
+    .join("\n")
+    .replace(/^--.*$/gm, "");
+  await db.batch(
+    sql
+      .split(";")
+      .filter((statement) => statement.trim())
+      .map((statement) => db.prepare(statement)),
+  );
+  const { results } = await db
+    .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql LIKE '%STRICT%'")
+    .all<{ name: string }>();
+
+  const harness: Harness = {
+    adapter: makeD1(db),
+    connectGmail: async (owner, id) => {
+      await db
+        .prepare(
+          `INSERT INTO gmailConnections
+             (ownerId, id, emailAddress, sources, days, consentFrom, tokens, syncedThrough)
+           VALUES (?1, ?2, 'me@example.test', '[]', 30, 0, 'sealed', 0)`,
+        )
+        .bind(owner, id)
+        .run();
+    },
+    disconnectGmail: async (owner) => {
+      await db.prepare("DELETE FROM gmailConnections WHERE ownerId = ?1").bind(owner).run();
+    },
+    grant: async (owner, consentId, access) => {
+      await db
+        .prepare(
+          `INSERT INTO mcpGrants (ownerId, consentId, clientId, access, createdAt)
+           VALUES (?1, ?2, 'client', ?3, 0)
+           ON CONFLICT (ownerId, consentId) DO UPDATE SET access = excluded.access`,
+        )
+        .bind(owner, consentId, access)
+        .run();
+    },
+    revoke: async (owner, consentId) => {
+      await db
+        .prepare("UPDATE mcpGrants SET access = 'revoked' WHERE ownerId = ?1 AND consentId = ?2")
+        .bind(owner, consentId)
+        .run();
+    },
+  };
+
+  return {
+    db,
+    harness,
+    clear: async () => {
+      // Entries go first, since they point at changes.
+      const names = results.map(({ name }) => name);
+      names.sort((a) => (a === "changeEntries" ? -1 : 1));
+      await db.batch(names.map((name) => db.prepare(`DELETE FROM ${name}`)));
+    },
+    dispose: () => miniflare.dispose(),
+  };
+}
