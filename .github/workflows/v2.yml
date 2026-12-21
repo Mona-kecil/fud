@@ -5,6 +5,9 @@ on:
     branches: [fud-v2]
     paths:
       - "v2/**"
+      - "domain/**"
+      - "worker/**"
+      - "migrations/**"
       - "experiments/worker/**"
       - ".github/workflows/v2.yml"
 
@@ -12,8 +15,12 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  check:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [typecheck, lint, test, "test:model", "test:migrate", "test:migrate:model"]
     defaults:
       run:
         working-directory: v2
@@ -24,34 +31,21 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: v2/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
-
-  model:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: v2
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: v2/pnpm-lock.yaml
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            v2/pnpm-lock.yaml
       # Tear runs model tests on Bun.
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
+      # The migration runs V1's own rules, which need V1's packages and tsconfig.
+      - run: pnpm install --frozen-lockfile && pnpm exec svelte-kit sync
+        working-directory: .
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:model
+      - run: pnpm ${{ matrix.script }}
 
   deploy:
-    needs: [verify, model]
+    needs: check
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-v2

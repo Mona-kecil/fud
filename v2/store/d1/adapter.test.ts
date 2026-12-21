@@ -127,8 +127,23 @@ describe("D1 adapter", () => {
     await alice.commit([addAccount("a"), addCategory("c")]);
     await d1.db.prepare("UPDATE categories SET kind = 'private words'").run();
     const error = await alice.go(Effect.flip(alice.store.categories()));
-    expect(error).toMatchObject({ _tag: "StoreError", operation: "categories" });
+    expect(error).toMatchObject({
+      _tag: "StoreError",
+      operation: "categories",
+      detail: "a stored row does not match its schema",
+    });
     expect(JSON.stringify(error)).not.toContain("private words");
+  });
+
+  test("tells a lost connection apart from a bad row", async () => {
+    const lost = Object.assign(new TypeError("private words"), {
+      cause: Object.assign(new Error(), { code: "ECONNRESET" }),
+    });
+    const down = { prepare: () => { throw lost; } } as unknown as D1Database;
+    const alice = client(makeD1(down));
+    expect(await alice.go(Effect.flip(alice.store.categories()))).toMatchObject({
+      detail: "the database call failed: TypeError ECONNRESET",
+    });
   });
 
   test("rolls back the whole write when a row is refused", async () => {

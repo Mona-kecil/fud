@@ -369,22 +369,26 @@ Build and test the migration on a copy of production D1. Run it on production at
 
 | V1 table | V2 |
 | --- | --- |
-| `transactions` | `transactions`. `debit`/`credit` → `out`/`in`. Soft deletes kept |
-| `inboundEmails` | `sources` (gmail). `parse` → Extraction with `model: "parser:<id>"` |
-| `ingestionSources` | `sources` (upload, csv, manual) |
-| `grabReceipts` | `transactions.note` on the matching ride or tip |
+| `transactions` | `transactions`, same ids. `debit`/`credit` → `out`/`in`. A deleted row stays deleted, and a change records who deleted it and when |
+| `inboundEmails` | `sources` (gmail), same ids. A parsed email or Grab receipt gets an Extraction with `model: "parser:<id>"` and one item built from V1's stored values. An unrecognized one gets zero items. A failed one gets no Extraction, so step 3 can read it again |
+| `ingestionSources` | `sources` (upload, csv, manual), same ids. An open draft becomes a `pending: draft` transaction. Rejected and expired drafts keep only their source |
+| `grabReceipts` | `transactions.note` on the matching ride or tip, as V1 labels it. The receipt itself stays in its source's Extraction |
 | `payees`, `payeeAiGroups` | `payees`. The category V1 shows, whether saved, matched by rule or guessed with confidence, becomes the category. An unsure guess becomes the suggestion |
-| `ownerPreferences.groups` | `categories`, seeded per Owner from V1 groups. `own` → internal kind |
+| `domain/groups.ts` | `categories`, seeded per Owner with the same ids and Indonesian labels. `own` → internal, the rest → spending |
 | incoming money in V1 | a seeded income category on the row. A row whose Payee is in `own` stays internal |
 | foreign rows | `pending: fx`. V1 leaves them out of Spent, and V2 does too until step 3 adds the rate |
 | `ownerSpendingRules` | `settings.transferCheckMinIdr` from V1 `alertIdr` × 100 (rupiah to minor units), history into `changes`. Pace thresholds drop with pace |
-| `groupChangeBatches` (applied) | `changes` |
-| `repeatingPaymentEnds` | dismissed series |
-| `gmailConnections`, `gmailStates`, `mcpGrants`, `mediaUploads`, `ownerAnalytics` | kept |
+| `groupChangeBatches` (applied) | `changes`, in order. A closing `migration` change covers any Payee whose category moved outside a batch, so undo of an old batch refuses when it should |
+| `repeatingPaymentEnds` | dismissed series, with the amount taken from the series V2 finds up to that payment |
+| `gmailConnections`, `mcpGrants`, `ownerAnalytics` | kept |
+| `ownerPreferences` | dropped. V1 already ignores the saved group list |
+| `gmailStates`, `mediaUploads` | dropped. They hold sign-ins and upload links that expire in minutes |
 | `pushSubscriptions`, `monthAlerts` | dropped (push is cut) |
 | `ownerDailySpending`, `ownerHomeState`, `homeChecks`, `ownerGroupVersions` | dropped (derived) |
 
 V1 rows keep their V1 extraction. They are not re-extracted.
+
+A run replaces an Owner's migrated rows as a whole, so it can repeat until cutover. It refuses once that Owner has a change made in V2.
 
 **Migration check.** The script fails on any difference in:
 
@@ -392,7 +396,7 @@ V1 rows keep their V1 extraction. They are not re-extracted.
 - **Rows, per Owner.** Every V1 transaction, email and ingestion source has exactly one V2 row, deleted ones included.
 - **Categories.** Every transaction shows the category it showed in V1.
 
-The script uses V1's own code for the V1 side, so it compares against what the Owner sees today. A second run changes nothing.
+The script uses V1's own code for the V1 side, so it compares against what the Owner sees today. It also compares V1's stored daily totals. A second run changes nothing.
 
 ## Build order
 
@@ -407,7 +411,7 @@ Each step ends in a state a reviewer can check.
 3. **ingest** with the eval set green.
 4. **mcp** on core and ingest.
 5. **ui** on the HttpApi.
-6. **Cutover.** Run the migration, switch routes, delete V1.
+6. **Cutover.** Create the production V2 database and add the migration command that writes to it. Today the command writes only to a local rehearsal database. Then run the migration, switch routes, delete V1.
 
 ## Docs
 

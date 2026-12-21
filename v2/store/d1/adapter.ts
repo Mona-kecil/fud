@@ -48,7 +48,7 @@ type Table = {
   readonly columns: ReadonlyArray<Column>;
 };
 
-const tables: Readonly<Record<Entity, Table>> = {
+export const tables: Readonly<Record<Entity, Table>> = {
   source: {
     name: "sources",
     schema: SourceRecord,
@@ -149,6 +149,25 @@ const picked = (table: Table) => quoted(table.columns.map(({ name }) => name));
 const extracted = (count: number) =>
   Array.from({ length: count }, (_, index) => `value ->> ${index}`).join(", ");
 
+/** Carries no message, since a decode error quotes the stored value. */
+class BadRow extends Error {}
+
+const decoding = <A>(decode: () => A): A => {
+  try {
+    return decode();
+  } catch {
+    throw new BadRow();
+  }
+};
+
+const causeText = (cause: unknown) => {
+  if (cause instanceof BadRow) return "a stored row does not match its schema";
+  if (!(cause instanceof Error)) return "the database call failed";
+  if (cause.message.startsWith("D1_")) return cause.message;
+  const { code } = (cause.cause ?? cause) as { code?: unknown };
+  return `the database call failed: ${cause.name}${typeof code === "string" ? ` ${code}` : ""}`;
+};
+
 function decodeRow<E extends Entity>(entity: E, flat: Flat): Row<E> {
   const table = tables[entity];
   const nested: Flat = {};
@@ -208,15 +227,7 @@ export function makeD1(db: D1Database): Adapter {
       const { id } = yield* CurrentOwner;
       return yield* Effect.tryPromise({
         try: () => use(id),
-        catch: (cause) =>
-          new StoreError({
-            operation,
-            // A decode error quotes the stored value, so only the driver's message gets out.
-            detail:
-              cause instanceof Error && cause.message.startsWith("D1_")
-                ? cause.message
-                : "a stored row does not match its schema",
-          }),
+        catch: (cause) => new StoreError({ operation, detail: causeText(cause) }),
       });
     });
 
@@ -231,7 +242,7 @@ export function makeD1(db: D1Database): Adapter {
         ownerId,
         ...binds,
       ).all<Flat>();
-      return results.map((flat) => decodeRow(entity, flat));
+      return decoding(() => results.map((flat) => decodeRow(entity, flat)));
     });
 
   /** At most one statement per table, however many rows the request names. */
@@ -302,11 +313,13 @@ export function makeD1(db: D1Database): Adapter {
         );
 
       const [head, ...results] = await batch(statements);
-      const rows = wanted.flatMap((entity) =>
-        results.shift()!.map((flat) => ({ entity, row: decodeRow(entity, flat) }) as StoredRow),
+      const rows = decoding(() =>
+        wanted.flatMap((entity) =>
+          results.shift()!.map((flat) => ({ entity, row: decodeRow(entity, flat) }) as StoredRow),
+        ),
       );
       const later = touched ? (results.shift()![0]!["seq"] as number | null) : null;
-      const [found] = change === null ? [] : changesFrom(results[0]!, results[1]!);
+      const [found] = change === null ? [] : decoding(() => changesFrom(results[0]!, results[1]!));
       return {
         head: head![0]!["head"] as number,
         rows,
@@ -438,7 +451,7 @@ export function makeD1(db: D1Database): Adapter {
             ...binds,
           ),
         ]);
-        return page(changesFrom(changes!, entries!), size, (change) => change.id);
+        return page(decoding(() => changesFrom(changes!, entries!)), size, (change) => change.id);
       });
     },
     categories: () => select("categories", "category", "ORDER BY id"),

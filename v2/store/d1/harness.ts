@@ -6,14 +6,8 @@ import { makeD1 } from "./adapter.ts";
 
 const migrations = new URL("migrations/", import.meta.url);
 
-/** A real D1 in workerd, with every migration applied. */
-export async function openD1() {
-  const miniflare = new Miniflare({
-    modules: true,
-    script: "export default { fetch: () => new Response() }",
-    d1Databases: ["DB"],
-  });
-  const db = (await miniflare.getD1Database("DB")) as unknown as D1Database;
+/** Applies every V2 migration to an empty D1. */
+export async function applyMigrations(db: D1Database) {
   const sql = readdirSync(migrations)
     .sort()
     .map((file) => readFileSync(new URL(file, migrations), "utf8"))
@@ -25,9 +19,27 @@ export async function openD1() {
       .filter((statement) => statement.trim())
       .map((statement) => db.prepare(statement)),
   );
+}
+
+export async function clearTables(db: D1Database) {
   const { results } = await db
     .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql LIKE '%STRICT%'")
     .all<{ name: string }>();
+  // Entries go first, since they point at changes.
+  const names = results.map(({ name }) => name);
+  names.sort((a) => (a === "changeEntries" ? -1 : 1));
+  await db.batch(names.map((name) => db.prepare(`DELETE FROM ${name}`)));
+}
+
+/** A real D1 in workerd, with every migration applied. */
+export async function openD1() {
+  const miniflare = new Miniflare({
+    modules: true,
+    script: "export default { fetch: () => new Response() }",
+    d1Databases: ["DB"],
+  });
+  const db = (await miniflare.getD1Database("DB")) as unknown as D1Database;
+  await applyMigrations(db);
 
   const harness: Harness = {
     adapter: makeD1(db),
@@ -65,12 +77,7 @@ export async function openD1() {
   return {
     db,
     harness,
-    clear: async () => {
-      // Entries go first, since they point at changes.
-      const names = results.map(({ name }) => name);
-      names.sort((a) => (a === "changeEntries" ? -1 : 1));
-      await db.batch(names.map((name) => db.prepare(`DELETE FROM ${name}`)));
-    },
+    clear: () => clearTables(db),
     dispose: () => miniflare.dispose(),
   };
 }
