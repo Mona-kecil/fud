@@ -36,13 +36,21 @@ export type CategoryLookup = {
   readonly payeeCategories: ReadonlyMap<string, string | null>;
 };
 
-export function kindOf(
+export function categoryOf<Entry>(
+  row: Pick<FlowRow, "categoryOverrideId" | "payeeKey">,
+  lookup: {
+    readonly categories: ReadonlyMap<string, Entry>;
+    readonly payeeCategories: ReadonlyMap<string, string | null>;
+  },
+): Entry | null {
+  const id = row.categoryOverrideId ?? lookup.payeeCategories.get(row.payeeKey) ?? null;
+  return id === null ? null : (lookup.categories.get(id) ?? null);
+}
+
+export const kindOf = (
   row: Pick<FlowRow, "categoryOverrideId" | "payeeKey">,
   lookup: CategoryLookup,
-): CategoryKind | null {
-  const id = row.categoryOverrideId ?? lookup.payeeCategories.get(row.payeeKey) ?? null;
-  return id === null ? null : (lookup.categories.get(id)?.kind ?? null);
-}
+): CategoryKind | null => categoryOf(row, lookup)?.kind ?? null;
 
 export function countedAmount(
   row: Pick<FlowRow, "status" | "deletedAt" | "money" | "idr">,
@@ -79,6 +87,22 @@ export const emptyTotals = (): Totals => ({
   net: 0,
   uncategorized: { count: 0, out: 0, in: 0 },
 });
+
+export function mergeTotals(list: ReadonlyArray<Totals>): Totals {
+  const merged = emptyTotals();
+  for (const entry of list) {
+    merged.spent += entry.spent;
+    merged.refunds += entry.refunds;
+    merged.income += entry.income;
+    merged.incomeReversals += entry.incomeReversals;
+    merged.internal += entry.internal;
+    merged.net += entry.net;
+    merged.uncategorized.count += entry.uncategorized.count;
+    merged.uncategorized.out += entry.uncategorized.out;
+    merged.uncategorized.in += entry.uncategorized.in;
+  }
+  return merged;
+}
 
 export const netSpent = (totals: Pick<Totals, "spent" | "refunds">) =>
   totals.spent - totals.refunds;

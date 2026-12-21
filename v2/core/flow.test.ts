@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  categoryOf,
+  mergeTotals,
   classify,
   countedAmount,
   flowOf,
@@ -301,5 +303,40 @@ describe("totals by day and month", () => {
   test("the day totals add up to the overall totals", () => {
     const days = [...totalsByDate(rows, cats, "WIB").values()];
     expect(days.reduce((sum, day) => sum + day.spent, 0)).toBe(totals(rows, cats).spent);
+  });
+});
+
+describe("category lookup and merging", () => {
+  test("categoryOf returns the override's category, else the payee's", () => {
+    expect(categoryOf(row({ payeeKey: "SHOP" }), cats)?.id).toBe("food");
+    expect(categoryOf(row({ payeeKey: "SHOP", categoryOverrideId: "salary" }), cats)?.id).toBe(
+      "salary",
+    );
+    expect(categoryOf(row({ payeeKey: "STRANGER" }), cats)).toBeNull();
+    expect(categoryOf(row({ categoryOverrideId: "gone" }), cats)).toBeNull();
+  });
+
+  test("mergeTotals adds every field", () => {
+    const first = totals(
+      [row({ money: idr(500) }), row({ payeeKey: "STRANGER", money: idr(7) })],
+      cats,
+    );
+    const second = totals(
+      [
+        row({ payeeKey: "BOSS", direction: "in", money: idr(900) }),
+        row({ payeeKey: "MYBANK", money: idr(4) }),
+      ],
+      cats,
+    );
+    expect(mergeTotals([first, second])).toEqual({
+      spent: 500,
+      refunds: 0,
+      income: 900,
+      incomeReversals: 0,
+      internal: 4,
+      net: 400,
+      uncategorized: { count: 1, out: 7, in: 0 },
+    });
+    expect(mergeTotals([])).toEqual(totals([], cats));
   });
 });

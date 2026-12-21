@@ -156,3 +156,25 @@ export const Transaction = Schema.Struct({
   deletedAt: Schema.NullOr(Schema.Number),
 });
 export type Transaction = typeof Transaction.Type;
+
+export const Settings = Schema.Struct({ zone: TimeZone, transferCheckMinIdr: Minor });
+export type Settings = typeof Settings.Type;
+
+export const Cadence = Schema.Literals(["week", "month", "quarter", "year"]);
+export type Cadence = typeof Cadence.Type;
+
+export const Dismissal = Schema.Struct({
+  payeeKey: Schema.String,
+  currency: Currency,
+  direction: Direction,
+  amount: Minor,
+  endedAt: Schema.Number,
+});
+export type Dismissal = typeof Dismissal.Type;
+
+export const YearEndBalance = Schema.Struct({
+  accountId: Schema.String,
+  year: Schema.Int,
+  amount: Minor,
+});
+export type YearEndBalance = typeof YearEndBalance.Type;

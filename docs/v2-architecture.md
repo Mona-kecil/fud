@@ -42,7 +42,7 @@ core/     pure rules and service interfaces; no I/O
   money.ts      minor units, IDR conversion
   calendar.ts   WIB, WITA and WIT days, months, tax years
   flow.ts       spent, income, refunds, net
-  pace.ts       month pace, usual amounts
+  transfer.ts   which transfers need an own-account question
   repeating.ts  repeating series, money in and out
   tax.ts        tax-year summary
   report.ts     PDF, XLSX, CSV building
@@ -298,7 +298,7 @@ About ten tools in place of V1's thirty:
 
 | Tool | Does |
 | --- | --- |
-| `get_overview` | in, out, net, pace and top categories for a period |
+| `get_overview` | in, out, net and top categories for a period |
 | `list_transactions` | filter by period, category, payee, status |
 | `edit` | any list of `Edit`s; returns a change id |
 | `undo` | reverse one change |
@@ -322,7 +322,7 @@ Effect UI, rendered in the browser. The server never renders pages.
 - **Fast reopen:** a service worker caches the shell. The browser keeps the last data it loaded, keyed by Owner id, and shows it at once while it fetches fresh data. One Owner's cached data never shows for another Owner.
 - **Cost:** on a first visit from a new device, placeholders show for one API round trip.
 
-Screens: Home (today, timeline, Transfer check), Month (in, out, net, pace, categories, repeating), History (search), Pending, Categories and tax kinds, Accounts and balances, Settings (Gmail, senders, AI clients, time zone, theme).
+Screens: Home (today, timeline, Transfer check), Month (in, out, net, categories, repeating), History (search), Pending, Categories and tax kinds, Accounts and balances, Settings (Gmail, senders, AI clients, time zone, theme).
 
 **Accepted risk:** Effect UI ships in `effect` 4.2 and its APIs are still marked experimental. The Owner accepted this risk on 2026-12-20. The UI depends only on `core/model.ts` and `core/api.ts`, so an API break stays inside `ui/`. The step 0 experiments still confirm browser mounting, routing and the bundle sizes.
 
@@ -339,7 +339,7 @@ Build and test the migration on a copy of production D1. Run it on production at
 | `payees`, `payeeAiGroups` | `payees` with category and suggestion |
 | `ownerPreferences.groups` | `categories`, seeded per Owner from V1 groups. `own` → internal kind |
 | incoming money in V1 | a seeded income category |
-| `ownerSpendingRules` | `settings`, history into `changes` |
+| `ownerSpendingRules` | `settings.transferCheckMinIdr` from V1 `alertIdr` × 100 (rupiah to minor units), history into `changes`. Pace thresholds drop with pace |
 | `groupChangeBatches` (applied) | `changes` |
 | `repeatingPaymentEnds` | dismissed series |
 | `gmailConnections`, `gmailStates`, `mcpGrants`, `mediaUploads`, `ownerAnalytics` | kept |
@@ -358,7 +358,7 @@ Each step ends in a state a reviewer can check.
    - One Worker serving the HttpApi, MCP and the static UI shell, with `scheduled` and `queue` handlers. Measure the bundle against the Worker size limit.
    - Effect UI mounted in the browser from a static shell, with routing, per-Owner cached data and offline reopen.
    - Gemini extraction on the V1 email fixtures, scored against V1 Parser output. Gemini on sample media.
-1. **core**, test-first. Port the rules V1 tests pin: day boundaries, spent, dedupe keys, pace, reports.
+1. **core**, test-first. Port the rules V1 tests pin: day boundaries, spent, dedupe keys, reports. Pace is dropped from V2 for now.
 2. **store/d1** with the `Store` contract tests, plus the migration and migration check on a production copy.
 3. **ingest** with the eval set green.
 4. **mcp** on core and ingest.
