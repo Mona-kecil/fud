@@ -1,6 +1,6 @@
 # fud V2 architecture (draft)
 
-Status: draft for Owner review. Nothing here is built yet.
+Status: draft for Owner review. Step 1 is built in `v2/core`. Step 2 is in progress.
 
 ## Goal
 
@@ -39,6 +39,7 @@ One repo, one API Worker (plus the Gemini egress Worker), five folders.
 ```text
 core/     pure rules and service interfaces; no I/O
   model.ts      Effect Schemas and types below
+  commit.ts     Edit, planCommit, undo, and commit over an adapter's port
   money.ts      minor units, IDR conversion
   calendar.ts   WIB, WITA and WIT days, months, tax years
   flow.ts       spent, income, refunds, net
@@ -49,6 +50,8 @@ core/     pure rules and service interfaces; no I/O
   services.ts   Store, Ai, Fx, Gmail, Clock tags
   api.ts        HttpApi definition shared by server and UI
 store/
+  memory.ts     Store in memory, for tests
+  contract.ts   the tests every adapter passes
   d1/           Store implemented on D1
 ingest/   outside input → pending or posted transactions
   gmail.ts      OAuth, search, fetch, sync cursor
@@ -87,7 +90,8 @@ class Store extends Context.Service<Store, {
     actor: Actor,
     edits: ReadonlyArray<Edit>,
     guard?: Guard,
-  ) => Effect<ChangeId, YearLocked | Conflict | GuardFailed | StoreError, CurrentOwner>;
+  ) => Effect<ChangeId | null, CommitError, CurrentOwner>;
+  readonly undo: (actor: Actor, change: ChangeId) => Effect<ChangeId | null, CommitError, CurrentOwner>;
 }>()("fud/Store") {}
 
 class Ai extends Context.Service<Ai, {
@@ -129,6 +133,7 @@ export type Account = {
   institutionText: string;
   last4: string | null;
   label: string;
+  archivedAt: number | null;
 };
 
 export type Source =
@@ -214,22 +219,54 @@ This table replaces V1's three flags: `direction`, `incoming` and the `own` grou
 
 ```ts
 export type Edit =
-  | { entity: "transaction"; id: string; set: Partial<EditableTransaction> }
-  | { entity: "payee"; key: string; set: { categoryId: string | null } }
-  | { entity: "category"; id: string; set: Partial<Category> }
-  | { entity: "balance"; accountId: string; year: number; set: { amount: Minor } }
-  | { entity: "settings"; set: Partial<Settings> };
+  | { op: "create"; entity: "source"; row: SourceRecord }
+  | { op: "create"; entity: "transaction"; row: Transaction }
+  | { op: "create"; entity: "category"; row: Category }
+  | { op: "create"; entity: "account"; row: Account }
+  | { op: "set"; entity: "transaction"; id: string; set: Partial<EditableTransaction> }
+  | { op: "set"; entity: "category"; id: string; set: Partial<Omit<Category, "id">> }
+  | { op: "set"; entity: "account"; id: string; set: Partial<Omit<Account, "id">> }
+  | { op: "set"; entity: "payee"; key: string; set: Partial<Omit<Payee, "key">> }
+  | { op: "set"; entity: "balance"; accountId: string; year: number; set: { amount: Minor | null } }
+  | { op: "set"; entity: "dismissal"; series: SeriesKey; set: { endedAt: number | null } }
+  | { op: "set"; entity: "taxYear"; year: number; set: { lockedAt: number | null } }
+  | { op: "set"; entity: "settings"; set: Partial<Settings> };
 
-export type Guard = { gmailGeneration: number };
+export type Guard = { gmailConnectionId: string };
+
+export type CommitError =
+  | YearLocked | YearHasPending | Conflict | Duplicate | NotFound | GuardFailed | StoreError;
 ```
 
-- `commit` writes the rows and one `changes` row with before and after values in one atomic write. D1 uses a batch. Another database uses a transaction.
-- It fails with `YearLocked` for a row whose local date falls in a locked tax year.
-- `undo` commits the inverse edits. It fails with `Conflict` when a later change touched the same row.
-- Delete is an edit that sets `deletedAt`. Rows never vanish.
-- Ingestion commits with `actor: system` and a `Guard`. The store checks the Gmail connection generation inside the same atomic write, so a disconnected Gmail cannot write.
+`commit` runs in three parts. Only the outer two touch the database.
 
-This one operation replaces V1's soft-delete columns, group-change batches, spending-rule revisions and group versions.
+1. **Load.** One batch reads the Owner's latest change number and every row the edits name.
+2. **Plan.** `planCommit` in `core/commit.ts` is pure. It checks the rules and returns one entry per changed row, with the whole row before and after.
+3. **Append.** One atomic batch writes the change, its entries and the rows.
+
+**The change number is the lock.** `changes` has the primary key `(ownerId, seq)`, and a commit writes the number after the one it loaded. If another commit landed in between, that number is taken, the batch rolls back, and `commit` loads and plans again. It gives up with `Conflict` after five tries. A commit that lands therefore planned against the current rows. No row needs a version column.
+
+**Guards sit in the same batch.** The insert into `changes` selects from the live Gmail connection, or from a live write grant when the actor is an agent. When neither exists it inserts nothing, the entries break their foreign key, and the batch rolls back with `GuardFailed`. The grant check comes from the actor, so no MCP tool can forget it. This is the only foreign key in the schema.
+
+Rules in `planCommit`:
+
+- A transaction whose local date, before or after the edit, falls in a locked year fails with `YearLocked`. So does a balance for that year, and a time zone change while any year is locked.
+- Locking a year with pending rows fails with `YearHasPending`.
+- A second source with the same mailbox and message id, a second transaction with the same reference, or a reused id fails with `Duplicate`, which names the existing row.
+- An edit to a missing row, or one that points at a missing category, account or source, fails with `NotFound`.
+- An edit that changes nothing writes nothing. When every edit is empty, `commit` returns `null`.
+
+**Rows never vanish.** Payees, balances, dismissals, tax years and settings have a default, so an edit sets them and clearing one sets it back. Delete sets `deletedAt` on a transaction and `archivedAt` on a category or account.
+
+**Undo** is a commit too. It restores the `before` row of each entry. An undone create is deleted or archived, and its source stays, so the same email cannot come back. It fails with `Conflict` when a later change touched any of the same rows. Undoing an undo is a redo.
+
+`commit` and `undo` are written once, over a small port with `load` and `append`. An adapter supplies that port and the reads. The in-memory adapter and D1 pass the same contract tests.
+
+This replaces V1's soft-delete columns, group-change batches, spending-rule revisions and group versions.
+
+Two shapes were compared. The other put the rules in D1 triggers and checked a version on each row. It guards against a write that skips `commit`, but the rules would live in SQL, each new database would need them again, and tests could not reach them without one.
+
+**Locking stores the filed totals.** Kind and tax kind live on the category, so a later category or payee edit would change what a locked year adds up to. The tax export step makes locking save that year's summary, and the export of a locked year prints the saved one. Until then, locking protects the rows only.
 
 ## Ingestion
 
@@ -336,9 +373,10 @@ Build and test the migration on a copy of production D1. Run it on production at
 | `inboundEmails` | `sources` (gmail). `parse` → Extraction with `model: "parser:<id>"` |
 | `ingestionSources` | `sources` (upload, csv, manual) |
 | `grabReceipts` | `transactions.note` on the matching ride or tip |
-| `payees`, `payeeAiGroups` | `payees` with category and suggestion |
+| `payees`, `payeeAiGroups` | `payees`. The category V1 shows, whether saved, matched by rule or guessed with confidence, becomes the category. An unsure guess becomes the suggestion |
 | `ownerPreferences.groups` | `categories`, seeded per Owner from V1 groups. `own` → internal kind |
-| incoming money in V1 | a seeded income category |
+| incoming money in V1 | a seeded income category on the row. A row whose Payee is in `own` stays internal |
+| foreign rows | `pending: fx`. V1 leaves them out of Spent, and V2 does too until step 3 adds the rate |
 | `ownerSpendingRules` | `settings.transferCheckMinIdr` from V1 `alertIdr` × 100 (rupiah to minor units), history into `changes`. Pace thresholds drop with pace |
 | `groupChangeBatches` (applied) | `changes` |
 | `repeatingPaymentEnds` | dismissed series |
@@ -348,7 +386,13 @@ Build and test the migration on a copy of production D1. Run it on production at
 
 V1 rows keep their V1 extraction. They are not re-extracted.
 
-**Migration check:** for every Owner and month, V2 spent plus uncategorized money out must equal V1 spent to the rupiah, and row counts must match. V1 counts rows with no group as spending. V2 shows them apart as uncategorized until a category is set. The script fails on any difference.
+**Migration check.** The script fails on any difference in:
+
+- **Money, per Owner and month.** V1 Spent equals V2 spent, minus refunds, plus uncategorized money out, minus uncategorized money in. V1 counts a row with no group toward Spent, in both directions. V2 shows it apart until it has a category.
+- **Rows, per Owner.** Every V1 transaction, email and ingestion source has exactly one V2 row, deleted ones included.
+- **Categories.** Every transaction shows the category it showed in V1.
+
+The script uses V1's own code for the V1 side, so it compares against what the Owner sees today. A second run changes nothing.
 
 ## Build order
 
