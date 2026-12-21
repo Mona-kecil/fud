@@ -6,5 +6,5 @@
     ".claude/skills/verify/scripts/sign-in.mjs",
     "worker/gemini-egress.ts"
   ],
-  "ignore": [".claude/**"]
+  "ignore": [".claude/**", "v2/**", "experiments/**"]
 }

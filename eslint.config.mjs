@@ -27,6 +27,8 @@ export default defineConfig([
     ".claude/**",
     ".design-system/**",
     ".verify/**",
+    "v2/**",
+    "experiments/**",
     "next-env.d.ts",
   ]),
 ]);

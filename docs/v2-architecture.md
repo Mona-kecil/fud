@@ -147,8 +147,10 @@ export type Extraction = {
 export type ExtractedItem = {
   amountText: string;
   feeText: string | null;
+  totalText: string | null;
   statedIdrText: string | null;
   dateText: string | null;
+  timeText: string | null;
   direction: Direction;
   parties: ReadonlyArray<{ text: string; role: "payer" | "payee" | "merchant" | "bank" | "other" }>;
   accountText: string | null;
@@ -346,7 +348,7 @@ Build and test the migration on a copy of production D1. Run it on production at
 
 V1 rows keep their V1 extraction. They are not re-extracted.
 
-**Migration check:** for every Owner and month, V2 spent must equal V1 spent to the rupiah, and row counts must match. The script fails on any difference.
+**Migration check:** for every Owner and month, V2 spent plus uncategorized money out must equal V1 spent to the rupiah, and row counts must match. V1 counts rows with no group as spending. V2 shows them apart as uncategorized until a category is set. The script fails on any difference.
 
 ## Build order
 
