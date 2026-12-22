@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { groups } from "../../domain/groups";
 import { groupLabels } from "../../domain/reportText";
+import { defaultSettings } from "../core/commit.ts";
 import { MigrationError } from "./errors.ts";
 import type { OwnerPlan } from "./plan.ts";
 import { ownerIds, ownerRows, planOwner } from "./plan.ts";
@@ -77,6 +78,7 @@ describe("transactions", () => {
       id: "t1",
       sourceId: "e-t1",
       itemIndex: 0,
+      alsoSourceIds: [],
       status: "posted",
       pendingReason: null,
       occurredAt: wib("2026-06-10T12:00:00"),
@@ -369,6 +371,7 @@ describe("ingestion sources", () => {
         id: "i1",
         sourceId: "i1",
         itemIndex: 0,
+        alsoSourceIds: [],
         status: "pending",
         pendingReason: "draft",
         occurredAt: wib("2026-06-11T12:00:00"),
@@ -387,13 +390,13 @@ describe("ingestion sources", () => {
     ]);
   });
 
-  test("a draft that repeats a saved reference gives it up and keeps the text", () => {
+  test("a draft that repeats a saved reference keeps it", () => {
     const plan = planFor(
       merge(payment("t1", { reference: "REF-1" }), {
         ingestionSources: [ingestion({ extraction: draft({ reference: "REF-1" }) })],
       }),
     );
-    expect(txn(plan, "i1").reference).toBeNull();
+    expect(txn(plan, "i1").reference).toBe("REF-1");
     expect(source(plan, "i1").extraction?.items[0]?.referenceText).toBe("REF-1");
   });
 
@@ -445,16 +448,26 @@ describe("history", () => {
     const plan = planFor({
       ownerSpendingRules: [rules(1, 250_000), rules(2, 500_000), rules(3, 500_000)],
     });
-    expect(plan.settings).toEqual({ zone: "WIB", transferCheckMinIdr: 50_000_000 });
+    const at = (transferCheckMinIdr: number) => ({ ...defaultSettings, transferCheckMinIdr });
+    expect(plan.settings).toEqual(at(50_000_000));
     expect(plan.changes.map(({ entries }) => entries)).toEqual([
-      [
-        {
-          entity: "settings",
-          before: { zone: "WIB", transferCheckMinIdr: 25_000_000 },
-          after: { zone: "WIB", transferCheckMinIdr: 50_000_000 },
-        },
-      ],
+      [{ entity: "settings", before: at(25_000_000), after: at(50_000_000) }],
     ]);
+  });
+
+  test("each V1 Gmail source becomes what it let in, and receipts drops", () => {
+    const connected = (sources: string) =>
+      planFor({ gmailConnections: [gmailConnection(ALICE, { sources })] }).settings?.senders;
+    expect(connected('["bca","klikbca","grab","apple","receipts"]')).toEqual([
+      { kind: "domain", domain: "bca.co.id" },
+      { kind: "domain", domain: "klikbca.com" },
+      { kind: "domain", domain: "grab.com" },
+      { kind: "forwarded", subject: "Fwd: Your receipt from Apple." },
+      { kind: "forwarded", subject: "Fwd: Your invoice from Apple." },
+    ]);
+    expect(connected('["receipts"]')).toEqual([]);
+    expect(planFor({}).settings).toBeNull();
+    expect(() => connected('["paypal"]')).toThrow("gmail.source.unknown");
   });
 
   test("batches, deletions and rules are numbered in time order", () => {

@@ -12,6 +12,8 @@ const storeTestFiles = [
   "store/contract.ts",
   "store/testing.ts",
   "store/store-model.ts",
+  "store/ingest-contract.ts",
+  "store/ingest-model.ts",
   "store/d1/harness.ts",
 ];
 

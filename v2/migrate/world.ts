@@ -114,7 +114,9 @@ export const world = merge(
       batch("b2", 2, [{ payeeKey: "TOKO KHAYALAN", from: null, to: "health" }]),
       batch("b3", 3, [{ payeeKey: "TOKO KHAYALAN", from: "health", to: "shopping" }]),
     ],
-    gmailConnections: [gmailConnection()],
+    gmailConnections: [
+      gmailConnection(ALICE, { sources: '["bca","klikbca","grab","apple","receipts"]' }),
+    ],
     ownerAnalytics: [{ userId: ALICE, enabled: 0 }],
   },
   // Bob reuses Alice's ids.

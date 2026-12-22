@@ -139,13 +139,15 @@ export const SourceRecord = Schema.Struct({
 });
 export type SourceRecord = typeof SourceRecord.Type;
 
-export const PendingReason = Schema.Literals(["grounding", "draft", "fx"]);
+export const PendingReason = Schema.Literals(["grounding", "draft", "fx", "duplicate"]);
 export type PendingReason = typeof PendingReason.Type;
 
 export const Transaction = Schema.Struct({
   id: Schema.String,
   sourceId: Schema.String,
   itemIndex: Schema.Int,
+  /** Other sources that describe this same payment. */
+  alsoSourceIds: Schema.Array(Schema.String),
   status: Schema.Literals(["posted", "pending"]),
   pendingReason: Schema.NullOr(PendingReason),
   occurredAt: Instant,
@@ -179,7 +181,19 @@ export const Payee = Schema.Struct({
 });
 export type Payee = typeof Payee.Type;
 
-export const Settings = Schema.Struct({ zone: TimeZone, transferCheckMinIdr: Minor });
+/** Mail fud may open. */
+export const Sender = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("domain"), domain: Schema.NonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal("forwarded"), subject: Schema.NonEmptyString }),
+]);
+export type Sender = typeof Sender.Type;
+
+export const Settings = Schema.Struct({
+  zone: TimeZone,
+  transferCheckMinIdr: Minor,
+  ownerNames: Schema.Array(Schema.String),
+  senders: Schema.Array(Sender),
+});
 export type Settings = typeof Settings.Type;
 
 export const Cadence = Schema.Literals(["week", "month", "quarter", "year"]);

@@ -3,6 +3,7 @@ import { Miniflare } from "miniflare";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Harness } from "../testing.ts";
 import { makeD1 } from "./adapter.ts";
+import { makeD1Rates } from "./rates.ts";
 
 const migrations = new URL("migrations/", import.meta.url);
 
@@ -43,12 +44,13 @@ export async function openD1() {
 
   const harness: Harness = {
     adapter: makeD1(db),
+    rates: makeD1Rates(db),
     connectGmail: async (owner, id) => {
       await db
         .prepare(
           `INSERT INTO gmailConnections
-             (ownerId, id, emailAddress, sources, days, consentFrom, tokens, syncedThrough)
-           VALUES (?1, ?2, 'me@example.test', '[]', 30, 0, 'sealed', 0)`,
+             (ownerId, id, emailAddress, days, consentFrom, tokens, syncedThrough)
+           VALUES (?1, ?2, 'me@example.test', 30, 0, 'sealed', 0)`,
         )
         .bind(owner, id)
         .run();

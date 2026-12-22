@@ -252,24 +252,29 @@ describe("pickCounterparty", () => {
     expect(pickCounterparty(mixed, "out", [])?.text).toBe("Someone");
   });
 
-  test("only the Owner named returns null", () => {
-    expect(
-      pickCounterparty([{ text: "ALEX EXAMPLE", role: "payee" }], "out", ["ALEX EXAMPLE"]),
-    ).toBeNull();
+  test("when only the Owner is named, the Owner in the preferred role stands in", () => {
+    const own = [
+      { text: "ALEX EXAMPLE", role: "payer" as const },
+      { text: "Alex Example", role: "payee" as const },
+    ];
+    expect(pickCounterparty(own, "out", ["ALEX EXAMPLE"])?.text).toBe("Alex Example");
+    expect(pickCounterparty(own, "in", ["ALEX EXAMPLE"])?.text).toBe("ALEX EXAMPLE");
   });
 
   test("names compare without case, width or extra spaces", () => {
-    expect(
-      pickCounterparty([{ text: "ＡＬＥＸ   Example", role: "payee" }], "out", ["alex example"]),
-    ).toBeNull();
+    const wide = [
+      { text: "ＡＬＥＸ   Example", role: "payee" as const },
+      { text: "Someone", role: "other" as const },
+    ];
+    expect(pickCounterparty(wide, "out", ["alex example"])?.text).toBe("Someone");
   });
 
   test("no parties returns null", () => {
     expect(pickCounterparty([], "out", [])).toBeNull();
   });
 
-  test("an item with only the Owner as a party is unresolvable", () => {
+  test("a transfer between own accounts takes the Owner's name", () => {
     const only = item({ parties: [{ text: "ALEX EXAMPLE", role: "payee" }] });
-    expect(unresolvable(resolveItem(only, context))).toMatchObject({ reason: "counterparty" });
+    expect(resolveItem(only, context)).toMatchObject({ counterparty: "ALEX EXAMPLE" });
   });
 });

@@ -8,6 +8,7 @@ import type {
   ChangeId,
   Dismissal,
   Extraction,
+  LocalDate,
   Payee,
   Settings,
   SourceRecord,
@@ -45,6 +46,28 @@ export type ChangeQuery = PageQuery<ChangeId>;
 
 export type Read<A> = Effect.Effect<A, StoreError, CurrentOwner>;
 
+/** What a plan stands on. The head and the rows come from one snapshot. */
+export type Basis = {
+  /** The Owner's latest change number, 0 before the first. */
+  readonly head: number;
+  readonly settings: Settings;
+  readonly categories: ReadonlyArray<Category>;
+  readonly accounts: ReadonlyArray<Account>;
+  readonly taxYears: ReadonlyArray<TaxYear>;
+};
+
+export type NearbyQuery = {
+  readonly windows: ReadonlyArray<{ readonly from: number; readonly before: number }>;
+  readonly payeeKeys: ReadonlyArray<string>;
+};
+
+export type Nearby = {
+  /** Live transactions that occurred inside a window. */
+  readonly rows: ReadonlyArray<Transaction>;
+  /** The stored payees among the keys. */
+  readonly payees: ReadonlyArray<Payee>;
+};
+
 export type Reads = {
   readonly transactions: (query: TxQuery) => Read<Page<Transaction, TxCursor>>;
   readonly payees: (query: PayeeQuery) => Read<Page<Payee, string>>;
@@ -56,6 +79,10 @@ export type Reads = {
   readonly settings: () => Read<Settings>;
   readonly taxYears: () => Read<ReadonlyArray<TaxYear>>;
   readonly source: (id: string) => Read<SourceRecord | null>;
+  readonly sourcesById: (ids: ReadonlyArray<string>) => Read<ReadonlyArray<SourceRecord>>;
+  // Each of the next two is one D1 statement: a Worker invocation gets 50.
+  readonly basis: () => Read<Basis>;
+  readonly nearby: (query: NearbyQuery) => Read<Nearby>;
 };
 
 export type Adapter = Reads & Port;
@@ -105,3 +132,26 @@ export class Ai extends Context.Service<
   Ai,
   { readonly extract: (input: ExtractInput) => Effect.Effect<Extraction, AiError> }
 >()("fud/Ai") {}
+
+/** Rupiah for one whole unit of a currency, and the day the market quoted it. */
+export type Rate = { readonly rate: string; readonly date: LocalDate };
+
+export class FxUnavailable extends Schema.TaggedError<FxUnavailable>()("FxUnavailable", {
+  /** `unserved`: the service said this week that it does not quote the currency. */
+  reason: Schema.Literals(["network", "timeout", "http", "badResponse", "unserved"]),
+  httpStatus: Schema.NullOr(Schema.Int),
+}) {}
+
+export class Fx extends Context.Service<
+  Fx,
+  { readonly rate: (currency: string, date: LocalDate) => Effect.Effect<Rate, FxUnavailable> }
+>()("fud/Fx") {}
+
+/** Rates by currency and asked date. They are public, so no Owner. */
+export type RateCache = {
+  readonly get: (currency: string, date: LocalDate) => Effect.Effect<Rate | null, StoreError>;
+  readonly put: (currency: string, date: LocalDate, rate: Rate) => Effect.Effect<void, StoreError>;
+  /** When the service last said it does not quote the currency. */
+  readonly unservedAt: (currency: string) => Effect.Effect<number | null, StoreError>;
+  readonly markUnserved: (currency: string, at: number) => Effect.Effect<void, StoreError>;
+};

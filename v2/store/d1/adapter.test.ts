@@ -84,6 +84,15 @@ describe("D1 adapter", () => {
     await alice.go(alice.store.transactions({ payeeKey: "SHOP" }));
     await alice.go(alice.store.payees({ after: "A" }));
     await alice.go(alice.store.source("s"));
+    await alice.go(alice.store.sourcesById(["s"]));
+    await alice.go(alice.store.basis());
+    await alice.go(
+      alice.store.nearby({
+        windows: [{ from: 0, before: 1 }],
+        payeeKeys: ["SHOP"],
+      }),
+    );
+    await alice.go(alice.store.transactions({ status: "pending" }));
 
     const scans: string[] = [];
     const searches: string[] = [];
@@ -101,8 +110,9 @@ describe("D1 adapter", () => {
     expect(scans).toEqual([]);
     for (const columns of [
       "sources_message (ownerId=? AND mailbox=? AND messageId=?)",
-      "transactions_reference (ownerId=? AND reference=?)",
       "changeEntries_row (ownerId=? AND entity=? AND key=? AND seq>?)",
+      "transactions_occurred (ownerId=? AND occurredAt>? AND occurredAt<?)",
+      "transactions_status (ownerId=? AND status=?)",
     ])
       expect(searches.join("; ")).toContain(columns);
 

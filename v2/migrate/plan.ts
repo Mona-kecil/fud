@@ -1,6 +1,7 @@
 // One Owner's V1 rows become that Owner's V2 rows and changes. Every mapping rule is here.
 // Pure: no I/O, no clock, no random ids.
-import { Equal } from "effect";
+import { Equal, Schema } from "effect";
+import { appleSubjects } from "../../domain/apple";
 import { groups, type GroupId } from "../../domain/groups";
 import { resolveCategories } from "../../domain/groupSuggestion";
 import { payeeKey } from "../../domain/payee";
@@ -19,6 +20,7 @@ import {
   type ExtractedItem,
   type Extraction,
   type Payee,
+  type Sender,
   type Settings,
   type Source,
   type SourceRecord,
@@ -42,7 +44,7 @@ export type OwnerPlan = {
   readonly transactions: ReadonlyArray<Transaction>;
   readonly payees: ReadonlyArray<Payee>;
   readonly dismissals: ReadonlyArray<Dismissal>;
-  /** Null when V1 holds no spending rules, so V2's default applies. */
+  /** Null when V1 holds no spending rules and no Gmail connection, so V2's default applies. */
   readonly settings: Settings | null;
   readonly changes: ReadonlyArray<Change>;
   /** Null when the dump holds no tokens, so the writer leaves V2's connections alone. */
@@ -328,6 +330,7 @@ function committed(owner: V1Owner, payeeOf: (name: string) => Payee): Transactio
       id: row._id,
       sourceId,
       itemIndex,
+      alsoSourceIds: [],
       status: foreign ? "pending" : "posted",
       pendingReason: foreign ? "fx" : null,
       occurredAt: row.occurredAt,
@@ -350,21 +353,17 @@ function committed(owner: V1Owner, payeeOf: (name: string) => Payee): Transactio
 /** Open drafts wait as pending rows. */
 function drafts(owner: V1Owner, taken: ReadonlyArray<Transaction>): Transaction[] {
   const ids = new Set(taken.map(({ id }) => id));
-  const references = new Set(taken.flatMap(({ reference }) => reference ?? []));
   return owner.ingestionSources
     .filter((row) => row.status === "draft" && row.expiresAt > owner.asOf)
     .sort((a, b) => compare(a.createdAt, b.createdAt) || compare(a.id, b.id))
     .map((row) => {
       const draft = row.extraction;
       if (ids.has(row.id)) fail("transaction.id.collision", row.id);
-      // V2 refuses a second holder of a reference. The source's extraction keeps the text.
-      const reference =
-        draft.reference !== null && references.has(draft.reference) ? null : draft.reference;
-      if (reference !== null) references.add(reference);
       return {
         id: row.id,
         sourceId: row.id,
         itemIndex: 0,
+        alsoSourceIds: [],
         status: "pending",
         pendingReason: "draft",
         occurredAt: draft.occurredAt,
@@ -375,7 +374,7 @@ function drafts(owner: V1Owner, taken: ReadonlyArray<Transaction>): Transaction[
         counterparty: draft.counterparty,
         accountId: null,
         categoryOverrideId: null,
-        reference,
+        reference: draft.reference,
         bankTransfer: false,
         note: draft.notes,
         deletedAt: null,
@@ -477,12 +476,42 @@ function deletionEvents(owner: V1Owner, transactions: ReadonlyArray<Transaction>
     .sort((a, b) => a.at - b.at || compare(a.entries[0]!.after.id, b.entries[0]!.after.id));
 }
 
-const settingsOf = (alertIdr: number): Settings => ({
-  zone: defaultSettings.zone,
+const domain = (name: string): Sender => ({ kind: "domain", domain: name });
+
+/**
+ * What each V1 source lets in, in V2. `receipts`, any sender with a receipt subject, has no
+ * match and drops: it never made a transaction in V1's record.
+ */
+const sendersOf: Readonly<Record<string, ReadonlyArray<Sender>>> = {
+  bca: [domain("bca.co.id")],
+  klikbca: [domain("klikbca.com")],
+  grab: [domain("grab.com")],
+  apple: appleSubjects.map((subject) => ({ kind: "forwarded", subject })),
+  receipts: [],
+};
+
+const decodeSources = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+
+/** Null when V1 holds no connection to take them from. */
+function connectedSenders(owner: V1Owner): ReadonlyArray<Sender> | null {
+  const [connection] = owner.gmailConnections;
+  if (!connection) return null;
+  return decodeSources(connection.sources).flatMap((source) =>
+    found(sendersOf[source], "gmail.source.unknown", `${connection.id}/${source}`),
+  );
+}
+
+const settingsOf = (alertIdr: number, senders: ReadonlyArray<Sender>): Settings => ({
+  ...defaultSettings,
   transferCheckMinIdr: Minor.make(alertIdr * 100),
+  senders,
 });
 
 function ruleHistory(owner: V1Owner) {
+  const connected = connectedSenders(owner);
+  const senders = connected ?? defaultSettings.senders;
   const revisions = [...owner.ownerSpendingRules].sort((a, b) => a.revision - b.revision);
   let alertIdr = defaultPolicy.alertIdr;
   const events: Event[] = [];
@@ -492,11 +521,18 @@ function ruleHistory(owner: V1Owner) {
     events.push({
       at: revision.createdAt,
       actor: actorOf(revision.consentId),
-      entries: [{ entity: "settings", before: settingsOf(alertIdr), after: settingsOf(next) }],
+      entries: [
+        {
+          entity: "settings",
+          before: settingsOf(alertIdr, senders),
+          after: settingsOf(next, senders),
+        },
+      ],
     });
     alertIdr = next;
   }
-  return { events: inOrder(events), settings: revisions.length ? settingsOf(alertIdr) : null };
+  const saved = revisions.length > 0 || connected !== null;
+  return { events: inOrder(events), settings: saved ? settingsOf(alertIdr, senders) : null };
 }
 
 /**

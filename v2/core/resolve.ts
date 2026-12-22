@@ -48,6 +48,13 @@ export type ResolvedItem = {
 export const normalizeName = (value: string) =>
   value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 
+/** What rows group by. V1's rule, so new rows join migrated ones. */
+export function payeeKey(counterparty: string): string {
+  const name = counterparty.trim().replace(/\s+/g, " ");
+  // Grab appends a booking code to each charge.
+  return (/^GRAB\*/i.test(name) ? "Grab" : name).toUpperCase();
+}
+
 export function pickCounterparty(
   parties: ReadonlyArray<Party>,
   direction: Direction,
@@ -55,12 +62,14 @@ export function pickCounterparty(
 ): Party | null {
   const own = new Set(ownerNames.map(normalizeName));
   const others = parties.filter((party) => !own.has(normalizeName(party.text)));
+  // A transfer between the Owner's own accounts names only the Owner.
+  const named = others.length ? others : parties;
   const preferred: PartyRole[] = direction === "out" ? ["merchant", "payee"] : ["payer"];
   for (const role of preferred) {
-    const match = others.find((party) => party.role === role);
+    const match = named.find((party) => party.role === role);
     if (match) return match;
   }
-  return others.find((party) => party.role !== "bank") ?? others[0] ?? null;
+  return named.find((party) => party.role !== "bank") ?? named[0] ?? null;
 }
 
 const fail = (reason: Unresolvable["reason"], text: string | null): Unresolvable =>

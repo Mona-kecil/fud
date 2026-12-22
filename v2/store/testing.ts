@@ -11,10 +11,11 @@ import {
   type TimeZone,
   type Transaction,
 } from "../core/model.ts";
-import { CurrentOwner, type Adapter, type TxQuery } from "../core/services.ts";
+import { CurrentOwner, type Adapter, type RateCache, type TxQuery } from "../core/services.ts";
 
 export type Harness = {
   readonly adapter: Adapter;
+  readonly rates: RateCache;
   readonly connectGmail: (owner: string, id: string) => void | Promise<void>;
   readonly disconnectGmail: (owner: string) => void | Promise<void>;
   readonly grant: (owner: string, consentId: string, access: "read" | "write") => void | Promise<void>;

@@ -60,11 +60,12 @@ export const tables: Readonly<Record<Entity, Table>> = {
     name: "transactions",
     schema: Transaction,
     key: ["id"],
-    unique: ["reference"],
+    unique: [],
     columns: columns(
       "id",
       "sourceId",
       "itemIndex",
+      column("alsoSourceIds", "json"),
       "status",
       "pendingReason",
       "occurredAt",
@@ -136,13 +137,49 @@ export const tables: Readonly<Record<Entity, Table>> = {
     schema: Settings,
     key: [],
     unique: [],
-    columns: columns("zone", "transferCheckMinIdr"),
+    columns: columns(
+      "zone",
+      "transferCheckMinIdr",
+      column("ownerNames", "json"),
+      column("senders", "json"),
+    ),
   },
 };
 
 const entityNames = Object.keys(tables) as Entity[];
 
 type Flat = Record<string, unknown>;
+
+/** One part of a compound read: rows of one kind, each as a JSON array. */
+type Arm = (bind: (value: unknown) => string) => string;
+
+/** workerd refuses a compound SELECT with more terms than this. */
+const compoundTerms = 5;
+
+/** `from` defaults to the table. Names are qualified, since `json_each` has an `id` too. */
+const arm =
+  (kind: string, table: Table, where: Arm, from = table.name): Arm =>
+  (bind) => {
+    const values = table.columns.map(({ name }) => `${table.name}."${name}"`).join(", ");
+    return `SELECT '${kind}' AS kind, json_array(${values}) AS "row" FROM ${from} WHERE ownerId = ?1 ${where(bind)}`;
+  };
+
+const headArm: Arm = () =>
+  `SELECT 'head' AS kind, json_array(COALESCE(MAX(seq), 0)) AS "row" FROM changes WHERE ownerId = ?1`;
+
+const everyRow: Arm = () => "";
+
+const among =
+  (names: ReadonlyArray<string>, values: ReadonlyArray<unknown>): Arm =>
+  (bind) => {
+    const present = names.map((name) => `AND "${name}" IS NOT NULL`).join(" ");
+    return `AND (${quoted(names)}) IN (SELECT ${extracted(names.length)} FROM json_each(${bind(JSON.stringify(values))})) ${present}`;
+  };
+
+const listed =
+  (name: string, values: ReadonlyArray<string>): Arm =>
+  (bind) =>
+    `AND "${name}" IN (SELECT value FROM json_each(${bind(JSON.stringify(values))})) AND "${name}" IS NOT NULL`;
 
 const quoted = (names: ReadonlyArray<string>) => names.map((name) => `"${name}"`).join(", ");
 const picked = (table: Table) => quoted(table.columns.map(({ name }) => name));
@@ -245,48 +282,65 @@ export function makeD1(db: D1Database): Adapter {
       return decoding(() => results.map((flat) => decodeRow(entity, flat)));
     });
 
-  /** At most one statement per table, however many rows the request names. */
-  function rowsStatement(ownerId: string, entity: Entity, request: LoadRequest) {
+  /** As many arms to a statement as workerd allows, to stay under D1's 50 per invocation. */
+  function compounds(ownerId: string, arms: ReadonlyArray<Arm>): D1PreparedStatement[] {
+    const made: D1PreparedStatement[] = [];
+    for (let start = 0; start < arms.length; start += compoundTerms) {
+      const binds: unknown[] = [];
+      const bind = (value: unknown) => `?${binds.push(value) + 1}`;
+      const sql = arms
+        .slice(start, start + compoundTerms)
+        .map((part) => part(bind))
+        .join(" UNION ");
+      made.push(statement(sql, ownerId, ...binds));
+    }
+    return made;
+  }
+
+  type Tagged = ReadonlyMap<string, ReadonlyArray<ReadonlyArray<unknown>>>;
+
+  const tagged = (results: ReadonlyArray<ReadonlyArray<Flat>>): Tagged => {
+    const found = groupBy(results.flat(), (flat) => flat["kind"] as string);
+    return new Map(
+      [...found].map(([kind, list]) => [
+        kind,
+        decoding(() => list.map((flat) => JSON.parse(flat["row"] as string) as unknown[])),
+      ]),
+    );
+  };
+
+  const rowsOf = <E extends Entity>(found: Tagged, kind: string, entity: E): Row<E>[] =>
+    decoding(() =>
+      (found.get(kind) ?? []).map((values) =>
+        decodeRow(
+          entity,
+          Object.fromEntries(tables[entity].columns.map(({ name }, at) => [name, values[at]])),
+        ),
+      ),
+    );
+
+  const headOf = (found: Tagged) => found.get("head")![0]![0] as number;
+
+  function armsFor(entity: Entity, request: LoadRequest): Arm[] {
     const table = tables[entity];
-    const base = `SELECT ${picked(table)} FROM ${table.name} WHERE ownerId = ?1`;
-    if (request.all.includes(entity)) return statement(base, ownerId);
-    const parts: string[] = [];
-    const binds: string[] = [];
-    const match = (names: ReadonlyArray<string>, values: ReadonlyArray<unknown>) => {
-      if (!values.length) return;
-      binds.push(JSON.stringify(values));
-      const present = names.map((name) => `AND "${name}" IS NOT NULL`).join(" ");
-      parts.push(
-        `${base} AND (${quoted(names)}) IN (SELECT ${extracted(names.length)} FROM json_each(?${binds.length + 1})) ${present}`,
-      );
-    };
+    if (request.all.includes(entity)) return [arm(entity, table, everyRow)];
     const of = <A extends { entity: Entity }>(list: ReadonlyArray<A>) =>
       list.filter((item) => item.entity === entity);
-    match(
-      table.key,
-      of(request.keys).map(({ key }) => key),
-    );
-    match(
-      table.unique,
-      of(request.uniques).map(({ value }) => value),
-    );
+    const keys = of(request.keys).map(({ key }) => key);
+    const uniques = of(request.uniques).map(({ value }) => value);
+    const arms: Arm[] = [];
+    if (keys.length) arms.push(arm(entity, table, among(table.key, keys)));
+    if (uniques.length) arms.push(arm(entity, table, among(table.unique, uniques)));
     if (request.pending && entity === "transaction")
-      parts.push(`${base} AND status = 'pending' AND deletedAt IS NULL`);
-    return parts.length ? statement(parts.join(" UNION "), ownerId, ...binds) : null;
+      arms.push(arm(entity, table, () => "AND status = 'pending' AND deletedAt IS NULL"));
+    return arms;
   }
 
   const load: Adapter["load"] = (request) =>
     attempt("load", async (ownerId) => {
-      const statements = [
-        statement("SELECT COALESCE(MAX(seq), 0) AS head FROM changes WHERE ownerId = ?1", ownerId),
-      ];
-      const wanted: Entity[] = [];
-      for (const entity of entityNames) {
-        const found = rowsStatement(ownerId, entity, request);
-        if (!found) continue;
-        wanted.push(entity);
-        statements.push(found);
-      }
+      const arms = [headArm, ...entityNames.flatMap((entity) => armsFor(entity, request))];
+      const statements = compounds(ownerId, arms);
+      const reads = statements.length;
       const { touched, change } = request;
       if (touched)
         statements.push(
@@ -312,18 +366,17 @@ export function makeD1(db: D1Database): Adapter {
           ),
         );
 
-      const [head, ...results] = await batch(statements);
-      const rows = decoding(() =>
-        wanted.flatMap((entity) =>
-          results.shift()!.map((flat) => ({ entity, row: decodeRow(entity, flat) }) as StoredRow),
-        ),
+      const results = await batch(statements);
+      const found = tagged(results.splice(0, reads));
+      const rows = entityNames.flatMap((entity) =>
+        rowsOf(found, entity, entity).map((row) => ({ entity, row }) as StoredRow),
       );
       const later = touched ? (results.shift()![0]!["seq"] as number | null) : null;
-      const [found] = change === null ? [] : decoding(() => changesFrom(results[0]!, results[1]!));
+      const [undone] = change === null ? [] : decoding(() => changesFrom(results[0]!, results[1]!));
       return {
-        head: head![0]!["head"] as number,
+        head: headOf(found),
         rows,
-        change: found ?? null,
+        change: undone ?? null,
         later: later === null ? null : ChangeId.make(later),
       };
     });
@@ -464,5 +517,68 @@ export function makeD1(db: D1Database): Adapter {
       select("settings", "settings", "").pipe(Effect.map(([row]) => row ?? defaultSettings)),
     source: (id) =>
       select("source", "source", "AND id = ?2", id).pipe(Effect.map(([row]) => row ?? null)),
+    sourcesById: (ids) =>
+      ids.length
+        ? select(
+            "sourcesById",
+            "source",
+            "AND id IN (SELECT value FROM json_each(?2))",
+            JSON.stringify(ids),
+          )
+        : Effect.succeed([]),
+    basis: () =>
+      attempt("basis", async (ownerId) => {
+        const arms = [
+          headArm,
+          ...(["settings", "taxYear", "category", "account"] as const).map((entity) =>
+            arm(entity, tables[entity], everyRow),
+          ),
+        ];
+        const found = tagged(await batch(compounds(ownerId, arms)));
+        return {
+          head: headOf(found),
+          settings: rowsOf(found, "settings", "settings")[0] ?? defaultSettings,
+          taxYears: rowsOf(found, "taxYear", "taxYear"),
+          categories: rowsOf(found, "category", "category"),
+          accounts: rowsOf(found, "account", "account"),
+        };
+      }),
+    nearby: ({ windows, payeeKeys }) =>
+      attempt("nearby", async (ownerId) => {
+        const { transaction, payee } = tables;
+        const arms: Arm[] = [];
+        if (windows.length)
+          arms.push(
+            arm(
+              "row",
+              transaction,
+              () =>
+                `AND occurredAt >= json_each.value ->> 'from' AND occurredAt < json_each.value ->> 'before' AND deletedAt IS NULL`,
+              // The windows drive the join, so each one is a search of the index.
+              `json_each(?2) CROSS JOIN ${transaction.name}`,
+            ),
+          );
+        if (payeeKeys.length) arms.push(arm("payee", payee, listed("key", payeeKeys)));
+        const found = tagged(
+          arms.length
+            ? await batch(
+                compounds(
+                  ownerId,
+                  // `?2` is the windows. Its arm binds it before any other arm binds.
+                  windows.length
+                    ? [
+                        (bind) => (bind(JSON.stringify(windows)), arms[0]!(bind)),
+                        ...arms.slice(1),
+                      ]
+                    : arms,
+                ),
+              )
+            : [],
+        );
+        return {
+          rows: rowsOf(found, "row", "transaction"),
+          payees: rowsOf(found, "payee", "payee"),
+        };
+      }),
   };
 }

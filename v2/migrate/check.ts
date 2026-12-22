@@ -2,6 +2,7 @@
 // side reads through the Store. Nothing here reads a plan.
 import type { D1Database } from "@cloudflare/workers-types";
 import { Effect, Equal } from "effect";
+import { emailSources } from "../../domain/gmail";
 import { groups } from "../../domain/groups";
 import { resolveCategories } from "../../domain/groupSuggestion";
 import { payeeKey } from "../../domain/payee";
@@ -9,9 +10,16 @@ import { groupLabels } from "../../domain/reportText";
 import { defaultPolicy } from "../../domain/spendingPolicy";
 import { jakartaDate, spentMinor } from "../../domain/spendingRules";
 import { categoryBook } from "../../worker/category-book";
-import { keyOf, rowId, type StoreError } from "../core/commit.ts";
+import { defaultSettings, keyOf, rowId, type StoreError } from "../core/commit.ts";
 import { totalsByDate } from "../core/flow.ts";
-import type { Change, ChangeEntry, Payee, SourceRecord, Transaction } from "../core/model.ts";
+import type {
+  Change,
+  ChangeEntry,
+  Payee,
+  Sender,
+  SourceRecord,
+  Transaction,
+} from "../core/model.ts";
 import { CurrentOwner, type Page, type PageQuery, type TxCursor } from "../core/services.ts";
 import { makeD1 } from "../store/d1/adapter.ts";
 import { v1Scale } from "./money.ts";
@@ -183,8 +191,8 @@ function transactionRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
       deletion: [row.deletedAt, got.deletedAt],
       category: [row.incoming === 1 && group !== "own" ? "income" : group, categoryOf(got)],
       status: [
-        [foreign ? "pending" : "posted", foreign ? "fx" : null, null, null],
-        [got.status, got.pendingReason, got.idr, got.accountId],
+        [foreign ? "pending" : "posted", foreign ? "fx" : null, null, null, []],
+        [got.status, got.pendingReason, got.idr, got.accountId, got.alsoSourceIds],
       ],
       text: [
         [
@@ -202,7 +210,6 @@ function transactionRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
     });
   }
 
-  const references = v1.transactions.map((row) => row.reference);
   for (const source of drafts) {
     const got = actual.get(source.id);
     if (!got) {
@@ -210,10 +217,6 @@ function transactionRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
       continue;
     }
     const draft = source.extraction;
-    // A draft gives up a reference another row holds.
-    const held =
-      references.includes(draft.reference) ||
-      drafts.some((other) => other !== source && other.extraction.reference === draft.reference);
     compare(source.id, {
       amount: [{ amountMinor: draft.amountMinor, currency: draft.currency }, v1Money(got)],
       direction: [draft.direction === "debit" ? "out" : "in", got.direction],
@@ -221,17 +224,15 @@ function transactionRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
       deletion: [null, got.deletedAt],
       category: [null, got.categoryOverrideId],
       status: [
-        ["pending", "draft"],
-        [got.status, got.pendingReason],
+        ["pending", "draft", []],
+        [got.status, got.pendingReason, got.alsoSourceIds],
       ],
       text: [
-        [draft.counterparty, payeeKey(draft.counterparty), draft.notes, false],
-        [got.counterparty, got.payeeKey, got.note, got.bankTransfer],
+        [draft.counterparty, payeeKey(draft.counterparty), draft.reference, draft.notes, false],
+        [got.counterparty, got.payeeKey, got.reference, got.note, got.bankTransfer],
       ],
       source: [source.id, got.sourceId],
     });
-    if (got.reference !== draft.reference && !(got.reference === null && held))
-      note("transaction.text", { id: source.id, v1: draft.reference, v2: got.reference });
   }
 
   for (const id of actual.keys()) if (!expected.has(id)) note("transaction.extra", { id });
@@ -353,6 +354,23 @@ function settledRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
     if (!Equal.equals(want, got)) note("payee.category", { v1: want, v2: got });
   }
   for (const key of payees.keys()) if (!shown.names.has(key)) note("payee.extra", { key });
+
+  const connection = v1.gmailConnections[0];
+  const allowed: ReadonlyArray<Sender> = connection
+    ? (JSON.parse(connection.sources) as string[]).flatMap((id): Sender[] => {
+        // V1's own list. `receipts` is not on it: V2 has no match for it.
+        const source = emailSources.find((entry) => entry.id === id);
+        if (!source) return [];
+        return source.sender === null
+          ? source.subjects.map((subject) => ({ kind: "forwarded", subject }))
+          : [{ kind: "domain", domain: source.sender.split("@")[1]! }];
+      })
+    : defaultSettings.senders;
+  const inOrder = (senders: ReadonlyArray<Sender>) =>
+    senders.map((sender) => JSON.stringify(sender)).sort();
+  if (!Equal.equals(inOrder(allowed), inOrder(v2.settings.senders)))
+    note("settings.senders", { v1: allowed, v2: v2.settings.senders });
+  if (v2.settings.ownerNames.length) note("settings", { v2: v2.settings.ownerNames });
 
   const latest = [...v1.ownerSpendingRules].sort((a, b) => b.revision - a.revision)[0];
   const alert = (latest?.rules.alertIdr ?? defaultPolicy.alertIdr) * 100;

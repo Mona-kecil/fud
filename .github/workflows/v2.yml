@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [typecheck, lint, test, "test:model", "test:migrate", "test:migrate:model"]
+        script: [typecheck, lint, test, "test:model", "test:migrate", "test:migrate:model", "test:ingest:model"]
     defaults:
       run:
         working-directory: v2

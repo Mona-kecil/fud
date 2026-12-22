@@ -87,7 +87,12 @@ const owner = gen.record({
   receipts: gen.array(gen.tuple(gen.constantFrom("ride", "tip"), gen.constantFrom(100, 250)), {
     maxLength: 2,
   }),
-  gmail: gen.bool(),
+  gmail: gen.option(
+    gen.array(gen.constantFrom("bca", "klikbca", "grab", "apple", "receipts"), {
+      minLength: 1,
+      maxLength: 3,
+    }),
+  ),
 });
 
 export type OwnerSpec = typeof owner extends Gen<infer Spec> ? Spec : never;
@@ -225,7 +230,9 @@ export function ownerWorld(userId: string, spec: OwnerSpec): World {
           },
         ]
       : [],
-    gmailConnections: spec.gmail ? [gmailConnection(userId)] : [],
+    gmailConnections: spec.gmail
+      ? [gmailConnection(userId, { sources: JSON.stringify([...new Set(spec.gmail)]) })]
+      : [],
     ownerAnalytics: spec.gmail ? [{ userId, enabled: 0 }] : [],
   });
 }

@@ -41,7 +41,6 @@ const extra = {
   gmailConnections: plain(
     "id",
     "emailAddress",
-    "sources",
     "days",
     "consentFrom",
     "tokens",

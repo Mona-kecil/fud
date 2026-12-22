@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { beforeEach, describe, expect, test } from "vitest";
 import { dayStart } from "../core/calendar.ts";
-import type { Edit } from "../core/commit.ts";
+import { defaultSettings, type Edit } from "../core/commit.ts";
 import { minor } from "../core/fixtures.ts";
 import {
   ChangeId,
@@ -99,6 +99,8 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
         expect(await alice.go(alice.store.settings())).toEqual({
           zone: "WIB",
           transferCheckMinIdr: 25_000_000,
+          ownerNames: [],
+          senders: defaultSettings.senders,
         });
         await seed();
         await alice.commit([
@@ -116,7 +118,7 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
         ]);
         expect(await alice.go(alice.store.dismissals())).toEqual([{ ...series, endedAt: 4 }]);
         expect(await alice.go(alice.store.settings())).toEqual({
-          zone: "WIB",
+          ...defaultSettings,
           transferCheckMinIdr: 7,
         });
         expect(await alice.go(alice.store.taxYears())).toEqual([{ year: 2025, lockedAt: 5 }]);
@@ -177,6 +179,8 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
         ["account", addTx({ id: "u", accountId: "none" })],
         ["category", setTx("t", { categoryOverrideId: "none" })],
         ["account", setTx("t", { accountId: "none" })],
+        ["source", addTx({ id: "u", alsoSourceIds: ["s", "none"] })],
+        ["source", setTx("t", { alsoSourceIds: ["none"] })],
         ["category", { op: "set", entity: "payee", key: "K", set: { categoryId: "none" } }],
         ["category", { op: "set", entity: "payee", key: "K", set: { suggestedCategoryId: "none" } }],
         [
@@ -207,7 +211,7 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
         ).toBe(1);
       });
 
-      test("names the existing row on a reused id, email or reference", async () => {
+      test("names the existing row on a reused id or email", async () => {
         await seed();
         expect(await alice.rejected([addSource(gmail("s", "other"))])).toMatchObject({
           _tag: "Duplicate",
@@ -224,18 +228,22 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
           entity: "transaction",
           id: "t",
         });
-        expect(await alice.rejected([addTx({ id: "u", reference: "ref-1" })])).toMatchObject({
-          _tag: "Duplicate",
-          entity: "transaction",
-          id: "t",
-        });
         expect(await alice.rejected([addCategory("food")])).toMatchObject({ _tag: "Duplicate" });
-        await alice.commit([setTx("t", { deletedAt: 1 })]);
-        expect(await alice.rejected([addTx({ id: "u", reference: "ref-1" })])).toMatchObject({
-          _tag: "Duplicate",
-          id: "t",
-        });
-        expect(await alice.commit([addSource(gmail("s3", "s", "other@example.test"))])).toBe(3);
+        expect(await alice.commit([addSource(gmail("s3", "s", "other@example.test"))])).toBe(2);
+      });
+
+      // Bills, tips and refunds reuse one.
+      test("lets rows repeat a reference", async () => {
+        await seed();
+        await alice.commit([
+          addTx({ id: "u", itemIndex: 1, reference: "ref-1" }),
+          addTx({ id: "v", itemIndex: 2, reference: "ref-1" }),
+        ]);
+        expect((await alice.transactions()).map((row) => row.reference)).toEqual([
+          "ref-1",
+          "ref-1",
+          "ref-1",
+        ]);
       });
 
       test("finds duplicates inside one commit", async () => {
@@ -245,8 +253,8 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
         expect(
           await alice.rejected([
             addSource(gmail("s")),
-            addTx({ id: "x", reference: "r" }),
-            addTx({ id: "y", reference: "r" }),
+            addTx({ id: "x" }),
+            addTx({ id: "x", itemIndex: 1 }),
           ]),
         ).toMatchObject({ _tag: "Duplicate", id: "x" });
       });
@@ -684,6 +692,185 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
           7, 6, 5, 4, 3, 2, 1,
         ]);
         expect(older.next).toBeNull();
+      });
+    });
+
+    describe("settings", () => {
+      test("keeps the Owner's names and sender list", async () => {
+        const set = {
+          ownerNames: ["Nara Contoh"],
+          senders: [
+            { kind: "domain" as const, domain: "bank.example.test" },
+            { kind: "forwarded" as const, subject: "Fwd: Receipt" },
+          ],
+        };
+        await alice.commit([{ op: "set", entity: "settings", set }]);
+        expect(await alice.go(alice.store.settings())).toMatchObject(set);
+        expect((await alice.log())[0]?.entries[0]?.after).toMatchObject(set);
+      });
+    });
+
+    describe("a second source", () => {
+      test("joins a row that exists or arrives in the same commit, and undo takes it off", async () => {
+        await seed();
+        await alice.commit([addSource(gmail("s2")), setTx("t", { alsoSourceIds: ["s2"] })]);
+        expect((await alice.transaction("t"))?.alsoSourceIds).toEqual(["s2"]);
+        await alice.commit([addSource(gmail("s3")), setTx("t", { alsoSourceIds: ["s2", "s3"] })]);
+        await alice.undo(3);
+        expect((await alice.transaction("t"))?.alsoSourceIds).toEqual(["s2"]);
+        expect(await alice.go(alice.store.source("s3"))).toEqual(gmail("s3"));
+      });
+    });
+
+    describe("a pinned head", () => {
+      const pinned = (head: number) => ({ head });
+
+      test("lands when nothing moved", async () => {
+        expect(await alice.commit([addSource(gmail("a"))], owner, pinned(0))).toBe(1);
+        expect(await alice.commit([addSource(gmail("b"))], owner, pinned(1))).toBe(2);
+      });
+
+      test("gives Conflict when the head moved, after one load", async () => {
+        await seed();
+        let loads = 0;
+        const counted = client({
+          ...harness.adapter,
+          load: (request) => {
+            loads++;
+            return harness.adapter.load(request);
+          },
+        });
+        expect(
+          await counted.rejected([addSource(gmail("late"))], owner, pinned(0)),
+        ).toMatchObject({ _tag: "Conflict", change: null });
+        expect(loads).toBe(1);
+        expect(await alice.log()).toHaveLength(1);
+      });
+
+      test("says Conflict before it judges stale edits", async () => {
+        await seed();
+        expect(await alice.rejected([addSource(gmail("s"))], owner, pinned(0))).toMatchObject({
+          _tag: "Conflict",
+        });
+        expect(await alice.rejected([], owner, pinned(0))).toMatchObject({ _tag: "Conflict" });
+      });
+
+      test("gives Conflict when another commit takes the number after the load", async () => {
+        await seed();
+        let loads = 0;
+        const raced = client({
+          ...harness.adapter,
+          load: (request) => {
+            loads++;
+            return harness.adapter.load(request);
+          },
+          append: (write) =>
+            Effect.promise(() => alice.commit([setTx("t", { note: "rival" })])).pipe(
+              Effect.andThen(harness.adapter.append(write)),
+            ),
+        });
+        expect(
+          await raced.rejected([setTx("t", { counterparty: "Stale" })], owner, pinned(1)),
+        ).toMatchObject({ _tag: "Conflict" });
+        expect(loads).toBe(1);
+        expect((await alice.transaction("t"))?.counterparty).toBe("Shop");
+      });
+    });
+
+    describe("recording reads", () => {
+      const byId = <A extends { id: string }>(rows: ReadonlyArray<A>) =>
+        rows.map((row) => row.id).sort();
+
+      test("basis holds the head, settings, categories, accounts and years", async () => {
+        expect(await alice.go(alice.store.basis())).toEqual({
+          head: 0,
+          settings: defaultSettings,
+          categories: [],
+          accounts: [],
+          taxYears: [],
+        });
+        await seed();
+        await alice.commit([addCategory("b"), addAccount("other"), lock(2025)]);
+        const basis = await alice.go(alice.store.basis());
+        expect(basis.head).toBe(2);
+        expect(byId(basis.categories)).toEqual(["b", "food"]);
+        expect(byId(basis.accounts)).toEqual(["main", "other"]);
+        expect(basis.taxYears).toEqual([{ year: 2025, lockedAt: 5 }]);
+        expect(basis.settings).toEqual(defaultSettings);
+      });
+
+      test("nearby finds live rows in any window, and payees", async () => {
+        await alice.commit([
+          addSource(gmail("s")),
+          addCategory("c"),
+          ...[10, 20, 30, 40, 50].map((at, index) =>
+            addTx({ id: `t${at}`, itemIndex: index, occurredAt: at }),
+          ),
+          addTx({ id: "gone", occurredAt: 20, deletedAt: 1 }),
+          { op: "set", entity: "payee", key: "SHOP", set: { categoryId: "c" } },
+          { op: "set", entity: "payee", key: "OTHER", set: { suggestedCategoryId: "c" } },
+        ]);
+        const found = await alice.go(
+          alice.store.nearby({
+            windows: [
+              { from: 10, before: 20 },
+              { from: 15, before: 31 },
+              { from: 50, before: 51 },
+            ],
+            payeeKeys: ["SHOP", "NOBODY"],
+          }),
+        );
+        expect(byId(found.rows)).toEqual(["t10", "t20", "t30", "t50"]);
+        expect(found.payees).toEqual([{ key: "SHOP", categoryId: "c", suggestedCategoryId: null }]);
+        expect(found.rows.find((row) => row.id === "t10")).toEqual(await alice.transaction("t10"));
+      });
+
+      test("nearby and sourcesById answer each part alone, and nothing for nothing", async () => {
+        await seed();
+        const nothing = { windows: [], payeeKeys: [] };
+        expect(await alice.go(alice.store.nearby(nothing))).toEqual({ rows: [], payees: [] });
+        expect(await alice.go(alice.store.sourcesById([]))).toEqual([]);
+        await alice.commit([addSource(gmail("s2"))]);
+        expect(byId(await alice.go(alice.store.sourcesById(["s2", "s", "none"])))).toEqual([
+          "s",
+          "s2",
+        ]);
+      });
+
+      test("never cross Owners", async () => {
+        const bob = client(harness.adapter, "bob");
+        await seed();
+        const all = {
+          windows: [{ from: 0, before: Number.MAX_SAFE_INTEGER }],
+          payeeKeys: ["SHOP"],
+        };
+        expect(await bob.go(bob.store.nearby(all))).toEqual({ rows: [], payees: [] });
+        expect(await bob.go(bob.store.sourcesById(["s"]))).toEqual([]);
+        expect(await bob.go(bob.store.basis())).toMatchObject({ head: 0, categories: [] });
+      });
+    });
+
+    describe("rate cache", () => {
+      const day = "2026-06-06" as LocalDate;
+      const friday = "2026-06-05" as LocalDate;
+
+      test("keeps the first rate stored for a currency and date", async () => {
+        const go = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
+        expect(await go(harness.rates.get("USD", day))).toBeNull();
+        await go(harness.rates.put("USD", day, { rate: "18420.5", date: friday }));
+        await go(harness.rates.put("USD", day, { rate: "1", date: day }));
+        expect(await go(harness.rates.get("USD", day))).toEqual({ rate: "18420.5", date: friday });
+        expect(await go(harness.rates.get("JPY", day))).toBeNull();
+        expect(await go(harness.rates.get("USD", friday))).toBeNull();
+      });
+
+      test("remembers when a currency was last refused", async () => {
+        const go = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
+        expect(await go(harness.rates.unservedAt("TWD"))).toBeNull();
+        await go(harness.rates.markUnserved("TWD", 1));
+        await go(harness.rates.markUnserved("TWD", 2));
+        expect(await go(harness.rates.unservedAt("TWD"))).toBe(2);
+        expect(await go(harness.rates.unservedAt("USD"))).toBeNull();
       });
     });
 

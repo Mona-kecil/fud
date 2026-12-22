@@ -38,6 +38,7 @@ CREATE TABLE transactions (
   id TEXT NOT NULL,
   sourceId TEXT NOT NULL,
   itemIndex INTEGER NOT NULL,
+  alsoSourceIds TEXT NOT NULL CHECK (json_valid(alsoSourceIds)),
   status TEXT NOT NULL,
   pendingReason TEXT,
   occurredAt INTEGER NOT NULL,
@@ -57,7 +58,8 @@ CREATE TABLE transactions (
 ) STRICT;
 CREATE INDEX transactions_occurred ON transactions (ownerId, occurredAt, id);
 CREATE INDEX transactions_payee ON transactions (ownerId, payeeKey, occurredAt);
-CREATE UNIQUE INDEX transactions_reference ON transactions (ownerId, reference) WHERE reference IS NOT NULL;
+CREATE INDEX transactions_status ON transactions (ownerId, status, occurredAt, id);
+CREATE INDEX transactions_reference ON transactions (ownerId, reference) WHERE reference IS NOT NULL;
 
 CREATE TABLE categories (
   ownerId TEXT NOT NULL,
@@ -117,6 +119,8 @@ CREATE TABLE settings (
   ownerId TEXT NOT NULL,
   zone TEXT NOT NULL,
   transferCheckMinIdr INTEGER NOT NULL,
+  ownerNames TEXT NOT NULL CHECK (json_valid(ownerNames)),
+  senders TEXT NOT NULL CHECK (json_valid(senders)),
   PRIMARY KEY (ownerId)
 ) STRICT;
 
@@ -124,7 +128,6 @@ CREATE TABLE gmailConnections (
   ownerId TEXT NOT NULL,
   id TEXT NOT NULL UNIQUE,
   emailAddress TEXT NOT NULL,
-  sources TEXT NOT NULL CHECK (json_valid(sources)),
   days INTEGER NOT NULL,
   consentFrom INTEGER NOT NULL,
   tokens TEXT NOT NULL,
@@ -149,4 +152,19 @@ CREATE TABLE mcpGrants (
   createdAt INTEGER NOT NULL,
   allowRules INTEGER NOT NULL DEFAULT 0 CHECK (allowRules IN (0, 1)),
   PRIMARY KEY (ownerId, consentId)
+) STRICT;
+
+-- Public market rates by currency and asked date, so no Owner.
+CREATE TABLE rates (
+  currency TEXT NOT NULL,
+  date TEXT NOT NULL,
+  rate TEXT NOT NULL,
+  rateDate TEXT NOT NULL,
+  PRIMARY KEY (currency, date)
+) STRICT;
+
+-- Currencies the rate service does not quote, and when it last said so.
+CREATE TABLE unservedCurrencies (
+  currency TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
 ) STRICT;

@@ -124,6 +124,14 @@ describe("the check fails when V2 differs", () => {
     ["a category's kind", "UPDATE categories SET kind = 'income' WHERE id = 'own'", "category.row"],
     ["a dismissal", "UPDATE dismissals SET endedAt = endedAt + 1", "dismissal"],
     ["the Alert amount", "UPDATE settings SET transferCheckMinIdr = 1", "settings"],
+    ["an emptied sender list", "UPDATE settings SET senders = '[]'", "settings.senders"],
+    [
+      "one sender too many",
+      `UPDATE settings SET senders = json_insert(senders, '$[#]',
+         json('{"kind":"domain","domain":"stranger.example.test"}'))`,
+      "settings.senders",
+    ],
+    ["an invented Owner name", `UPDATE settings SET ownerNames = '["Nara"]'`, "settings"],
     [
       "a lost change",
       `DELETE FROM changeEntries WHERE ownerId = '${ALICE}' AND entity = 'transaction'`,

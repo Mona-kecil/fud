@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { category, lookupOf, minor, row } from "./fixtures.ts";
-import type { Settings, Transaction } from "./model.ts";
+import type { Settings as AllSettings, Transaction } from "./model.ts";
 import { transferChecks, transferQuestion } from "./transfer.ts";
 
-const settings: Settings = { zone: "WIB", transferCheckMinIdr: minor(25_000_000) };
+type Settings = Pick<AllSettings, "transferCheckMinIdr">;
+
+const settings: Settings = { transferCheckMinIdr: minor(25_000_000) };
 const lookup = lookupOf(
   [category("people", "spending"), category("own", "internal")],
   [

@@ -17,6 +17,7 @@ import {
   type SourceRecord,
   type Transaction,
 } from "./model.ts";
+import { defaultSenders } from "./senders.ts";
 import type { Adapter, CurrentOwner, Reads, Writes } from "./services.ts";
 
 export type Edit =
@@ -39,7 +40,11 @@ export type Edit =
   | { op: "set"; entity: "taxYear"; year: number; set: { lockedAt: number | null } }
   | { op: "set"; entity: "settings"; set: Partial<Settings> };
 
-export type Guard = { readonly gmailConnectionId: string };
+export type Guard = {
+  readonly gmailConnectionId?: string;
+  /** The change number the edits were planned against. A later one is a `Conflict` at once. */
+  readonly head?: number;
+};
 
 export class YearLocked extends Schema.TaggedError<YearLocked>()("YearLocked", {
   year: Schema.Int,
@@ -48,7 +53,7 @@ export class YearHasPending extends Schema.TaggedError<YearHasPending>()("YearHa
   year: Schema.Int,
 }) {}
 export class Conflict extends Schema.TaggedError<Conflict>()("Conflict", {
-  /** The later change that blocks an undo. Null when the retries ran out. */
+  /** The later change that blocks an undo. Null when the retries ran out or the head moved. */
   change: Schema.NullOr(ChangeId),
 }) {}
 export class Duplicate extends Schema.TaggedError<Duplicate>()("Duplicate", {
@@ -127,6 +132,8 @@ type Spec<E extends Entity> = {
 export const defaultSettings: Settings = {
   zone: "WIB",
   transferCheckMinIdr: Minor.make(25_000_000),
+  ownerNames: [],
+  senders: defaultSenders,
 };
 
 const keep = <A>(row: A) => row;
@@ -148,8 +155,13 @@ export const entities: { readonly [E in Entity]: Spec<E> } = {
     key: ["id"],
     blank: null,
     tombstone: (row, now) => ({ ...row, deletedAt: row.deletedAt ?? now }),
-    unique: ({ reference }) => (reference === null ? null : [reference]),
-    refs: { sourceId: "source", categoryOverrideId: "category", accountId: "account" },
+    unique: none,
+    refs: {
+      sourceId: "source",
+      alsoSourceIds: "source",
+      categoryOverrideId: "category",
+      accountId: "account",
+    },
   },
   category: { key: ["id"], blank: null, tombstone: archive, unique: none, refs: {} },
   account: { key: ["id"], blank: null, tombstone: archive, unique: none, refs: {} },
@@ -192,6 +204,10 @@ export const keyOf = (entity: Entity, row: object): Key =>
   specOf(entity).key.map((field) => (row as Fields)[field] as string | number);
 
 export const rowId = (entity: Entity, key: Key) => JSON.stringify([entity, ...key]);
+
+/** The ids a field points at, whether it holds one or a list. */
+const idsIn = (value: unknown): ReadonlyArray<string> =>
+  typeof value === "string" ? [value] : Array.isArray(value) ? (value as string[]) : [];
 
 type Step = {
   readonly kind: "create" | "set" | "restore" | "tombstone";
@@ -237,8 +253,7 @@ function requestFor(steps: ReadonlyArray<Step>): LoadRequest {
     keys.push({ entity, key: keyOf(entity, identity) });
     const written: Fields = { ...identity, ...fields };
     for (const [field, target] of Object.entries(spec.refs)) {
-      const id = written[field];
-      if (typeof id === "string") keys.push({ entity: target, key: [id] });
+      for (const id of idsIn(written[field])) keys.push({ entity: target, key: [id] });
     }
     const unique = kind === "create" ? spec.unique(fields) : null;
     if (unique) uniques.push({ entity, value: unique });
@@ -343,10 +358,12 @@ function brokenRule(
     if (year !== null) return new YearLocked({ year });
     const { key, refs } = specOf(slot.entity);
     for (const [field, target] of Object.entries(refs)) {
-      const id = slot.current[field];
       // A reference already stored still resolves, since rows never vanish. A blank row's key is not stored.
-      if (typeof id !== "string" || (!key.includes(field) && id === slot.before?.[field])) continue;
-      if (!slots.has(rowId(target, [id]))) return new NotFound({ entity: target, id });
+      const stored = key.includes(field) ? [] : idsIn(slot.before?.[field]);
+      const missing = idsIn(slot.current[field]).find(
+        (id) => !stored.includes(id) && !slots.has(rowId(target, [id])),
+      );
+      if (missing !== undefined) return new NotFound({ entity: target, id: missing });
     }
   }
 
@@ -387,6 +404,8 @@ export function makeCommit(port: Port): Writes {
       for (let attempt = 0; attempt < attempts; attempt++) {
         const now = yield* Clock.currentTimeMillis;
         const loaded = yield* port.load(request);
+        if (guard?.head !== undefined && loaded.head !== guard.head)
+          return yield* new Conflict({ change: null });
         const planned = plan(loaded, now);
         if (Result.isFailure(planned)) return yield* Effect.fail(planned.failure);
         if (!planned.success.length) return null;
@@ -404,6 +423,8 @@ export function makeCommit(port: Port): Writes {
         });
         if (outcome === "written") return seq;
         if (outcome === "guardFailed") return yield* new GuardFailed();
+        // The number is taken, so a pinned head has moved. Say so without reading it again.
+        if (guard?.head !== undefined) return yield* new Conflict({ change: null });
       }
       return yield* new Conflict({ change: null });
     });

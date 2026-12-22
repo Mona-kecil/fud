@@ -2,8 +2,10 @@ import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/vitest";
 import { expect } from "vitest";
 import { category, lookupOf, minor, row } from "./fixtures.ts";
-import type { Settings, Transaction } from "./model.ts";
+import type { Settings as AllSettings, Transaction } from "./model.ts";
 import { transferChecks, transferQuestion } from "./transfer.ts";
+
+type Settings = Pick<AllSettings, "transferCheckMinIdr">;
 
 const lookup = lookupOf(
   [category("people", "spending")],
@@ -39,7 +41,6 @@ const build = (spec: {
   });
 
 const settingsFor = (amount: number, surplus: number): Settings => ({
-  zone: "WIB",
   transferCheckMinIdr: minor(amount - surplus < 1 ? 1 : amount - surplus),
 });
 
@@ -84,7 +85,7 @@ propTest(
     gen.array(qualifying, { maxLength: 6 }),
     gen.int({ min: 1, max: 20 }),
     (specs, minimum, cx) => {
-      const settings: Settings = { zone: "WIB", transferCheckMinIdr: minor(minimum) };
+      const settings: Settings = { transferCheckMinIdr: minor(minimum) };
       const rows = specs.map((spec, index) => build({ ...spec, id: `r${index}` }));
       const expected = rows
         .filter((entry) => transferQuestion(entry, lookup, settings) !== null)

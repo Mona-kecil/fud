@@ -9,7 +9,14 @@ import {
   type StoredRow,
 } from "../core/commit.ts";
 import type { Change, ChangeId, Entity, Row } from "../core/model.ts";
-import { CurrentOwner, pageSize, type Adapter, type Page } from "../core/services.ts";
+import {
+  CurrentOwner,
+  pageSize,
+  type Adapter,
+  type Page,
+  type Rate,
+  type RateCache,
+} from "../core/services.ts";
 
 type Owned = {
   readonly rows: Map<string, StoredRow>;
@@ -75,6 +82,20 @@ export function makeMemory() {
       .sort((a, b) => compareKeys(keyOf(entity, a), keyOf(entity, b)));
 
   const idOf = ({ entity, key }: RowRef) => rowId(entity, key);
+
+  const rates = new Map<string, Rate>();
+  const unserved = new Map<string, number>();
+  const rateCache: RateCache = {
+    get: (currency, date) => Effect.sync(() => rates.get(`${currency} ${date}`) ?? null),
+    // The first rate stored for a day stays: a filed year never changes.
+    put: (currency, date, rate) =>
+      Effect.sync(() => {
+        const key = `${currency} ${date}`;
+        if (!rates.has(key)) rates.set(key, { ...rate });
+      }),
+    unservedAt: (currency) => Effect.sync(() => unserved.get(currency) ?? null),
+    markUnserved: (currency, at) => Effect.sync(() => void unserved.set(currency, at)),
+  };
 
   const adapter: Adapter = {
     load: (request) =>
@@ -182,10 +203,35 @@ export function makeMemory() {
     settings: () => owned((state) => all(state, "settings")[0] ?? defaultSettings),
     source: (id) =>
       owned((state) => (state.rows.get(rowId("source", [id]))?.row as Row<"source">) ?? null),
+    sourcesById: (ids) =>
+      owned((state) => all(state, "source").filter((row) => ids.includes(row.id))),
+    basis: () =>
+      owned((state) => ({
+        head: state.changes.length,
+        settings: all(state, "settings")[0] ?? defaultSettings,
+        categories: all(state, "category"),
+        accounts: all(state, "account"),
+        taxYears: all(state, "taxYear"),
+      })),
+    nearby: ({ windows, payeeKeys }) =>
+      owned((state) => {
+        const transactions = all(state, "transaction");
+        return {
+          rows: transactions.filter(
+            (row) =>
+              row.deletedAt === null &&
+              windows.some(
+                ({ from, before }) => row.occurredAt >= from && row.occurredAt < before,
+              ),
+          ),
+          payees: all(state, "payee").filter((row) => payeeKeys.includes(row.key)),
+        };
+      }),
   };
 
   return {
     adapter,
+    rates: rateCache,
     connectGmail: (owner: string, id: string) => {
       ownedBy(owner).gmail = id;
     },

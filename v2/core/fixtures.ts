@@ -30,6 +30,7 @@ export const row = (over: Partial<Transaction> = {}): Transaction => ({
   id: "t",
   sourceId: "s",
   itemIndex: 0,
+  alsoSourceIds: [],
   status: "posted",
   pendingReason: null,
   occurredAt: 0,

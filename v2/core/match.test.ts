@@ -1,0 +1,456 @@
+import { describe, expect, test } from "vitest";
+import { minor, row } from "./fixtures.ts";
+import {
+  answerDuplicate,
+  attach,
+  candidateOf,
+  distinctiveWords,
+  match,
+  senderOf,
+  sightingOf,
+  referenceOf,
+  type Candidate,
+  type Report,
+  type Sighting,
+} from "./match.ts";
+import type { ExtractedItem, LocalDate, Source, SourceRecord, Transaction } from "./model.ts";
+import { isUnresolvable, resolveItem } from "./resolve.ts";
+
+const minute = 60_000;
+const hour = 60 * minute;
+const day = 24 * hour;
+const noon = Date.UTC(2026, 5, 10, 5);
+
+const rupiah = (amount: number) => ({ amount: minor(amount), currency: "IDR" });
+
+const sighting = (over: Partial<Sighting> = {}): Sighting => ({
+  sender: "merchant.test",
+  reference: null,
+  copy: "item",
+  figures: [],
+  toTheSecond: true,
+  direction: "out",
+  money: { amount: minor(100), currency: "IDR" },
+  statedIdr: null,
+  occurredAt: noon,
+  counterparty: "Rekaan",
+  ...over,
+});
+
+const candidate = (
+  over: Partial<Transaction> = {},
+  report: Partial<Report> = {},
+): Candidate => ({
+  row: row({ occurredAt: noon, counterparty: "REKAAN JAKARTA", ...over }),
+  reports: [{ sender: "bank.test", reference: null, copy: "row", figures: [], ...report }],
+});
+
+const outcome = (item: Sighting, candidates: ReadonlyArray<Candidate>, ownerNames: string[] = []) => {
+  const found = match(item, candidates, { ownerNames });
+  if (found.kind === "link") return `link ${found.row.id}`;
+  if (found.kind === "duplicate") return `duplicate ${found.rows.map((r) => r.id).join()}`;
+  return "new";
+};
+
+const usd = (amount: number) => ({ amount: minor(amount), currency: "USD" });
+const statement = {
+  amount: minor(100),
+  rate: "1",
+  rateDate: "2026-06-10" as LocalDate,
+  rateSource: "statement" as const,
+};
+
+const ref = "INV-2026-77";
+
+describe("proof links", () => {
+  const sameBank = { sender: "bank.test", reference: ref };
+
+  test("the same sender, every field the same, time to the second: sent twice", () => {
+    const item = sighting({ ...sameBank, copy: "row" });
+    expect(outcome(item, [candidate({}, { reference: ref })])).toBe("link t");
+    const unreferenced = sighting({ sender: "bank.test", copy: "row" });
+    expect(outcome(unreferenced, [candidate()])).toBe("link t");
+  });
+
+  test("a copy joins the row that holds it, not another its reference fits", () => {
+    const item = sighting({ ...sameBank, copy: "row" });
+    const rows = [
+      candidate({ id: "receipt" }, { sender: "merchant.test", reference: ref, copy: "other" }),
+      candidate({ id: "alert" }, { reference: ref }),
+    ];
+    expect(outcome(item, rows)).toBe("link alert");
+  });
+
+  test("another sender, equal money, a reference that fits, within 3 days", () => {
+    const item = sighting({ reference: ref, counterparty: "Lain", occurredAt: noon + 3 * day });
+    expect(outcome(item, [candidate({ reference: ref, counterparty: "Beda" })])).toBe("link t");
+  });
+
+  test("a code printed as a word in the other side's name fits", () => {
+    const item = sighting({ reference: "A-7XY12345", counterparty: "Grab" });
+    const rows = [candidate({ counterparty: "GOJ* A-7XY12345", occurredAt: noon - 2 * day })];
+    expect(outcome(item, rows)).toBe("link t");
+    const reverse = sighting({ counterparty: "GOJ* A-7XY12345" });
+    expect(outcome(reverse, [candidate({ counterparty: "Lain", reference: "A-7XY12345" })])).toBe(
+      "link t",
+    );
+  });
+
+  test("a code must stand as a word, be long and hold a digit", () => {
+    const rows = [candidate({ counterparty: "GOJ* XA-7XY12345Z 99999 ABCDEFGH" })];
+    for (const reference of ["A-7XY12345", "99999", "ABCDEFGH"])
+      expect(outcome(sighting({ reference, occurredAt: noon + 2 * hour }), rows)).toBe("new");
+  });
+
+  test.each([
+    ["pending on grounding", "grounding"],
+    ["pending as a duplicate", "duplicate"],
+    ["a draft", "draft"],
+  ] as const)("a row %s takes no link", (_, pendingReason) => {
+    const only = candidate({ status: "pending", pendingReason, reference: ref });
+    expect(outcome(sighting({ reference: ref }), [only])).toBe("duplicate t");
+  });
+
+  test("a row waiting for its rate takes a link", () => {
+    const only = candidate({ status: "pending", pendingReason: "fx", reference: ref });
+    expect(outcome(sighting({ reference: ref }), [only])).toBe("link t");
+  });
+});
+
+describe("anything less asks", () => {
+  test.each([
+    ["no seconds", { toTheSecond: false }],
+    ["no seconds, days later", { toTheSecond: false, occurredAt: noon + 3 * day }],
+  ])("the same sender and fields with %s", (_, over) => {
+    const item = sighting({ sender: "bank.test", copy: "row", ...over });
+    expect(outcome(item, [candidate()])).toBe("duplicate t");
+  });
+
+  test("the same sender, reference and money, something else differing", () => {
+    const item = sighting({ sender: "bank.test", reference: ref });
+    const rows = [candidate({ reference: ref }, { reference: ref })];
+    expect(outcome(item, rows)).toBe("duplicate t");
+    expect(outcome({ ...item, occurredAt: noon + 3 * day + 1 }, rows)).toBe("new");
+    expect(outcome({ ...item, money: rupiah(101) }, rows)).toBe("new");
+  });
+
+  test("a reference that fits with other money: a tip, or a fee", () => {
+    const item = sighting({ reference: ref, money: rupiah(101), occurredAt: noon + 3 * day });
+    const rows = [candidate({ reference: ref })];
+    expect(outcome(item, rows)).toBe("duplicate t");
+    expect(outcome({ ...item, occurredAt: noon + 3 * day + 1 }, rows)).toBe("new");
+  });
+
+  test("a reference that fits two rows", () => {
+    const rows = [candidate({ id: "a", reference: ref }), candidate({ id: "b" }, { reference: ref })];
+    expect(outcome(sighting({ reference: ref }), rows)).toBe("duplicate a,b");
+  });
+
+  // Words no longer link: the names match and it still asks.
+  test.each(["REKAAN JAKARTA", "Lain"])("equal money within the hour, named %s", (counterparty) => {
+    const rows = [candidate({ counterparty })];
+    expect(outcome(sighting({ occurredAt: noon + hour }), rows)).toBe("duplicate t");
+    expect(outcome(sighting({ occurredAt: noon + hour + 1 }), rows)).toBe("new");
+  });
+
+  test("a printed figure meets a printed figure: the bank's price with its fee", () => {
+    const bank = sighting({
+      money: rupiah(1_025),
+      figures: [rupiah(1_000), rupiah(25)],
+      counterparty: "Lain",
+    });
+    expect(outcome(bank, [candidate({ money: rupiah(1_000) })])).toBe("duplicate t");
+    const shop = sighting({ money: rupiah(1_000) });
+    const rows = [candidate({ money: rupiah(1_025) }, { figures: [rupiah(1_000)] })];
+    expect(outcome(shop, rows)).toBe("duplicate t");
+    expect(outcome(shop, [candidate({ money: rupiah(1_025) })])).toBe("new");
+  });
+
+  test("two currencies with no figure in common ask when a word is shared", () => {
+    const item = sighting({ money: usd(5) });
+    expect(outcome(item, [candidate()])).toBe("duplicate t");
+    expect(outcome(item, [candidate({ counterparty: "Lain" })])).toBe("new");
+    expect(outcome({ ...item, occurredAt: noon + hour + 1 }, [candidate()])).toBe("new");
+    // One currency and two amounts are two payments, whatever the names.
+    expect(outcome(sighting({ money: rupiah(101) }), [candidate()])).toBe("new");
+  });
+});
+
+describe("who is a candidate", () => {
+  test.each([
+    ["the other direction", candidate({ direction: "in" })],
+    ["a deleted row", candidate({ deletedAt: 1 })],
+    ["a row that has a source from this sender", candidate({}, { sender: "merchant.test" })],
+  ])("%s is none", (_, only) => {
+    expect(outcome(sighting(), [only])).toBe("new");
+  });
+
+  test("a source with no sender never counts as the same sender", () => {
+    expect(outcome(sighting({ sender: null }), [candidate({}, { sender: null })])).toBe(
+      "duplicate t",
+    );
+  });
+});
+
+describe("equal money across currencies", () => {
+  const charged = sighting({ money: usd(5), statedIdr: minor(100), reference: ref });
+  const named = { reference: ref };
+
+  test("a foreign item that states the rupiah equals the rupiah row", () => {
+    expect(outcome(charged, [candidate(named)])).toBe("link t");
+  });
+
+  test("a rupiah item equals a foreign row whose source stated it", () => {
+    const rows = [candidate({ ...named, money: usd(5), idr: statement })];
+    expect(outcome(sighting({ reference: ref }), rows)).toBe("link t");
+  });
+
+  test.each(["frankfurter", "owner"] as const)("never against a rate by %s", (rateSource) => {
+    const rows = [candidate({ ...named, money: usd(5), idr: { ...statement, rateSource } })];
+    expect(outcome(sighting({ reference: ref }), rows)).toBe("duplicate t");
+  });
+});
+
+describe("distinctive words", () => {
+  test("drops legal forms, trades, cities, numbers, short words and the Owner's name", () => {
+    expect([...distinctiveWords("PT Toko Nara Rekaan 24 Jaya Jakarta KM5 ab", ["Nara Contoh"])]).toEqual(
+      ["rekaan"],
+    );
+  });
+
+  test("a shared trade word is not a shared name", () => {
+    const item = sighting({ counterparty: "Toko Rekaan", money: usd(5) });
+    expect(outcome(item, [candidate({ counterparty: "Toko Khayalan" })])).toBe("new");
+  });
+
+  test("the Owner's name is not distinctive", () => {
+    const item = sighting({ counterparty: "Nara Contoh", money: usd(5) });
+    const rows = [candidate({ counterparty: "Nara Contoh" })];
+    expect(outcome(item, rows)).toBe("duplicate t");
+    expect(outcome(item, rows, ["Nara Contoh"])).toBe("new");
+  });
+});
+
+describe("what a source says", () => {
+  test.each([
+    ["  INV-1  ", "INV-1"],
+    ["530000000001", "530000000001"],
+    ["", null],
+    [null, null],
+  ])("reference %j", (text, expected) => {
+    expect(referenceOf(text)).toBe(expected);
+  });
+
+  const from = (address: string): Source => ({
+    kind: "gmail",
+    mailbox: "kotak@contoh.test",
+    messageId: "m",
+    from: address,
+    subject: "s",
+    receivedAt: 0,
+  });
+
+  test("a sender is the listed domain that covers the address, or a forwarded subject", () => {
+    const senders = [
+      { kind: "domain" as const, domain: "bank.contoh.test" },
+      { kind: "forwarded" as const, subject: "s" },
+    ];
+    expect(senderOf(from("Bank <alerts@mail.bank.contoh.test>"), senders)).toBe("bank.contoh.test");
+    expect(senderOf(from("x@evilbank.contoh.test"), [])).toBe("evilbank.contoh.test");
+    expect(senderOf(from("Saya <Kotak@Contoh.test>"), senders)).toBe("forwarded:s");
+    expect(senderOf(from("saya@lain.contoh.test"), senders)).toBe("forwarded:s");
+    expect(senderOf({ kind: "csv", consentId: "c" }, senders)).toBeNull();
+  });
+});
+
+describe("a mail's figures and copy", () => {
+  const extracted = (over: Partial<ExtractedItem> = {}): ExtractedItem => ({
+    amountText: "IDR 100,000.00",
+    feeText: null,
+    totalText: null,
+    statedIdrText: null,
+    dateText: "2026-06-10",
+    timeText: "12:00:00",
+    direction: "out",
+    parties: [{ text: "Rekaan", role: "payee" }],
+    accountText: null,
+    referenceText: null,
+    bankTransfer: false,
+    suggestedCategoryId: null,
+    categorySure: false,
+    itemText: null,
+    note: null,
+    ...over,
+  });
+  const source = (id: string, address: string): SourceRecord["source"] => ({
+    kind: "gmail",
+    mailbox: "kotak@contoh.test",
+    messageId: id,
+    from: address,
+    subject: "s",
+    receivedAt: noon,
+  });
+  const sight = (item: ExtractedItem) => {
+    const resolved = resolveItem(item, { ownerNames: [], receivedAt: noon, zone: "WIB" });
+    if (isUnresolvable(resolved)) throw new Error("unresolvable");
+    return sightingOf(source("new", "x@merchant.test"), item, resolved, []);
+  };
+
+  test("figures are the amount, the total, the amount with its fee and the stated rupiah", () => {
+    const item = extracted({ amountText: "USD 10.00", feeText: "USD 1.00", statedIdrText: "Rp 9" });
+    expect(sight(item).figures.map((f) => `${f.currency} ${f.amount}`)).toEqual([
+      "USD 1000",
+      "USD 1100",
+      "IDR 900",
+    ]);
+  });
+
+  test("seconds and a date make a time to the second", () => {
+    expect(sight(extracted()).toTheSecond).toBe(true);
+    expect(sight(extracted({ timeText: "12:00" })).toTheSecond).toBe(false);
+    expect(sight(extracted({ dateText: null })).toTheSecond).toBe(false);
+  });
+
+  test("a copy differs with any copied field, and not with a label", () => {
+    const first = sight(extracted()).copy;
+    expect(sight(extracted({ bankTransfer: true, categorySure: true })).copy).toBe(first);
+    for (const over of [{ note: "x" }, { itemText: "x" }, { accountText: "x" }])
+      expect(sight(extracted(over)).copy).not.toBe(first);
+  });
+
+  test("a later source answers with the items that meet the row's money", () => {
+    const record = (id: string, items: ExtractedItem[]): [string, SourceRecord] => [
+      id,
+      {
+        id,
+        source: source(id, "x@shop.test"),
+        extraction: { model: "gemini@x", promptVersion: "t", extractedAt: 1, items },
+        createdAt: 0,
+      },
+    ];
+    const sources = new Map([
+      record("first", [extracted({ referenceText: "A" }), extracted({ referenceText: "B" })]),
+      record("later", [
+        extracted({ amountText: "IDR 5.00", referenceText: "C" }),
+        extracted({ referenceText: "D" }),
+      ]),
+    ]);
+    const held = row({
+      money: rupiah(10_000_000),
+      sourceId: "first",
+      itemIndex: 1,
+      alsoSourceIds: ["later"],
+    });
+    expect(candidateOf(held, sources, []).reports.map((report) => report.reference)).toEqual([
+      "B",
+      "D",
+    ]);
+  });
+});
+
+const context = { now: 9, zone: "WIB", lockedYears: [2025] } as const;
+const pending = row({
+  id: "p",
+  sourceId: "sp",
+  alsoSourceIds: ["sq"],
+  status: "pending",
+  pendingReason: "duplicate",
+  occurredAt: noon,
+  note: "from the receipt",
+});
+const onRecord = (over: Partial<Transaction> = {}) =>
+  row({ id: "r", sourceId: "sr", alsoSourceIds: ["sx"], occurredAt: noon, ...over });
+const gone = (id: string) => ({
+  op: "set",
+  entity: "transaction",
+  id,
+  set: { deletedAt: 9 },
+});
+
+describe("the Owner's answer", () => {
+  test("the same payment keeps the row on record on a tie and moves every source", () => {
+    const target = onRecord();
+    expect(answerDuplicate(pending, { sameAs: target }, context)).toEqual([
+      gone("p"),
+      {
+        op: "set",
+        entity: "transaction",
+        id: "r",
+        set: { alsoSourceIds: ["sx", "sp", "sq"], note: "from the receipt" },
+      },
+    ]);
+    expect(answerDuplicate(pending, { sameAs: pending }, context)).toEqual([]);
+  });
+
+  test("the same payment keeps the larger one, which has the fee, and posts it", () => {
+    const target = onRecord({ money: rupiah(99), note: "kept", categoryOverrideId: "c" });
+    expect(answerDuplicate(pending, { sameAs: target }, context)).toEqual([
+      gone("r"),
+      {
+        op: "set",
+        entity: "transaction",
+        id: "p",
+        set: {
+          alsoSourceIds: ["sq", "sr", "sx"],
+          categoryOverrideId: "c",
+          status: "posted",
+          pendingReason: null,
+        },
+      },
+    ]);
+  });
+
+  test("the Owner may keep the other one", () => {
+    const target = onRecord({ money: rupiah(99) });
+    expect(answerDuplicate(pending, { sameAs: target, keep: target }, context)[0]).toEqual(
+      gone("p"),
+    );
+  });
+
+  test("a locked row is not edited: only the pending row goes", () => {
+    const target = onRecord({ money: rupiah(1), occurredAt: Date.UTC(2025, 5, 1) });
+    expect(answerDuplicate(pending, { sameAs: target }, context)).toEqual([gone("p")]);
+  });
+
+  test("the same payment hands a foreign row the rupiah the bank took", () => {
+    const stated = { ...pending, money: usd(5), idr: statement };
+    const target = onRecord({ money: usd(5), status: "pending", pendingReason: "fx" });
+    expect(answerDuplicate(stated, { sameAs: target, keep: target }, context)[1]).toMatchObject({
+      set: { status: "posted", pendingReason: null, idr: { rateSource: "statement" } },
+    });
+    const other = onRecord({ money: usd(6), idr: null });
+    expect(answerDuplicate(stated, { sameAs: other, keep: other }, context)[1]).not.toHaveProperty(
+      "set.idr",
+    );
+  });
+
+  test("another payment posts it, or leaves it waiting for a rate", () => {
+    expect(answerDuplicate(pending, "another", context)).toMatchObject([
+      { set: { status: "posted", pendingReason: null } },
+    ]);
+    expect(answerDuplicate({ ...pending, money: usd(5) }, "another", context)).toMatchObject([
+      { set: { status: "pending", pendingReason: "fx" } },
+    ]);
+  });
+});
+
+describe("attach", () => {
+  const charged = { amount: minor(100), date: "2026-06-10" as LocalDate };
+  const add = { sourceIds: ["n"], note: "new", charged };
+
+  test("keeps a note that is there", () => {
+    expect(attach(row({ note: "old" }), add)).toMatchObject({ set: { alsoSourceIds: ["n"] } });
+    expect(attach(row({ note: "old" }), add)).not.toHaveProperty("set.note");
+  });
+
+  test.each(["statement", "owner"] as const)("leaves a rate by %s alone", (rateSource) => {
+    const foreign = row({ money: usd(5), idr: { ...statement, rateSource } });
+    expect(attach(foreign, add)).not.toHaveProperty("set.idr");
+  });
+
+  test("replaces a market rate, and a rupiah row takes none", () => {
+    const foreign = row({ money: usd(5), idr: { ...statement, rateSource: "frankfurter" } });
+    expect(attach(foreign, add)).toHaveProperty("set.idr.rateSource", "statement");
+    expect(attach(row(), add)).not.toHaveProperty("set.idr");
+  });
+});
