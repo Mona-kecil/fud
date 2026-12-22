@@ -32,6 +32,7 @@ const lineEnds = new Set([
 
 const tagStart = /<(\/?)([A-Za-z][^\s/<>]*)|<[!?/]/y;
 const wholeTag = /<\/?[A-Za-z][^<>]*>/;
+const tagOpening = /<(?:\/?[A-Za-z]|!--)/;
 
 const isSpace = (char: string | undefined) => char !== undefined && /\s/.test(char);
 
@@ -61,8 +62,8 @@ function tagEnd(html: string, from: number): number {
       continue;
     }
     at = html.indexOf(quote, value + 1);
-    // A quote that never closes, closes in the middle of a word, or holds a whole tag ran away.
-    if (at === -1 || !/[\s/>]/.test(html[at + 1] ?? "") || wholeTag.test(html.slice(value + 1, at)))
+    // A quote that never closes, closes in the middle of a word, or holds a tag's start ran away.
+    if (at === -1 || !/[\s/>]/.test(html[at + 1] ?? "") || tagOpening.test(html.slice(value + 1, at)))
       return plainEnd(html, from);
   }
   return -1;

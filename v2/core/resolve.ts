@@ -68,13 +68,13 @@ const fail = (reason: Unresolvable["reason"], text: string | null): Unresolvable
 
 /**
  * A total or a stated rupiah. With its marker it stands alone. A bare number could be any number
- * in the email, a call centre's included, so it must repeat a figure already read.
+ * in the email, a call centre's included, so it must repeat a figure already read in its currency.
  */
-function readFigure(text: string, amount: Money, sums: ReadonlyArray<number>): Money | null {
+function readFigure(text: string, currency: string, read: ReadonlyArray<number>): Money | null {
   const marked = parseMoney(text);
   if (marked) return marked.amount > 0 ? marked : null;
-  const bare = parseMoney(text, amount.currency);
-  return bare && bare.amount > 0 && sums.includes(bare.amount) ? bare : null;
+  const bare = parseMoney(text, currency);
+  return bare && bare.amount > 0 && read.includes(bare.amount) ? bare : null;
 }
 
 function resolveMoney(
@@ -88,7 +88,7 @@ function resolveMoney(
   if (fee?.currency === amount.currency) sums.push(amount.amount + fee.amount);
   let money = amount;
   if (item.totalText !== null) {
-    const total = readFigure(item.totalText, amount, sums);
+    const total = readFigure(item.totalText, amount.currency, sums);
     if (!total) return fail("total", item.totalText);
     money = total;
   } else if (item.feeText !== null) {
@@ -96,16 +96,18 @@ function resolveMoney(
     if (fee.currency !== amount.currency) return fail("feeCurrency", item.feeText);
     money = { amount: Minor.make(amount.amount + fee.amount), currency: amount.currency };
   }
-  // A bare fee is any number in the email until a printed total holds it.
-  if (fee && !marked && !(item.totalText !== null && money.amount === amount.amount + fee.amount))
-    return fail("fee", item.feeText);
+  // A bare fee is any number in the email until a printed total holds it. A marked total
+  // decides the sum alone.
+  const decided = item.totalText !== null && parseMoney(item.totalText) !== null;
+  const added = item.totalText !== null && fee && money.amount === amount.amount + fee.amount;
+  if (fee && !marked && !decided && !added) return fail("fee", item.feeText);
   let statedIdr: Minor | null = null;
   if (item.statedIdrText !== null) {
-    const stated = readFigure(
-      item.statedIdrText,
-      amount,
-      money.currency === "IDR" ? [...sums, money.amount] : sums,
-    );
+    const rupiah = [
+      ...(amount.currency === "IDR" ? sums : []),
+      ...(money.currency === "IDR" ? [money.amount] : []),
+    ];
+    const stated = readFigure(item.statedIdrText, "IDR", rupiah);
     if (!stated || stated.currency !== "IDR") return fail("statedIdr", item.statedIdrText);
     statedIdr = money.currency === "IDR" ? null : stated.amount;
   }

@@ -150,8 +150,9 @@ function findDay(text: string): Day | null {
     month >= 1 && month <= 12 && day >= 1 && day <= 31
       ? { year, month, day, start: match.index, end: match.index + match[0].length }
       : null;
-  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
-  if (iso) return found(iso, Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const yearFirst = /\b(\d{4})([-/.])(\d{1,2})\2(\d{1,2})\b/.exec(text);
+  if (yearFirst)
+    return found(yearFirst, Number(yearFirst[1]), Number(yearFirst[3]), Number(yearFirst[4]));
   for (const match of text.matchAll(
     /\b(\d{1,2})[ \-/.]+([A-Za-z]{3,9})\.?[ \-/.,]+(\d{4}|\d{2})\b/g,
   )) {
@@ -186,6 +187,32 @@ function readHour(hour: number, after: string): { hour: number; rest: string } {
   };
 }
 
+const clockTime = "\\d{1,2}[:.]\\d\\d(?:[:.]\\d\\d(?:[.,]\\d+)?)?";
+const half = "(?: ?[ap]\\.? ?m\\b\\.?)?";
+const timeRange = new RegExp(
+  `(?<![\\d:.])(${clockTime})(${half})( ?[-\\u2012-\\u2015] ?)(${clockTime})(${half})(?![\\d:])`,
+  "i",
+);
+// `13:30 -07:00` and `13:30:00-07:00` name an offset, not a range.
+const withSeconds = /[:.]\d\d[:.]\d\d/;
+const negativeOffset = /^(?:0\d|1[0-4]):(?:00|30|45)$/;
+
+/** The text with a range of times cut to its first, which takes the AM or PM of the last. */
+function firstOfRange(text: string): string {
+  return text.replace(
+    timeRange,
+    (whole, start: string, startHalf: string, dash: string, end: string, endHalf: string) => {
+      const attached = dash === " -" || (dash === "-" && withSeconds.test(start));
+      if (attached && negativeOffset.test(end) && !endHalf) return whole;
+      if (startHalf || !endHalf) return start + startHalf;
+      // `11:00-1:00 PM` starts in the morning.
+      const later = parseInt(start, 10) % 12 > parseInt(end, 10) % 12;
+      const other = (letter: string) => (letter.toLowerCase() === "p" ? "a" : "p");
+      return start + (later ? endHalf.replace(/[ap]/i, other) : endHalf);
+    },
+  );
+}
+
 function takeClock(text: string): { clock: Clock | null; rest: string } {
   // The dates are gone, so what is left was copied as a time: `14.30 WIB`, `7 PM`.
   const colon = /(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?/.exec(text);
@@ -202,12 +229,15 @@ function takeClock(text: string): { clock: Clock | null; rest: string } {
   };
 }
 
+/** No zone on earth is further than this from UTC. */
+const widestOffset = 14 * 60;
+
 function writtenOffset(rest: string): number | null {
   const numeric = /(?:^|[^\d])([+-])(\d{1,2})(?::?(\d{2}))?(?!\d)/.exec(rest);
-  if (numeric)
-    return (numeric[1] === "-" ? -1 : 1) * (Number(numeric[2]) * 60 + Number(numeric[3] ?? 0));
-  const word = /\b(WITA|WIB|WIT|UTC|GMT|Z)\b/.exec(rest)?.[1];
-  return word === undefined ? null : writtenZones[word]!;
+  const minutes = numeric ? Number(numeric[2]) * 60 + Number(numeric[3] ?? 0) : null;
+  if (minutes !== null && minutes <= widestOffset) return numeric![1] === "-" ? -minutes : minutes;
+  const word = /\b(WITA|WIB|WIT|UTC|GMT|Z)\b/i.exec(rest)?.[1];
+  return word === undefined ? null : writtenZones[word.toUpperCase()]!;
 }
 
 type Written = { date: LocalDate; clock: Clock | null; offset: number | null };
@@ -216,9 +246,9 @@ function readWritten(
   dateText: string | null | undefined,
   timeText: string | null | undefined,
 ): Written | null {
-  const joined = [dateText, timeText].filter(Boolean).join(" ");
+  const joined = firstOfRange([dateText, timeText].filter(Boolean).join(" "));
   const iso =
-    /(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?/.exec(
+    /(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:[.,]\d+)?\s*(Z|[+-]\d{2}:?\d{2})?/.exec(
       joined,
     );
   if (iso) {
@@ -257,7 +287,7 @@ export function parseWrittenDateTime(
   const { zone, receivedAt } = options;
   let written = readWritten(dateText, timeText);
   if (!written) {
-    const joined = [dateText, timeText].filter(Boolean).join(" ");
+    const joined = firstOfRange([dateText, timeText].filter(Boolean).join(" "));
     const days = relativeOffset(joined);
     if (days === null || receivedAt === null) return null;
     const { clock, rest } = takeClock(joined);
