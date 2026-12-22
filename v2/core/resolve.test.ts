@@ -199,10 +199,19 @@ describe("amounts", () => {
     expect(unresolvable(amounts(over))).toMatchObject({ reason, text });
   });
 
-  test("a bare fee takes the amount's currency", () => {
-    expect(amounts({ amountText: "IDR 33,000.00", feeText: "2,500.00" })).toMatchObject({
-      money: { amount: 3_550_000 },
-    });
+  test("a bare fee counts when amount plus fee is a total the item prints", () => {
+    expect(
+      amounts({ amountText: "IDR 33,000.00", feeText: "2,500.00", totalText: "Rp 35.500" }),
+    ).toMatchObject({ money: { amount: 3_550_000 } });
+    expect(
+      amounts({ amountText: "IDR 33,000.00", feeText: "2,500.00", totalText: "35,500.00" }),
+    ).toMatchObject({ money: { amount: 3_550_000 } });
+  });
+
+  test.each([null, "Rp 33.000", "33,000.00"])("a bare fee nothing checks, with total %s", (totalText) => {
+    expect(
+      unresolvable(amounts({ amountText: "IDR 33,000.00", feeText: "1500888", totalText })),
+    ).toMatchObject({ reason: "fee", text: "1500888" });
   });
 
   test.each([
@@ -227,6 +236,11 @@ describe("amounts", () => {
       reason: "statedIdr",
       text,
     });
+  });
+
+  test("a stated rupiah may repeat the total of a rupiah item", () => {
+    const item = { totalText: "Rp 35.000", statedIdrText: "35.000" };
+    expect(amounts(item)).toMatchObject({ money: { amount: 3_500_000 }, statedIdr: null });
   });
 
   test("a bare stated rupiah counts when it repeats a rupiah amount", () => {

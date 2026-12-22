@@ -32,6 +32,16 @@ describe("parseMoney", () => {
     ["Rp 50.000.", 5_000_000, "IDR"],
     ["50.000 IDR", 5_000_000, "IDR"],
     ["Rp 0", 0, "IDR"],
+    ["(Rp 50.000)", 5_000_000, "IDR"],
+    ["Total:Rp 50.000", 5_000_000, "IDR"],
+    ["Total-Rp 50.000", 5_000_000, "IDR"],
+    ["Debit/Rp 50.000", 5_000_000, "IDR"],
+    ["50.000 IDR/bulan", 5_000_000, "IDR"],
+    ["Pulsa 50 ribu IDR 51,500.00", 5_150_000, "IDR"],
+    ["5 IDR 50,000.00", 5_000_000, "IDR"],
+    ["IDR 50000 202509", 5_000_000, "IDR"],
+    ["Rp 80950 - 10000", 8_095_000, "IDR"],
+    ["Cicilan Rp 100000 / 200000", 10_000_000, "IDR"],
   ])("%s", (text, amount, currency) => {
     expect(parseMoney(text)).toEqual({ amount, currency });
   });
@@ -66,10 +76,29 @@ describe("parseMoney", () => {
     },
   );
 
+  test.each([
+    "50000 IDR 2 item",
+    "Order 5 IDR 50000",
+    "Token PLN 20 Rp 20.000",
+    "USD 5.00 Rp 80.000",
+    "Rp 50.000 Rp 5.000",
+    "Rp 25 ribu + Rp 2.000",
+    "USD 5 juta",
+    "Total Rp 25rb",
+    "satu",
+    "Ambil satu",
+    "dua puluh lima",
+  ])("two readings, or a word that may not be money, are no amount: %s", (text) => {
+    expect(parseMoney(text)).toBeNull();
+    expect(parseMoney(text, "IDR")).toBeNull();
+  });
+
   test("masked digits are no figure", () => {
     expect(parseMoney("******7890", "IDR")).toBeNull();
     expect(parseMoney("IDR ******0000")).toBeNull();
     expect(parseMoney("**** **** **** 1111", "IDR")).toBeNull();
+    expect(parseMoney("••••7890", "IDR")).toBeNull();
+    expect(parseMoney("IDR ••••0000")).toBeNull();
   });
 
   test("a figure without a marker takes the fallback currency", () => {

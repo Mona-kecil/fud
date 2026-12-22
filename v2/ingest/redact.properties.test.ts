@@ -1,23 +1,20 @@
-import { gen, property, type Gen } from "@anomaly/tear/pbt";
+import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/vitest";
+import { Effect } from "effect";
 import { expect } from "vitest";
-import { redact, redactSender } from "./redact.ts";
+import { blank, category } from "../core/fixtures.ts";
+import { ground } from "../core/ground.ts";
+import type { ExtractedItem } from "../core/model.ts";
+import { resolveItem } from "../core/resolve.ts";
+import { Ai, type ExtractInput } from "../core/services.ts";
+import { extract, type Email } from "./extract.ts";
+import { geminiAi } from "./gemini.ts";
+import { hide } from "./redact.ts";
 
 const digits = (min: number, max: number) =>
   gen.stringOf(gen.constantFrom(..."0123456789"), { minLength: min, maxLength: max });
 
-/** One number written with one separator throughout, in groups of one to six. */
-const grouped = (value: string, sizes: ReadonlyArray<number>, separator: string) => {
-  const groups: string[] = [];
-  for (let at = 0, turn = 0; at < value.length; turn++) {
-    const size = sizes[turn % sizes.length]!;
-    groups.push(value.slice(at, at + size));
-    at += size;
-  }
-  return groups.join(separator);
-};
-
-const separators = gen.constantFrom(
+const joiners = gen.constantFrom(
   "",
   " ",
   "  ",
@@ -26,330 +23,209 @@ const separators = gen.constantFrom(
   "\u00a0",
   "/",
   "_",
+  ".",
+  ",",
+  ") ",
+  " (",
   "\u2013",
   "\u2212",
-);
-const sizes = gen.array(gen.int({ min: 1, max: 6 }), { minLength: 1, maxLength: 4 });
-
-type Sensitive = { kind: string; text: string };
-const named = (kind: string, text: Gen<string>): Gen<Sensitive> =>
-  text.map((value) => ({ kind, text: value }));
-
-const account = named(
-  "account",
-  gen
-    .tuple(digits(10, 19), sizes, separators)
-    .map(([value, size, separator]) => grouped(value, size, separator)),
+  "·",
+  "  -  ",
+  "\u200b",
 );
 
-const card = named(
-  "card",
-  gen
-    .tuple(
-      digits(16, 16),
-      gen.constantFrom([4, 4, 4, 4], [4, 6, 5, 1]),
-      gen.constantFrom(" ", "-"),
-    )
-    .map(([value, size, separator]) => grouped(value, size, separator)),
-);
-
-const nik = named(
-  "nik",
-  gen
-    .tuple(gen.constantFrom("", "NIK ", "NIK: ", "No. KTP: ", "nik "), digits(16, 16), separators)
-    .map(([label, value, separator]) => label + grouped(value, [4], separator)),
-);
-
-const mobile = gen
+/** A number in groups of one to six, each pair of groups parted its own way. */
+const grouped = gen
   .tuple(
-    gen.constantFrom("+62", "62", "0"),
-    digits(2, 2),
-    digits(3, 4),
-    digits(3, 4),
-    gen.constantFrom("", " ", "-", "."),
+    digits(10, 19),
+    gen.array(gen.int({ min: 1, max: 6 }), { minLength: 1, maxLength: 4 }),
+    gen.array(joiners, { minLength: 1, maxLength: 4 }),
   )
-  .map(([prefix, operator, first, second, separator]) =>
-    [`${prefix}${separator === "." ? "." : ""}8${operator}`, first, second].join(separator),
-  );
-
-const landline = gen
-  .tuple(
-    gen.constantFrom("(021) ", "(0361) ", "021-", "+62 21 ", "+62 (21) "),
-    digits(3, 4),
-    digits(4, 4),
-    gen.constantFrom(" ", "-"),
-  )
-  .map(([area, first, second, separator]) => area + first + separator + second);
-
-const phone = named("phone", gen.oneOf(mobile, landline));
-
-const letters = (min: number, max: number) =>
-  gen.stringOf(gen.constantFrom(..."abcdefghijklmnopqrstuvwxyz"), {
-    minLength: min,
-    maxLength: max,
+  .map(([value, sizes, between]) => {
+    let out = "";
+    for (let at = 0, turn = 0; at < value.length; turn++) {
+      const size = sizes[turn % sizes.length]!;
+      out += (turn ? between[turn % between.length]! : "") + value.slice(at, at + size);
+      at += size;
+    }
+    return out;
   });
 
-const email = named(
-  "email",
-  gen
-    .tuple(
-      letters(3, 8),
-      gen.constantFrom("", ".", "_", "+", "-", "%"),
-      digits(0, 4),
-      letters(2, 6),
-      gen.constantFrom("com", "co.id", "test"),
-    )
-    .map(([first, mark, number, host, end]) => `zq${first}${mark}${number}@${host}.${end}`),
-);
-
-const dotted = named(
-  "account",
-  digits(12, 19).map((value) => grouped(value, [4], ".")),
-);
-
-/** Two numbers in a list with no space, as `0812…,0813…` and a card before its expiry. */
-const listed = named(
-  "list",
-  gen.oneOf(
-    gen.tuple(mobile, mobile).map(([one, two]) => `${one},${two}`),
-    gen.tuple(digits(16, 16), digits(4, 4)).map(([card, tail]) => `${grouped(card, [4], " ")},${tail}`),
-  ),
-);
-
-/** A bank or wallet name glued to the number. */
-const prefixed = named(
-  "prefixed",
-  gen
-    .tuple(
-      gen.constantFrom("BCA", "GOPAY", "OVO", "Rek"),
-      gen.constantFrom("-", "_", "/"),
-      gen.oneOf(digits(10, 19), mobile),
-    )
-    .map(([name, joiner, value]) => name + joiner + value),
-);
-
-const quotedEmail = named(
-  "email",
-  gen
-    .tuple(letters(3, 8), gen.constantFrom(".", " ", "+"), letters(2, 6))
-    .map(([first, mark, last]) => `"zq${first}${mark}${last}"@contoh.test`),
-);
-
-/** A label on the line above its number. */
-const nikBelow = named(
-  "nik",
-  gen
-    .tuple(gen.constantFrom("NIK\n", "NIK :\n", "No. KTP |\n| "), digits(16, 16))
-    .map(([label, value]) => label + value),
-);
-
-/** The one long bare run a code may shield: an account ending in six zeros leaks by the rule. */
-const round = (text: string) => /^(?!628)[1-9]\d*0{6}$/.test(text);
-
-/** `62.812.345.678` is a phone and 62 billion rupiah alike. Beside a marker it reads as money. */
-const alsoMoney = (text: string) => /(?:^|,)62(?:\.\d{3})+(?:,|$)/.test(text);
+const mobile = gen
+  .tuple(gen.constantFrom("+62", "62", "0"), digits(2, 2), digits(3, 4), digits(3, 4), joiners)
+  .map(([prefix, operator, one, two, by]) => [`${prefix}8${operator}`, one, two].join(by));
 
 const sensitive = gen.oneOf(
-  account,
-  dotted,
-  card,
-  nik,
-  nikBelow,
-  phone,
-  listed,
-  prefixed,
-  email,
-  quotedEmail,
+  grouped,
+  mobile,
+  gen.tuple(mobile, gen.constantFrom(",", "/"), mobile).map((parts) => parts.join("")),
+  gen.tuple(digits(16, 16), gen.constantFrom(",", " "), digits(3, 4)).map((parts) => parts.join("")),
 );
 
 const before = gen.constantFrom(
   "",
   "Rekening ",
   "No.Rek:",
-  "Rek.",
-  "ke ",
-  "(",
-  "| ",
-  "VA : ",
-  "Tujuan\n",
   "Tabungan IDR ",
   "IDPEL PLN | ",
   "Try ",
-  "Currency | IDR | ",
-  "Rp \u2212 ",
-  "Saldo IDR: ",
-  "TRY.",
+  "BCA-",
+  "KARTU-",
+  "BCA-VA-",
+  "GOPAY",
+  "Rp ",
+  "(",
+  "NIK\n",
+  "Tujuan\n",
 );
 const after = gen.constantFrom("", " an. BUDI", ")", ".", ",", " | ", "\nTerima kasih", " berhasil");
 
-propTest(
-  "redact: no account, card, NIK, phone or email survives beyond its last four digits",
-  { maxRuns: 1000 },
-  property(sensitive, before, after, (item, head, tail, cx) => {
-    // `Rp` marks money only, so it keeps any figure. See the rule in redact.ts.
-    cx.assume(!(head.startsWith("Rp") && /^[1-9]\d*$/.test(item.text)));
-    cx.assume(!(/(?:IDR|PLN|TRY)\W*$/i.test(head) && round(item.text)));
-    cx.assume(!(/(?:Rp|IDR|PLN|TRY)\W*$/i.test(head) && alsoMoney(item.text)));
-    // `1000 0812 3456 7890` after a marker is an amount and then a phone, or one account.
-    cx.assume(!(/(?:Rp|IDR|PLN|TRY)\W*$/i.test(head) && /^\d{1,6}[ -]+(?:08|628)/.test(item.text)));
-    cx.collect(item.kind);
-    const out = redact(head + item.text + tail);
-    if (item.kind === "email") {
-      expect(out, item.text).not.toContain(item.text.split("@")[0]);
-      return;
-    }
-    // The context holds no digits, so every digit left came from the number.
-    const left = out.replace(/\D/g, "");
-    if (item.kind === "list") {
-      // At most the last four of each of the two numbers.
-      expect(left.length, `${item.text} → ${out}`).toBeLessThanOrEqual(8);
-      return;
-    }
-    expect(left.length, `${item.text} → ${out}`).toBeLessThanOrEqual(4);
-    expect(item.text.replace(/\D/g, "").endsWith(left), `${item.text} → ${out}`).toBe(true);
-  })
-    .cover("account", 8)
-    .cover("card", 5)
-    .cover("nik", 5)
-    .cover("phone", 5)
-    .cover("list", 5)
-    .cover("prefixed", 5)
-    .cover("email", 8),
-);
+/*
+ * Shapes that are money or a date to any reader, so they stay by design: thousands with two
+ * decimals, a full date, and thousands after a currency marker.
+ */
+const plainly = (head: string, number: string) =>
+  /\d{1,3}(?:\.\d{3})+,\d\d(?!\d)|\d{1,3}(?:,\d{3})+\.\d\d(?!\d)/.test(number) ||
+  /(?<!\d)(?:(?:19|20)\d\d([-/.])\d\d?\1\d\d?|\d\d?([-/.])\d\d?\2(?:19|20)\d\d)(?!\d)/.test(number) ||
+  (/(?:Rp|IDR) $/.test(head) && /^\d{1,3}(?:[.,]\d{3}){1,3}(?!\d)/.test(number));
 
-const grouping = gen
-  .tuple(
-    gen.oneOf(
-      gen.int({ min: 0, max: 999_999_999 }),
-      gen.int({ min: 1000, max: 999_999 }).map((millions) => millions * 1_000_000),
-    ),
-    gen.constantFrom([".", ","] as const, [",", "."] as const, ["", "."] as const),
-    gen.option(gen.int({ min: 0, max: 99 })),
-  )
-  .map(([whole, [thousands, point], cents]) => {
-    const body = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, thousands);
-    return cents === null ? body : `${body}${point}${String(cents).padStart(2, "0")}`;
-  });
-
-const amount = gen
-  .tuple(
-    gen.constantFrom(
-      "Rp",
-      "Rp ",
-      "Rp.",
-      "Rp. ",
-      "rp",
-      "IDR ",
-      "IDR",
-      "USD ",
-      "SGD ",
-      "KRW ",
-      "Total: Rp ",
-      "IDR: ",
-      "Rp | ",
-      "Rp \u2212",
-      "IDR -",
-    ),
-    grouping,
-  )
-  .map(([marker, figure]) => marker + figure);
-
-const suffixed = gen
-  .tuple(grouping, gen.constantFrom(" IDR", "IDR", " USD"))
-  .map(([figure, marker]) => figure + marker);
-
-const date = gen
-  .tuple(
-    gen.int({ min: 1, max: 28 }),
-    gen.int({ min: 1, max: 12 }),
-    gen.int({ min: 2000, max: 2099 }),
-    gen.int({ min: 0, max: 11 }),
-  )
-  .map(([day, month, year, style]) => {
-    const two = (value: number) => String(value).padStart(2, "0");
-    const short = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"][
-      month - 1
-    ]!;
-    const long = [
-      "January",
-      "February",
-      "March",
-      "April",
-      "May",
-      "June",
-      "July",
-      "August",
-      "September",
-      "October",
-      "November",
-      "December",
-    ][month - 1]!;
-    return [
-      `${two(day)} ${short} ${year}`,
-      `${day} ${long} ${year}`,
-      `${two(day)}-${short}-${year}`,
-      `${two(day)}/${two(month)}/${year}`,
-      `${two(day)}-${two(month)}-${year}`,
-      `${two(day)}.${two(month)}.${year}`,
-      `${year}-${two(month)}-${two(day)}`,
-      `${long} ${day}, ${year}`,
-      `${two(day)} ${short} ${two(year % 100)}`,
-      `${two(day)} ${short} ${year} ${two(month)}:${two(day)}:${two(year % 60)}`,
-      `${two(month)}-${two(day)}-${year} - ${two(month)}-${two(day)}-${year}`,
-      `${two(month)}/${year} - ${two(month)}/${year}`,
-    ][style]!;
-  });
-
-const code = gen
-  .tuple(
-    gen.constantFrom("A-", "INV/2026/10/", "INV/20251003/MPL/", "FT"),
-    digits(1, 8),
-    gen.constantFrom("X", "ABC", "K9"),
-  )
-  .map(([head, middle, tail]) => head + middle + tail);
-
-const kept = gen.oneOf(
-  named("amount", amount),
-  named("amount", suffixed),
-  named("date", date),
-  named("code", code),
-);
-
-propTest(
-  "redact: beside each other, amounts and dates survive and sensitive numbers do not",
-  { maxRuns: 1000 },
-  property(
-    gen.array(gen.oneOf(kept, sensitive), { minLength: 1, maxLength: 5 }),
-    gen.constantFrom(" ", "  ", "\n", " | ", " - ", ", "),
-    (items, glue, cx) => {
-      // A bare figure beside a spaced number reads as more of that number, to anyone.
-      const bare = (item?: Sensitive) =>
-        item?.kind === "amount" && /^\D*\d+(?: ?[A-Z]{3})?$/.test(item.text);
-      const digits = (item?: Sensitive) => item !== undefined && !["amount", "date", "code"].includes(item.kind);
-      cx.assume(
-        items.every(
-          (item) => item.kind === "amount" || (!round(item.text) && !alsoMoney(item.text)),
-        ),
+/** The request body `extract` sends for this email. */
+async function request(email: Email): Promise<string> {
+  let body = "";
+  const ai = geminiAi({
+    apiKey: "key",
+    fetch: async (_url, init) => {
+      body = init.body as string;
+      return new Response(
+        JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"items":[]}' }] } }] }),
       );
-      // And `62.800.000.000 IDR` is a sum and a dotted phone alike.
-      cx.assume(!items.some((item) => /^62\.8.*[A-Z]$/.test(item.text)));
-      // A bare sum starting 628 is masked on purpose. It is a phone number far more often.
-      cx.assume(!items.some((item) => /(?<![\d.,])628\d{6,}(?![.,]?\d)/.test(item.text)));
-      cx.assume(
-        !/^(?: +| - )$/.test(glue) ||
-          items.every((item, at) => !bare(item) || (!digits(items[at - 1]) && !digits(items[at + 1]))),
-      );
-      const out = redact(items.map((item) => item.text).join(glue));
-      for (const [at, item] of items.entries()) {
-        const amountOrDate = ["amount", "date", "code"].includes(item.kind);
-        if (amountOrDate) expect(out, `${item.text} in ${out}`).toContain(item.text);
-        else expect(out, `${item.text} in ${out}`).not.toContain(item.text);
-        const next = items[at + 1];
-        if (amountOrDate && next && !["amount", "date", "code"].includes(next.kind))
-          cx.collect("kept beside sensitive");
-      }
     },
-  ).cover("kept beside sensitive", 20),
+  });
+  await Effect.runPromise(
+    extract(email, [category("food", "spending")]).pipe(Effect.provideService(Ai, ai)),
+  );
+  return body;
+}
+
+propTest(
+  "redact: no ten digits of a sensitive number, nor any four in a row, reach the request",
+  { maxRuns: 800 },
+  property(sensitive, before, after, gen.constantFrom("text", "subject", "from"), async (number, head, tail, where, cx) => {
+    cx.assume(!plainly(head, number));
+    cx.collect(where);
+    const email = (value: string): Email => ({
+      from: where === "from" ? `Bank ${value} <kabar@bank.example>` : "Bank <kabar@bank.example>",
+      subject: where === "subject" ? value : "Notifikasi",
+      receivedAt: 0,
+      text: where === "text" ? `${value}\nIDR 33,000.00` : "IDR 33,000.00",
+    });
+    const sent = await request(email(head + number + tail));
+    const without = await request(email(`${head}X${tail}`));
+    const secret = number.replace(/\D/g, "");
+    const run = sent.replace(/(?<=\d)[^\p{L}\p{N}|]{1,3}(?=\d)/gu, "");
+    for (let at = 0; at + 10 <= secret.length; at++) {
+      const ten = secret.slice(at, at + 10);
+      if (!without.includes(ten)) expect(run, `${head}${number} → ${sent}`).not.toContain(ten);
+    }
+    for (let at = 0; at + 4 <= secret.length; at++) {
+      const four = secret.slice(at, at + 4);
+      if (!without.includes(four)) expect(sent, `${head}${number} → ${four}`).not.toContain(four);
+    }
+  })
+    .cover("text", 10)
+    .cover("subject", 10)
+    .cover("from", 10),
+);
+
+const thousands = (value: string, mark: string) => value.replace(/\B(?=(\d{3})+(?!\d))/g, mark);
+const billions = gen.int({ min: 1_000_000_000, max: 99_999_999_999 }).map(String);
+
+const hiddenAmount = gen.oneOf(
+  gen.tuple(gen.constantFrom("IDR ", "IDR", "Rp", "Rp "), billions).map((parts) => parts.join("")),
+  gen.tuple(billions, gen.constantFrom(".", ",")).map(([value, mark]) => `IDR ${thousands(value, mark)}`),
+  gen.tuple(gen.int({ min: 1, max: 99_999 }), digits(6, 6)).map(([value, period]) => `IDR ${value} 2025${period}`),
+);
+const reference = gen.oneOf(
+  digits(10, 20),
+  gen.tuple(gen.constantFrom("ORDER-", "INV-", "FT", "TRX/"), digits(10, 18)).map((parts) => parts.join("")),
+  gen.tuple(digits(4, 6), digits(4, 6), digits(4, 6)).map((parts) => parts.join("-")),
+);
+const written = gen.constantFrom(
+  ["03 Sep 2025", "14:30"],
+  ["2025-09-03", "08:09:10"],
+  ["03/09/2025", "1:30 PM"],
+  ["3 September 2025", "14.30 WIB"],
+);
+
+/** A model that copies the four values from the text it is given, tags and all. */
+const copying = (seen: (input: ExtractInput) => ExtractedItem[]) => ({
+  extract: (input: ExtractInput) =>
+    Effect.succeed({
+      model: "gemini@fake" as const,
+      promptVersion: "p",
+      extractedAt: 0,
+      items: seen(input),
+    }),
+});
+const cell = (text: string, label: string) => new RegExp(`^${label} \\| (.*)$`, "m").exec(text)![1]!;
+
+const run = (email: Email, items: (input: ExtractInput) => ExtractedItem[]) =>
+  Effect.runPromise(extract(email, []).pipe(Effect.provideService(Ai, copying(items))));
+
+propTest(
+  "redact: a hidden amount, date or reference comes back exact, and resolves as if never hidden",
+  { maxRuns: 500 },
+  property(hiddenAmount, reference, written, digits(10, 16), async (amount, ref, [date, time], account, cx) => {
+    const body = [
+      `Jumlah | ${amount}`,
+      `Tanggal | ${date}`,
+      `Waktu | ${time}`,
+      `Referensi | ${ref}`,
+      `Rekening | ${account}`,
+    ].join("\n");
+    const { extraction, redacted } = await run(
+      { from: "Bank <a@bank.example>", subject: "Bukti", receivedAt: 0, text: body },
+      (input) => {
+        cx.collect(input.text.includes("Jumlah | ") && /\[#/.test(cell(input.text, "Jumlah")) ? "amount hidden" : "shown");
+        return [
+          {
+            ...blank,
+            amountText: cell(input.text, "Jumlah"),
+            dateText: cell(input.text, "Tanggal"),
+            timeText: cell(input.text, "Waktu"),
+            referenceText: cell(input.text, "Referensi"),
+            accountText: cell(input.text, "Rekening"),
+            parties: [{ text: "Bank", role: "bank" }],
+          },
+        ];
+      },
+    );
+    const read = extraction.items[0]!;
+    expect(read, body).toMatchObject({ amountText: amount, dateText: date, timeText: time, referenceText: ref });
+    // An account that repeats the reference's digits shares its tag, and so comes back whole.
+    const same = ref.replace(/\D/g, "") === account;
+    if (!same) expect(read.accountText).toBe(`••••${account.slice(-4)}`);
+    const context = { ownerNames: [], receivedAt: 0, zone: "WIB" as const };
+    const never = { ...blank, amountText: amount, dateText: date, timeText: time, referenceText: ref, parties: read.parties };
+    expect(resolveItem({ ...read, accountText: null }, context), body).toEqual(resolveItem(never, context));
+    expect(ground(read, "Bank", redacted), body).toEqual({ failed: [], passed: true });
+  }).cover("amount hidden", 50),
+);
+
+propTest(
+  "redact: a tag the model makes up fails grounding",
+  property(
+    gen.constantFrom("amountText", "dateText", "referenceText", "accountText"),
+    gen.int({ min: 2, max: 999 }),
+    gen.constantFrom("#", "@"),
+    async (field, number, kind) => {
+      const { extraction, redacted } = await run(
+        { from: "Bank", subject: "Bukti", receivedAt: 0, text: "IDR 5.000 ke 1234567890 [#7] [@3]" },
+        () => [{ ...blank, amountText: "IDR 5.000", [field]: `IDR [${kind}${number}]` }],
+      );
+      expect(ground(extraction.items[0]!, null, redacted).failed).toEqual([field]);
+    },
+  ),
 );
 
 const soup = gen
@@ -371,25 +247,19 @@ const soup = gen
         "_",
         "\n",
         "|",
-        "*",
+        "•",
+        "[#",
+        "]",
+        "[@1]",
         "Rp",
         "IDR ",
-        "NIK ",
         "Sep ",
-        "Mar ",
         "a",
         "xyz",
         ".com",
-        "62",
         "08",
         "2025",
-        "[phone]",
-        "000000",
-        "081234567890",
-        "BCA-",
         '"',
-        "\u2212",
-        "IDR",
       ),
     ),
     { maxLength: 14 },
@@ -397,13 +267,14 @@ const soup = gen
   .map((parts) => parts.join(""));
 
 propTest(
-  "redact: redacting twice changes nothing",
-  { maxRuns: 2000 },
-  property(soup, (text, cx) => {
-    const once = redact(text);
-    cx.collect(once === text ? "unchanged" : "masked");
-    expect(redact(once), text).toBe(once);
-    const sender = redactSender(text);
-    expect(redactSender(sender), text).toBe(sender);
-  }).cover("masked", 30),
+  "redact: citing every tag gives the text back, whatever it holds",
+  { maxRuns: 3000 },
+  property(soup, soup, (subject, text, cx) => {
+    const hidden = hide({ from: "", subject, text });
+    cx.collect(/\[[#@]\d/.test(hidden.text + hidden.subject) ? "hidden" : "plain");
+    const { redacted } = hidden.reveal([{ ...blank, referenceText: `${hidden.subject}\n${hidden.text}` }]);
+    const written = (value: string) => value.replace(/\[(?=[#@]\d)/g, "(");
+    expect(redacted.subject, subject).toBe(written(subject));
+    expect(redacted.text, text).toBe(written(text));
+  }).cover("hidden", 20),
 );

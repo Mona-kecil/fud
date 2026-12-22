@@ -101,7 +101,10 @@ propTest(
     (whole, count, label, mark, after) => {
       const figure = `${mark}${grouped(whole, ".")}`;
       const text = after ? `${figure} ${label} ${count}` : `${label} ${count} ${figure}`;
-      expect(parseMoney(text), text).toEqual({ amount: whole * 100, currency: "IDR" });
+      const parsed = parseMoney(text);
+      // With no grouping, a count between words and a spaced `Rp` could be either figure.
+      if (parsed === null && whole < 1000) return;
+      expect(parsed, text).toEqual({ amount: whole * 100, currency: "IDR" });
     },
   ),
 );

@@ -368,9 +368,27 @@ describe("12-hour times", () => {
     ["12:30 AM", "00:30"],
     ["12:00 a.m.", "00:00"],
     ["11:59 PM", "23:59"],
+    ["1:30:00.500 PM", "13:30"],
+    ["1:30:00,500 PM", "13:30"],
+    ["13:30:00.500", "13:30"],
+    ["14.30 WIB", "14:30"],
+    ["Pukul 14.30", "14:30"],
+    ["7 PM", "19:00"],
+    ["12 a.m.", "00:00"],
     ["1:30 AM", "01:30"],
   ])("%s is %s", (written, clock) => {
     expect(parse(written)).toBe(at(`2026-10-02T${clock}:00+07:00`));
+  });
+
+  test.each([
+    ["03/09/2025,14.30", null],
+    ["03/09/2025-14:30", null],
+    ["2026-10-02", "14.30."],
+  ])("a time may hang on its date: %s %s", (dateText, timeText) => {
+    const day = dateText.startsWith("03") ? "2025-09-03" : "2026-10-02";
+    expect(parseWrittenDateTime(dateText, timeText, { zone: "WIB", receivedAt: null })).toBe(
+      at(`${day}T14:30:00+07:00`),
+    );
   });
 
   test("the marker reads before a zone, and after an ISO date", () => {

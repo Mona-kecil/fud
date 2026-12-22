@@ -228,6 +228,9 @@ describe("what failed", () => {
 
   test.each([
     [JSON.stringify({ promptFeedback: { blockReason: "SAFETY" } }), "refused"],
+    [JSON.stringify({ promptFeedback: { blockReason: "BLOCKLIST" } }), "refused"],
+    [JSON.stringify({ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } }), "refused"],
+    [JSON.stringify({ promptFeedback: { blockReason: "IMAGE_SAFETY" } }), "refused"],
     [envelope("", "SAFETY"), "refused"],
     [envelope("", "RECITATION"), "refused"],
     [envelope("", "LANGUAGE"), "refused"],
@@ -248,6 +251,9 @@ describe("what failed", () => {
     JSON.stringify({ candidates: [{ finishReason: "STOP" }] }),
     JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [] } }] }),
     envelope("  "),
+    JSON.stringify({ promptFeedback: { blockReason: "OTHER" } }),
+    JSON.stringify({ promptFeedback: { blockReason: "BLOCK_REASON_UNSPECIFIED" } }),
+    JSON.stringify({ promptFeedback: { blockReason: "A_REASON_FROM_NEXT_YEAR" } }),
     envelope("", "OTHER"),
     envelope('{"items":[]}', "OTHER"),
     envelope("", "MALFORMED_RESPONSE"),

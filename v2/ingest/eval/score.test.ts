@@ -77,6 +77,21 @@ describe("judge", () => {
     expect(verdict([unresolved])).toMatchObject({ matched: false, wrong: [] });
   });
 
+  test("a made fixture wants the exact instant, the whole reference and the account's last four", () => {
+    const exact: ExpectedItem = { ...want, account: "••••7890", exact: true };
+    const got = read({ reference: "REF-1" });
+    const item = { ...got.got!.item, accountText: "No. ••••7890" as string | null };
+    const entry = (over: Partial<typeof item>): Entry => ({
+      ...got,
+      got: { ...got.got!, item: { ...item, ...over } },
+    });
+    expect(verdict([entry({})], [exact]).matched).toBe(true);
+    expect(verdict([entry({ occurredAt: at + 60_000 })], [exact]).notes).toHaveLength(1);
+    expect(verdict([entry({ reference: "1" })], [exact]).notes).toHaveLength(1);
+    expect(verdict([entry({ accountText: "1234567890" })], [exact]).notes).toHaveLength(1);
+    expect(verdict([entry({ accountText: null })], [exact]).notes).toHaveLength(1);
+  });
+
   test("nothing where an item is due is no match", () => {
     expect(verdict([])).toMatchObject({ matched: false, wrong: [] });
   });

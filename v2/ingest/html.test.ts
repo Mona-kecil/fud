@@ -28,6 +28,10 @@ describe("htmlToText", () => {
     ["<p>Rp 5.000</p><! oops <p>lunas</p>", "Rp 5.000\n< ! oops\nlunas"],
     ["<p>Rp 5.000</p></p <p>lunas</p>", "Rp 5.000\n< /p\nlunas"],
     ["<script>x</script <p>Rp 5.000</p>", "Rp 5.000"],
+    // A quoted value that holds a whole tag ran away with the rows after it.
+    ['<a title="oops><td>Total</td><td>Rp 50.000</td><a href="/help">', "Total | Rp 50.000"],
+    ["<style>oops <p>Rp 5.000</p><style>a{}</style><p>lunas</p>", "oops Rp 5.000\nlunas"],
+    ["<title>Struk <p>Rp 5.000</p></title>", "Struk Rp 5.000"],
   ])("one malformed tag loses no text: %j", (html, text) => {
     expect(htmlToText(html).replaceAll("\n", " ")).toBe(text.replaceAll("\n", " "));
   });
@@ -59,6 +63,10 @@ describe("htmlToText", () => {
     "<style>",
     "<title>",
     "<script></script",
+    '<a x="<b>" ',
+    "<style><b>",
+    "<title><b></b>",
+    "<style></b ",
     "<a x=\">",
     "a<",
     "<script>",
@@ -91,7 +99,7 @@ const hidden: Gen<Node> = gen
     "<!-- SECRET <p> -->",
     "<!-->",
     '<img alt="SECRET > tail" src=x>',
-    "<span title='SECRET > <b>'></span>",
+    "<span title='SECRET > 2 < 3'></span>",
     "<!DOCTYPE SECRET>",
     "<br/>",
   )
@@ -106,7 +114,7 @@ const tree = gen.recursive(
     gen
       .tuple(
         gen.constantFrom("div", "p", "td", "tr", "table", "span", "b", "li", "H2"),
-        gen.constantFrom("", ' class="a>b"', " data-x='</div>'", " hidden"),
+        gen.constantFrom("", ' class="a>b"', " data-x='</div'", " hidden"),
         gen.array(child, { maxLength: 4 }),
       )
       .map(([tag, attribute, children]) => ({

@@ -40,6 +40,18 @@ describe("ground", () => {
     ["Fern", "Fable-Fern"],
     ["BOOK0004", "Booking A-FICTBOOK0004"],
     ["0001", "REF_0001"],
+    ["Rp 10.000", "Diskon -Rp 10.000"],
+    ["Rp 10.000", "Diskon \u2212Rp 10.000"],
+    ["Rp 10.000", "Diskon | -Rp 10.000"],
+    ["Rp 10.000", "Diskon (- Rp 10.000)"],
+    ["10.000", "Diskon Rp -10.000"],
+    ["10.000", "Diskon Rp-10.000"],
+    ["1:30", "Waktu 1:30 PM"],
+    ["1:30", "Waktu 1:30 p.m."],
+    ["1:30:00,500", "Waktu 1:30:00,500 PM"],
+    ["01:30:00", "Waktu 01:30:00 AM"],
+    ["14.30", "Jam 14.30 pm"],
+    ["2025", "Tanggal 03-09-2025,4"],
   ])("%s is only a piece of %s", (needle, text) => {
     expect(appearsVerbatim(text, needle)).toBe(false);
   });
@@ -60,6 +72,24 @@ describe("ground", () => {
     ["05:01:00", "Paid 2026-10-18T05:01:00Z"],
     ["7890", "Rekening ******7890"],
     ["Fern Cafe", "Fable & Fern Cafe."],
+    ["Rp 50.000", "Debit/Rp 50.000"],
+    ["50.000 IDR", "50.000 IDR/bulan"],
+    ["BRI", "BRI/BUDI SANTOSO"],
+    ["BUDI SANTOSO", "BRI/BUDI SANTOSO"],
+    ["Rp 50.000", "Total-Rp 50.000"],
+    ["Total", "Total-Rp 50.000"],
+    ["Rp 10.000", "Total - Rp 10.000"],
+    ["Rp 20.000", "Rp 10.000-Rp 20.000"],
+    ["-Rp 10.000", "Diskon -Rp 10.000"],
+    ["03/09/2025", "03/09/2025,08:09:10"],
+    ["08:09:10", "03/09/2025,08:09:10"],
+    ["08:09", "08:09-03/09/2025"],
+    ["03/09/2025", "08:09-03/09/2025"],
+    ["03 Sep 2025", "03 Sep 2025/08:09"],
+    ["08:09", "03 Sep 2025/08:09"],
+    ["2025-09-03", "2025-09-03-08:09"],
+    ["1:30 PM", "Waktu 1:30 PM"],
+    ["12:30", "Struk 12:30 amal"],
   ])("%s is whole in %s", (needle, text) => {
     expect(appearsVerbatim(text, needle)).toBe(true);
   });
