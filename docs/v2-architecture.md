@@ -308,7 +308,7 @@ Gmail search (Owner's sender list)
 - **Authenticated senders only.** Before fetching a body, fud reads the `Authentication-Results` header Gmail adds and requires DMARC to pass for the matched domain. A forwarded message must carry Gmail's `SENT` label instead. A forged bank email from another server never reaches the record.
 - Bank newsletters from a matched domain cost one extraction each and return zero items.
 - **Redaction** runs before any AI call. It masks account and card numbers down to the last four digits, and masks NIK, phone numbers and email addresses. Amounts and dates stay.
-- **One call per email** returns the items and a category from the Owner's own list, with `categorySure`. V1's separate Payee AI call goes away. A sure answer becomes the Payee's category, an unsure one its suggestion. A Payee that has a category keeps it. The model never sees `internal` categories, since a wrong one would hide money from Spent.
+- **One call per email** returns the items and a category from the Owner's own list, with `categorySure`. V1's separate Payee AI call goes away. A sure answer becomes the Payee's category, an unsure one its suggestion. A Payee that has a category keeps it. A sure answer whose kind does not fit the direction, spending for money in or income for money out, is only a suggestion: a deposit filed as spending would count as a refund. The model never sees `internal` categories, since a wrong one would hide money from Spent.
 - **Media** (receipt photos, voice notes, PDFs) goes to Gemini through the egress Worker, as in V1.
 - **The model copies, code decides.** The model returns text exactly as written and labels from fixed lists. It never computes. `resolveItem` in `core` parses amounts and dates, uses a stated total or adds the fee, falls back to the receive time when the email has no date, and picks the counterparty from the parties after dropping the Owner's own names. It is pure and unit-tested.
 - **Grounding** checks that every `*Text` field and the chosen party appear verbatim in the redacted text, the subject or the sender. A failure posts the row as `pending: grounding`, out of every total until fixed. Media has no text to check, so media items always start as `pending: draft`.
@@ -322,11 +322,13 @@ Gmail search (Owner's sender list)
 
 A merchant receipt and a bank alert often describe one charge. Posting both counts the money twice. Linking two real payments loses one. V1's record shows both cases: 262 Grab receipts pair with a bank charge of the same amount that prints their booking code, almost all within an hour. The record also holds 82 pairs of separate payments with the same amount within an hour. So amount and time alone never link.
 
-`core/match.ts` compares a new item with live rows. A row is a candidate when it has the same direction, currency and amount, and no source from the item's sender domain. Two alerts from one bank are two payments, and one charge takes one receipt per sender.
+`core/match.ts` compares a new item with live rows. A row is a candidate when it has the same direction and currency, and no source from the item's sender domain. Two alerts from one bank are two payments, and one charge takes one receipt per sender. Only the two same-sender rules below skip that test.
 
 | Evidence | Result |
 | --- | --- |
-| Same reference and same money, from any sender | link |
+| Same reference, same money, another sender, within 3 days | link |
+| Same reference, same money, same sender, same written date and time | link: the bank sent the alert twice |
+| Same reference, same money, same sender, within 3 days, another or no written time | post as `pending: duplicate` |
 | One side's reference appears as a word in the other's counterparty or reference, same money, within 3 days, one candidate | link |
 | The counterparties share a distinctive word, same money, within 1 hour, one candidate | link |
 | Same money within 1 hour, names differ, or more than one candidate fits | post as `pending: duplicate` |
@@ -337,7 +339,9 @@ To link is to add the source to the row's `alsoSourceIds`, and to fill an empty 
 
 A row in a locked year cannot take a link. The item then becomes `pending: duplicate`.
 
-V2 refuses a second row with the same reference. When the money or direction differs, as with a refund, the new row leaves `reference` empty and the Extraction keeps the text.
+**A reference proves less than it seems.** A bill can print the customer's number as its reference, the same one each month, often for the same amount. So a shared reference counts only within 3 days. Redaction also masks a reference made of ten or more digits. A masked reference is never matched and never stored on the row.
+
+V2 refuses a second row with the same reference. When a new row would repeat one, as with a refund or next month's bill, it leaves `reference` empty. The Extraction keeps the text.
 
 **Receipts with no bank charge post.** V1 kept 286 Grab receipts out of the record because no BCA charge printed their code. V2 posts such receipts, since the ride was paid some other way. A wallet top-up then needs an `internal` category, or the money counts at the top-up and again at the ride. Rows from V1 stay as they are.
 
@@ -358,7 +362,7 @@ Connecting and disconnecting Gmail need a signed-in screen, so they come with th
 
 ### Evaluation
 
-V1 fixtures become an eval set. Each fixture keeps the V1 Parser output as the expected result. `pnpm eval` runs every fixture through `extract` and `ground` and reports matches, misses and wrong amounts. A wrong amount that passes grounding fails the run. Fixtures from any new bank join the set the same way.
+V1 fixtures become an eval set. Each fixture keeps the V1 Parser output as the expected result. `pnpm eval` (key from Deadbolt; answers are cached) runs every fixture through `extract` and `ground` and reports matches, misses and wrong amounts. A wrong amount that passes grounding fails the run. Fixtures from any new bank join the set the same way.
 
 ## Foreign currency
 

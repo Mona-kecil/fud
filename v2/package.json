@@ -12,7 +12,8 @@
     "test:model": "tear test store/memory.tear.ts --runs 200 && tear test store/d1/d1.tear.ts --runs 20 --seed 1",
     "test:migrate:model": "tear test migrate/model.tear.ts --runs 40 --seed 1",
     "migrate": "bun migrate/cli.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p migrate/tsconfig.json",
+    "eval": "bun ingest/eval/run.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p migrate/tsconfig.json && tsc --noEmit -p ingest/eval/tsconfig.json",
     "lint": "eslint ."
   },
   "dependencies": {

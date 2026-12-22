@@ -114,6 +114,7 @@ export const ExtractedItem = Schema.Struct({
   referenceText: Schema.NullOr(Schema.String),
   bankTransfer: Schema.Boolean,
   suggestedCategoryId: Schema.NullOr(Schema.String),
+  categorySure: Schema.Boolean,
   itemText: Schema.NullOr(Schema.String),
   note: Schema.NullOr(Schema.String),
 });

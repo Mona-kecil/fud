@@ -2,7 +2,7 @@ import { Minor, type Money } from "./model.ts";
 
 const zeroDecimal = new Set(["JPY", "KRW", "VND", "CLP", "ISK", "UGX", "XAF", "XOF"]);
 
-const knownCurrencies = new Set(
+export const knownCurrencies: ReadonlySet<string> = new Set(
   (
     "AED AUD BDT BGN BHD BND BRL CAD CHF CLP CNY COP CZK DKK EGP EUR GBP HKD HUF IDR ILS INR ISK JPY KES KHR KRW KWD " +
     "LAK LKR MAD MMK MOP MXN MYR NGN NOK NPR NZD OMR PEN PHP PKR PLN QAR RON RUB SAR SEK SGD THB TRY TWD UAH UGX USD " +

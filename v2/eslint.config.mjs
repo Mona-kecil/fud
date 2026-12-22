@@ -36,6 +36,18 @@ export default defineConfig([
     rules: allowImports("^\\.\\./store(/|$)", "core never imports store."),
   },
   {
+    files: ["ingest/**/*.ts"],
+    ignores: ["ingest/**/*.test.ts", "ingest/eval/**"],
+    rules: allowImports(
+      "^(?!effect(/|$)|\\./|\\.\\./core/)",
+      "ingest imports effect, core and its own files.",
+    ),
+  },
+  {
+    files: ["ingest/**/*.test.ts", "ingest/eval/**/*.ts"],
+    rules: allowImports("^(\\.\\./)+(store|migrate)(/|$)", "ingest never imports store or migrate."),
+  },
+  {
     files: ["store/*.ts"],
     ignores: storeTestFiles,
     rules: allowImports(

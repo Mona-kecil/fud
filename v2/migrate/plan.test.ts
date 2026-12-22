@@ -258,6 +258,7 @@ describe("emails", () => {
             referenceText: "REF-1",
             bankTransfer: false,
             suggestedCategoryId: null,
+            categorySure: false,
             itemText: null,
             note: null,
           },

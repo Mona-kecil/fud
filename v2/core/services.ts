@@ -1,4 +1,4 @@
-import { Context, type Effect } from "effect";
+import { Context, Schema, type Brand, type Effect } from "effect";
 import type { CommitError, Edit, Guard, Port, StoreError } from "./commit.ts";
 import type {
   Account,
@@ -7,6 +7,7 @@ import type {
   Change,
   ChangeId,
   Dismissal,
+  Extraction,
   Payee,
   Settings,
   SourceRecord,
@@ -72,3 +73,35 @@ export type Writes = {
 };
 
 export class Store extends Context.Service<Store, Reads & Writes>()("fud/Store") {}
+
+/** Text with account, card, NIK, phone and email masked. Only `ingest/redact.ts` makes it. */
+export type Redacted = string & Brand.Brand<"Redacted">;
+
+export type ExtractInput = {
+  readonly from: Redacted;
+  readonly subject: Redacted;
+  readonly receivedAt: number;
+  readonly text: Redacted;
+  /** The categories the model may pick. */
+  readonly categories: ReadonlyArray<{ readonly id: string; readonly label: Redacted }>;
+};
+
+/** This input cannot be read. Asking again gets the same answer. */
+export class AiUnreadable extends Schema.TaggedError<AiUnreadable>()("AiUnreadable", {
+  reason: Schema.Literals(["noBody", "refused", "cutShort", "unparseable", "badInput"]),
+}) {}
+
+/** The service failed, not the input. Ask again later. */
+export class AiUnavailable extends Schema.TaggedError<AiUnavailable>()("AiUnavailable", {
+  reason: Schema.Literals(["network", "timeout", "http", "badResponse"]),
+  httpStatus: Schema.NullOr(Schema.Int),
+  /** Google's status word, such as RESOURCE_EXHAUSTED. Its message can echo input. */
+  googleStatus: Schema.NullOr(Schema.String),
+}) {}
+
+export type AiError = AiUnreadable | AiUnavailable;
+
+export class Ai extends Context.Service<
+  Ai,
+  { readonly extract: (input: ExtractInput) => Effect.Effect<Extraction, AiError> }
+>()("fud/Ai") {}

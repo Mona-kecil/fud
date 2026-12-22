@@ -40,6 +40,7 @@ export type ResolvedItem = {
   readonly bankTransfer: boolean;
   readonly accountText: string | null;
   readonly suggestedCategoryId: string | null;
+  readonly categorySure: boolean;
   readonly itemText: string | null;
   readonly note: string | null;
 };
@@ -120,6 +121,7 @@ export function resolveItem(
     bankTransfer: item.bankTransfer,
     accountText: item.accountText,
     suggestedCategoryId: item.suggestedCategoryId,
+    categorySure: item.categorySure,
     itemText: item.itemText,
     note: item.note,
   };

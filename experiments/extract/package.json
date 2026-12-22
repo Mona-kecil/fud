@@ -3,9 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "mise x bun@1.4.3 -- bun test",
-    "eval": "deadbolt run --env GEMINI_API_KEY=deadbolt://gemini-fud-api/credential -- mise x bun@1.4.3 -- bun run.ts --half tune",
-    "eval:media": "deadbolt run --env GEMINI_API_KEY=deadbolt://gemini-fud-api/credential -- mise x bun@1.4.3 -- bun media.ts",
-    "models": "deadbolt run --env GEMINI_API_KEY=deadbolt://gemini-fud-api/credential -- mise x bun@1.4.3 -- bun models.ts"
+    "eval:media": "deadbolt run --env GEMINI_API_KEY=deadbolt://gemini-fud-api/credential -- mise x bun@1.4.3 -- bun media.ts"
   }
 }

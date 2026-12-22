@@ -151,6 +151,7 @@ const itemOf = ({ money, ...facts }: Facts): ExtractedItem => ({
   referenceText: null,
   bankTransfer: false,
   suggestedCategoryId: null,
+  categorySure: false,
   itemText: null,
   note: null,
   ...facts,

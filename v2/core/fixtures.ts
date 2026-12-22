@@ -19,6 +19,7 @@ export const blank: ExtractedItem = {
   referenceText: null,
   bankTransfer: false,
   suggestedCategoryId: null,
+  categorySure: false,
   itemText: null,
   note: null,
 };
