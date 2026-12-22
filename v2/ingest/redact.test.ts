@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { blank } from "../core/fixtures.ts";
+import { appearsVerbatim, ground } from "../core/ground.ts";
 import type { ExtractedItem } from "../core/model.ts";
 import { parseMoney } from "../core/money.ts";
 import { hide, redact } from "./redact.ts";
@@ -53,6 +54,22 @@ describe("what is hidden", () => {
     ["08:09:10 4111:1111:1111", "08:09:10 [#1]"],
     ["Rek 1234  -  5678  -  9012", "Rek [#1]"],
     ["Rek 1234\u200b5678\u00ad9012", "Rek [#1]"],
+    // A sum beside its marker ends the run, so citing it brings no neighbour back.
+    ["Pulsa Telkomsel Rp 50.000 081234567890", "Pulsa Telkomsel Rp 50.000 [#1]"],
+    ["Charge USD 13.25 081234567890", "Charge USD 13.25 [#1]"],
+    ["081234567890 50.000 IDR", "[#1] 50.000 IDR"],
+    ["IDR 150000 081234567890", "IDR 150000 [#1]"],
+    ["081234567890 150000 IDR", "[#1] 150000 IDR"],
+    ["Rp 5.000 0812 3456 7890", "Rp 5.000 [#1]"],
+    ["Rp 1.500.000.000 081234567890", "Rp 1.500.000.000 [#1]"],
+    ["Rp 0812 3456 7890", "Rp [#1]"],
+    ["Kode [#1234567890123]", "Kode ⟦#[#1]]"],
+    ["Order [#12345] 081234567890", "Order ⟦#12345] [#1]"],
+    ["Tabungan IDR 0800 000 000,62800000000", "Tabungan IDR [#1]"],
+    ["Tabungan IDR 1.2 3456 7890 1", "Tabungan IDR [#1]"],
+    ["Rp 0 0 0 0 0 0 0 0 0 0", "Rp [#1]"],
+    ["IDR 0.000 0000.0 0", "IDR [#1]"],
+    ["Rp 0 081234567890", "Rp 0 [#1]"],
   ])("%s", (text, hidden) => {
     expect(shown(text)).toBe(hidden);
   });
@@ -89,6 +106,7 @@ describe("what stays in place", () => {
     "A-FICT26BOOK0002",
     "INV/2026/10/ABC123",
     "Saldo 123456789",
+    "Rp 80950 - 10000",
   ])("%s", (text) => {
     expect(shown(text)).toBe(text);
   });
@@ -104,7 +122,7 @@ describe("what comes back", () => {
     "IDR 1234567890",
     "IDR 1,000,000,000",
     "Rp1000000000",
-    "Ke budi@contoh.test ya",
+    "Order [#12345] dan [@2]",
   ])("%s is exact once cited", (text) => {
     expect(back(text)).toBe(text);
   });
@@ -132,14 +150,60 @@ describe("what comes back", () => {
   });
 
   test.each(["amountText", "feeText", "totalText", "statedIdrText", "dateText", "timeText", "referenceText"])(
-    "a tag cited in %s comes back everywhere",
+    "digits come back in %s and in no account, name, item or note",
     (field) => {
       const hidden = read("Rekening 1234567890");
-      const { items, redacted } = hidden.reveal([item({ [field]: "[#1]", accountText: "[#1]" })]);
-      expect(items[0]).toMatchObject({ [field]: "1234567890", accountText: "1234567890" });
+      const { items, redacted } = hidden.reveal([
+        item({
+          [field]: "[#1]",
+          accountText: "Rekening [#1]",
+          itemText: "[#1]",
+          note: "[#1]",
+          parties: [{ text: "Rekening [#1]", role: "payee" }],
+        }),
+      ]);
+      expect(items[0]).toMatchObject({
+        [field]: "1234567890",
+        accountText: "Rekening ••••7890",
+        itemText: "••••7890",
+        note: "••••7890",
+        parties: [{ text: "Rekening ••••7890", role: "payee" }],
+      });
       expect(redacted.text).toBe("Rekening 1234567890");
+      expect(ground(items[0]!, "Rekening ••••7890", redacted).failed).toEqual(
+        field === "amountText" ? [] : ["amountText"],
+      );
     },
   );
+
+  test("an address comes back in no field", () => {
+    const hidden = read("Ke budi@contoh.test ya");
+    const cited = item({ amountText: "[@1]", referenceText: "Ke [@1]", itemText: "[@1]" });
+    const { items, redacted } = hidden.reveal([cited]);
+    expect(items[0]).toMatchObject({
+      amountText: "[email]",
+      referenceText: "Ke [email]",
+      itemText: "[email]",
+    });
+    expect(redacted.text).toBe("Ke [email] ya");
+  });
+
+  test("a tag the email wrote itself comes back as written, and stands for no number", () => {
+    const hidden = read("Order [#1] rek 1234567890");
+    expect(hidden.text).toBe("Order ⟦#1] rek [#1]");
+    const { items, redacted } = hidden.reveal([
+      item({ referenceText: "⟦#1]", itemText: "Order ⟦#1]" }),
+    ]);
+    expect(items[0]).toMatchObject({ referenceText: "[#1]", itemText: "Order [#1]" });
+    expect(redacted.text).toBe("Order [#1] rek ••••7890");
+  });
+
+  test("a number spelled two ways takes a spelling that grounds", () => {
+    const hidden = read("GOPAY081234567890\nReferensi | 0812-3456-7890");
+    const { items, redacted } = hidden.reveal([item({ referenceText: "[#1]" })]);
+    expect(items[0]!.referenceText).toBe("0812-3456-7890");
+    expect(appearsVerbatim(redacted.text, items[0]!.referenceText!)).toBe(true);
+  });
 
   test("each field takes the spelling found where it was copied from", () => {
     const hidden = read("Ref 2025-0903-123456 lalu No: 20250903123456");
@@ -161,8 +225,8 @@ describe("what comes back", () => {
   });
 
   test("an email that already writes a tag cannot collide", () => {
-    expect(shown("Kode [#1] dan [@2] di 1234567890")).toBe("Kode (#1] dan (@2] di [#1]");
-    expect(back("Kode [#1] di 1234567890")).toBe("Kode (#1] di 1234567890");
+    expect(shown("Kode [#1] dan [@2] di 1234567890")).toBe("Kode ⟦#1] dan ⟦@2] di [#1]");
+    expect(back("Kode [#1] di 1234567890")).toBe("Kode [#1] di 1234567890");
   });
 });
 

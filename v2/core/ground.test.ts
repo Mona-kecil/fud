@@ -52,6 +52,25 @@ describe("ground", () => {
     ["01:30:00", "Waktu 01:30:00 AM"],
     ["14.30", "Jam 14.30 pm"],
     ["2025", "Tanggal 03-09-2025,4"],
+    ["Rp 10.000", "Diskon: - Rp 10.000"],
+    ["Rp 10.000", "Diskon = - Rp 10.000"],
+    ["10.50 USD", "Discount -10.50 USD"],
+    ["5000 IDR", "Diskon -5000 IDR"],
+    ["05:01:00", "Paid 2026-10-18T05:01:00Z"],
+    ["08:09:10", "Waktu 08:09:10 WIB"],
+    ["08:09", "Waktu 08:09 wita"],
+    ["08:09", "Waktu 08:09 (WIT)"],
+    ["08:09", "Waktu 08:09 UTC"],
+    ["08:09", "Waktu 08:09 gmt+7"],
+    ["08:09:10", "Waktu 08:09:10 +07:00"],
+    ["08:09:10", "Waktu 08:09:10+0700"],
+    ["10:30:00", "Waktu 10:30:00 -07:00"],
+    ["1:30 PM", "Waktu 1:30 PM WIB"],
+    ["Rp 25", "Pulsa Rp 25 ribu"],
+    ["IDR 1,5", "IDR 1,5 juta"],
+    ["••••1111", "Rekening 1234567890"],
+    ["••••7890", "Kode 7890"],
+    ["Rekening ••••7890", "Tabungan 1234567890"],
   ])("%s is only a piece of %s", (needle, text) => {
     expect(appearsVerbatim(text, needle)).toBe(false);
   });
@@ -69,7 +88,6 @@ describe("ground", () => {
     ["1,000.00", "Total IDR1,000.00"],
     ["2026-10-18", "Paid 2026-10-18T05:01:00Z"],
     ["05:01:00Z", "Paid 2026-10-18T05:01:00Z"],
-    ["05:01:00", "Paid 2026-10-18T05:01:00Z"],
     ["7890", "Rekening ******7890"],
     ["Fern Cafe", "Fable & Fern Cafe."],
     ["Rp 50.000", "Debit/Rp 50.000"],
@@ -90,6 +108,15 @@ describe("ground", () => {
     ["2025-09-03", "2025-09-03-08:09"],
     ["1:30 PM", "Waktu 1:30 PM"],
     ["12:30", "Struk 12:30 amal"],
+    ["08:09", "Waktu 08:09 with thanks"],
+    ["08:09 WIB", "Waktu 08:09 WIB"],
+    ["08:09", "Waktu 08:09 - 08:15"],
+    ["Rp 25 ribu", "Pulsa Rp 25 ribu"],
+    ["03/09/2025", "03/09/2025,14.30 WIB"],
+    ["14.30 WIB", "03/09/2025,14.30 WIB"],
+    ["••••7890", "Rekening 1234567890"],
+    ["Rekening ••••7890", "Rekening 0812-3456-7890"],
+    ["GOPAY••••7890", "Ke GOPAY081234567890"],
   ])("%s is whole in %s", (needle, text) => {
     expect(appearsVerbatim(text, needle)).toBe(true);
   });
@@ -135,6 +162,33 @@ describe("ground", () => {
     expect(ground(straddling, null, { text, subject: "Receipt" }).failed).toEqual([
       "referenceText",
     ]);
+  });
+
+  const charged = { ...blank, amountText: "Rp 33.000", feeText: "Rp 2.500" };
+  const failing = (printed: string) =>
+    ground(charged, null, { text: `Rp 33.000\nRp 2.500\n${printed}` }).failed;
+
+  test.each([
+    "Total Bayar | : | Rp 33.000",
+    "Jumlah Pembayaran\nRp 33.000",
+    "Amount paid: Rp 33.000",
+    "Total Payment (IDR) | 33.000",
+    "TOTAL Rp 33.000",
+  ])("a fee added to a total the email prints otherwise fails: %s", (printed) => {
+    expect(failing(printed)).toEqual(["totalText"]);
+  });
+
+  test.each([
+    "Total\nRp 35.500",
+    "Total | : | IDR 35,500.00",
+    "Total Rp 33.000 | Total Bayar Rp 35.500",
+    "Subtotal Rp 33.000",
+    "Sub Total Rp 33.000",
+    "Total Biaya Rp 2.500",
+    "Total 2 item",
+    "Biaya Rp 2.500",
+  ])("a fee added with no total against it passes: %s", (printed) => {
+    expect(failing(printed)).toEqual([]);
   });
 
   test("every failing field is named", () => {

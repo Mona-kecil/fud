@@ -82,12 +82,20 @@ const after = gen.constantFrom("", " an. BUDI", ")", ".", ",", " | ", "\nTerima 
 
 /*
  * Shapes that are money or a date to any reader, so they stay by design: thousands with two
- * decimals, a full date, and thousands after a currency marker.
+ * decimals, a full date, and a first figure that reads as the sum beside `Rp` or a code.
  */
-const plainly = (head: string, number: string) =>
-  /\d{1,3}(?:\.\d{3})+,\d\d(?!\d)|\d{1,3}(?:,\d{3})+\.\d\d(?!\d)/.test(number) ||
-  /(?<!\d)(?:(?:19|20)\d\d([-/.])\d\d?\1\d\d?|\d\d?([-/.])\d\d?\2(?:19|20)\d\d)(?!\d)/.test(number) ||
-  (/(?:Rp|IDR) $/.test(head) && /^\d{1,3}(?:[.,]\d{3}){1,3}(?!\d)/.test(number));
+const plainly = (head: string, number: string) => {
+  const first = /^[1-9]\d{0,8}(?:[.,]\d)?(?![.,]?\d)/.exec(number)?.[0];
+  const neighbour = first ? number.slice(first.length).replace(/\D/g, "") : "";
+  return (
+    /\d{1,3}(?:\.\d{3})+,\d\d(?!\d)|\d{1,3}(?:,\d{3})+\.\d\d(?!\d)/.test(number) ||
+    /(?<!\d)(?:(?:19|20)\d\d([-/.])\d\d?\1\d\d?|\d\d?([-/.])\d\d?\2(?:19|20)\d\d)(?!\d)/.test(number) ||
+    (head === "Rp " && /^[1-9]/.test(number)) ||
+    (/(?:IDR|Try) $/.test(head) &&
+      (/^[1-9]\d{0,2}(?:[.,]\d{3})+(?!\d)|^(?:[1-9]\d{0,8}|0)[.,]\d\d(?!\d)/.test(number) ||
+        neighbour.length >= 10))
+  );
+};
 
 /** The request body `extract` sends for this email. */
 async function request(email: Email): Promise<string> {
@@ -137,6 +145,34 @@ propTest(
     .cover("from", 10),
 );
 
+const sum = gen.oneOf(
+  gen.int({ min: 1_000, max: 999_999_999 }).map((value) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ".")),
+  gen.int({ min: 1, max: 999_999 }).map((value) => `${value}.25`),
+);
+const beside = gen.tuple(sum, gen.constantFrom("Rp ", "IDR ", "USD ", " IDR", " SGD")).map(
+  ([figure, marker]) =>
+    marker.startsWith(" ") ? { text: `${figure}${marker}`, after: true } : { text: `${marker}${figure}`, after: false },
+);
+
+propTest(
+  "redact: a sum beside a long number keeps the sum, and citing it brings no digit back",
+  { maxRuns: 500 },
+  property(beside, mobile, async (money, number, cx) => {
+    cx.collect(money.after ? "marker after" : "marker before");
+    const body = money.after ? `${number} ${money.text}` : `${money.text} ${number}`;
+    const { extraction, redacted } = await run(
+      { from: "Bank", subject: "Bukti", receivedAt: 0, text: body },
+      (input) => {
+        const tagged = number.startsWith("+") ? "+[#1]" : "[#1]";
+        expect(input.text, body).toBe(money.after ? `${tagged} ${money.text}` : `${money.text} ${tagged}`);
+        return [{ ...blank, amountText: money.text }];
+      },
+    );
+    expect(extraction.items[0]!.amountText).toBe(money.text);
+    expect(redacted.text, body).not.toContain(number);
+  }).cover("marker after", 20),
+);
+
 const thousands = (value: string, mark: string) => value.replace(/\B(?=(\d{3})+(?!\d))/g, mark);
 const billions = gen.int({ min: 1_000_000_000, max: 99_999_999_999 }).map(String);
 
@@ -175,7 +211,9 @@ const run = (email: Email, items: (input: ExtractInput) => ExtractedItem[]) =>
 propTest(
   "redact: a hidden amount, date or reference comes back exact, and resolves as if never hidden",
   { maxRuns: 500 },
-  property(hiddenAmount, reference, written, digits(10, 16), async (amount, ref, [date, time], account, cx) => {
+  property(hiddenAmount, reference, written, digits(10, 16), gen.bool(), async (amount, ref, [date, time], other, repeats, cx) => {
+    const account = repeats ? ref.replace(/\D/g, "") : other;
+    cx.collect(repeats ? "account repeats the reference" : "its own account");
     const body = [
       `Jumlah | ${amount}`,
       `Tanggal | ${date}`,
@@ -202,9 +240,7 @@ propTest(
     );
     const read = extraction.items[0]!;
     expect(read, body).toMatchObject({ amountText: amount, dateText: date, timeText: time, referenceText: ref });
-    // An account that repeats the reference's digits shares its tag, and so comes back whole.
-    const same = ref.replace(/\D/g, "") === account;
-    if (!same) expect(read.accountText).toBe(`••••${account.slice(-4)}`);
+    expect(read.accountText, body).toBe(`••••${account.slice(-4)}`);
     const context = { ownerNames: [], receivedAt: 0, zone: "WIB" as const };
     const never = { ...blank, amountText: amount, dateText: date, timeText: time, referenceText: ref, parties: read.parties };
     expect(resolveItem({ ...read, accountText: null }, context), body).toEqual(resolveItem(never, context));
@@ -273,8 +309,8 @@ propTest(
     const hidden = hide({ from: "", subject, text });
     cx.collect(/\[[#@]\d/.test(hidden.text + hidden.subject) ? "hidden" : "plain");
     const { redacted } = hidden.reveal([{ ...blank, referenceText: `${hidden.subject}\n${hidden.text}` }]);
-    const written = (value: string) => value.replace(/\[(?=[#@]\d)/g, "(");
-    expect(redacted.subject, subject).toBe(written(subject));
-    expect(redacted.text, text).toBe(written(text));
+    cx.assume(!/@[\w-]+\./.test(subject + text));
+    expect(redacted.subject, subject).toBe(subject);
+    expect(redacted.text, text).toBe(text);
   }).cover("hidden", 20),
 );

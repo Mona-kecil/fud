@@ -32,6 +32,8 @@ describe("htmlToText", () => {
     ['<a title="oops><td>Total</td><td>Rp 50.000</td><a href="/help">', "Total | Rp 50.000"],
     ["<style>oops <p>Rp 5.000</p><style>a{}</style><p>lunas</p>", "oops Rp 5.000\nlunas"],
     ["<title>Struk <p>Rp 5.000</p></title>", "Struk Rp 5.000"],
+    // A quoted value that holds the start of a tag ran away too.
+    ['<a title="oops>Total Rp 50.000 <a href="/help">click</a>', "Total Rp 50.000 click"],
   ])("one malformed tag loses no text: %j", (html, text) => {
     expect(htmlToText(html).replaceAll("\n", " ")).toBe(text.replaceAll("\n", " "));
   });
@@ -114,7 +116,7 @@ const tree = gen.recursive(
     gen
       .tuple(
         gen.constantFrom("div", "p", "td", "tr", "table", "span", "b", "li", "H2"),
-        gen.constantFrom("", ' class="a>b"', " data-x='</div'", " hidden"),
+        gen.constantFrom("", ' class="a>b"', " data-x='> 2 < 3'", " hidden"),
         gen.array(child, { maxLength: 4 }),
       )
       .map(([tag, attribute, children]) => ({

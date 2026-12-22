@@ -208,7 +208,21 @@ describe("amounts", () => {
     ).toMatchObject({ money: { amount: 3_550_000 } });
   });
 
-  test.each([null, "Rp 33.000", "33,000.00"])("a bare fee nothing checks, with total %s", (totalText) => {
+  test("a marked total decides, whatever the bare fee", () => {
+    expect(
+      amounts({ amountText: "Rp 50.000", feeText: "2.000", totalText: "Rp 42.000" }),
+    ).toMatchObject({ money: { amount: 4_200_000, currency: "IDR" } });
+  });
+
+  test("a bare stated rupiah may repeat a rupiah total of a foreign amount", () => {
+    const item = { amountText: "SGD 33.00", totalText: "IDR 330,000.00", statedIdrText: "330,000.00" };
+    expect(amounts(item)).toMatchObject({ money: { currency: "IDR" }, statedIdr: null });
+    expect(unresolvable(amounts({ ...item, statedIdrText: "33.00" }))).toMatchObject({
+      reason: "statedIdr",
+    });
+  });
+
+  test.each([null, "33,000.00"])("a bare fee nothing checks, with total %s", (totalText) => {
     expect(
       unresolvable(amounts({ amountText: "IDR 33,000.00", feeText: "1500888", totalText })),
     ).toMatchObject({ reason: "fee", text: "1500888" });

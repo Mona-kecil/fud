@@ -41,6 +41,8 @@ describe("parseMoney", () => {
     ["5 IDR 50,000.00", 5_000_000, "IDR"],
     ["IDR 50000 202509", 5_000_000, "IDR"],
     ["Rp 80950 - 10000", 8_095_000, "IDR"],
+    ["+Rp 50.000", 5_000_000, "IDR"],
+    ["+IDR 50,000.00", 5_000_000, "IDR"],
     ["Cicilan Rp 100000 / 200000", 10_000_000, "IDR"],
   ])("%s", (text, amount, currency) => {
     expect(parseMoney(text)).toEqual({ amount, currency });
@@ -85,6 +87,10 @@ describe("parseMoney", () => {
     "Rp 25 ribu + Rp 2.000",
     "USD 5 juta",
     "Total Rp 25rb",
+    "Rp 50000 Biaya Rp 2.500",
+    "USD 50 (fee USD 2.50)",
+    "Diskon: - Rp 10.000",
+    "Diskon = -Rp 5.000",
     "satu",
     "Ambil satu",
     "dua puluh lima",
