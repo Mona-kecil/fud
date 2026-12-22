@@ -17,11 +17,11 @@ import {
   type Rate,
   type RateCache,
 } from "../core/services.ts";
+import { makeMemoryMailboxes, type Connection } from "./memory-mailboxes.ts";
 
 type Owned = {
   readonly rows: Map<string, StoredRow>;
   readonly changes: Change[];
-  gmail: string | null;
   readonly grants: Map<string, "read" | "write" | "revoked">;
 };
 
@@ -64,7 +64,7 @@ export function makeMemory() {
   const ownedBy = (id: string) => {
     let owned = owners.get(id);
     if (!owned) {
-      owned = { rows: new Map(), changes: [], gmail: null, grants: new Map() };
+      owned = { rows: new Map(), changes: [], grants: new Map() };
       owners.set(id, owned);
     }
     return owned;
@@ -82,6 +82,16 @@ export function makeMemory() {
       .sort((a, b) => compareKeys(keyOf(entity, a), keyOf(entity, b)));
 
   const idOf = ({ entity, key }: RowRef) => rowId(entity, key);
+
+  const mail = makeMemoryMailboxes(() =>
+    [...owners]
+      .filter(([, state]) =>
+        all(state, "transaction").some(
+          (row) => row.pendingReason === "fx" && row.deletedAt === null,
+        ),
+      )
+      .map(([id]) => id),
+  );
 
   const rates = new Map<string, Rate>();
   const unserved = new Map<string, number>();
@@ -142,9 +152,12 @@ export function makeMemory() {
       }),
 
     append: ({ seq, actor, at, undoes, entries, guard }) =>
-      owned((state) => {
+      Effect.flatMap(CurrentOwner, ({ id: ownerId }) => owned((state) => {
         if (seq !== state.changes.length + 1) return "seqTaken";
-        if (guard.gmailConnectionId !== null && state.gmail !== guard.gmailConnectionId)
+        if (
+          guard.gmailConnectionId !== null &&
+          mail.connectionOf(ownerId) !== guard.gmailConnectionId
+        )
           return "guardFailed";
         if (guard.consentId !== null && state.grants.get(guard.consentId) !== "write")
           return "guardFailed";
@@ -156,7 +169,7 @@ export function makeMemory() {
             row: after,
           } as StoredRow);
         return "written";
-      }),
+      })),
 
     transactions: ({ from, before, payeeKey, status, includeDeleted, after, limit }) =>
       owned((state) => {
@@ -213,6 +226,15 @@ export function makeMemory() {
         accounts: all(state, "account"),
         taxYears: all(state, "taxYear"),
       })),
+    knownMessages: (mailbox, ids) =>
+      owned((state) =>
+        all(state, "source").flatMap(({ source }) =>
+          source.kind === "gmail" && source.mailbox === mailbox && ids.includes(source.messageId)
+            ? [source.messageId]
+            : [],
+        ),
+      ),
+
     nearby: ({ windows, payeeKeys }) =>
       owned((state) => {
         const transactions = all(state, "transaction");
@@ -228,12 +250,16 @@ export function makeMemory() {
   return {
     adapter,
     rates: rateCache,
-    connectGmail: (owner: string, id: string) => {
-      ownedBy(owner).gmail = id;
-    },
-    disconnectGmail: (owner: string) => {
-      ownedBy(owner).gmail = null;
-    },
+    mailboxes: mail.mailboxes,
+    connectMailbox: (owner: string, connection: Connection) => mail.connect(owner, connection),
+    connectGmail: (owner: string, id: string) =>
+      mail.connect(owner, {
+        connectionId: id,
+        emailAddress: "me@example.test",
+        consentFrom: 0,
+        tokens: "sealed",
+      }),
+    disconnectGmail: (owner: string) => mail.disconnect(owner),
     grant: (owner: string, consentId: string, access: "read" | "write") => {
       ownedBy(owner).grants.set(consentId, access);
     },

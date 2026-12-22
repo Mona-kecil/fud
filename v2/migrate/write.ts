@@ -53,6 +53,8 @@ const extra = {
     "pageToken",
     "leaseToken",
     "leaseUntil",
+    "readSenders",
+    "lookedBackAt",
   ),
   mcpGrants: plain("consentId", "clientId", "access", "generation", "createdAt", "allowRules"),
   ownerAnalytics: plain("enabled"),

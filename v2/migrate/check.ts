@@ -406,7 +406,33 @@ function settledRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
   };
   same("grant", v1.mcpGrants, v2.grants);
   same("analytics", v1.ownerAnalytics, v2.analytics);
-  if (v1.hasTokens) same("gmail.connection", v1.gmailConnections, v2.gmail);
+  if (!v1.hasTokens) return;
+  // V1's run is dropped, and the columns V1 never had start empty.
+  const carried = v1.gmailConnections.map((row) => ({
+    ...row,
+    runId: null,
+    runFrom: null,
+    runThrough: null,
+    pageToken: null,
+    leaseToken: null,
+    leaseUntil: 0,
+    pass: 0,
+    found: 0,
+    passed: "[]",
+    tries: 0,
+    retryAt: 0,
+    refusals: "{}",
+    lookedBackAt: v1.asOf,
+  }));
+  const read = v2.gmail.map((row) => JSON.parse(row["readSenders"] as string) as Sender[]);
+  for (const senders of read)
+    if (!Equal.equals(inOrder(allowed), inOrder(senders)))
+      note("gmail.readSenders", { v1: allowed, v2: senders });
+  same(
+    "gmail.connection",
+    carried,
+    v2.gmail.map(({ readSenders: _, ...row }) => row),
+  );
 }
 
 function history(v1: V1Owner, v2: V2, note: Note) {

@@ -1,0 +1,25 @@
+// fud V2's Worker. Binding names only: the deploy adds the database id.
+// Secrets, set in the Worker's settings: GEMINI_API_KEY, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET,
+// TOKEN_ENCRYPTION_KEY (V1's, so V1's connections open).
+{
+  "name": "fud-v2",
+  "main": "worker.ts",
+  "compatibility_date": "2026-07-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "fud-v2", "migrations_dir": "store/d1/migrations" },
+  ],
+  "services": [{ "binding": "GEMINI_EGRESS", "service": "fud-gemini" }],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "fud-v2-jobs" }],
+    // One job to an invocation: each may use the whole budget of statements.
+    "consumers": [{ "queue": "fud-v2-jobs", "max_batch_size": 1, "max_batch_timeout": 1 }],
+  },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "invocation_logs": false },
+  },
+}

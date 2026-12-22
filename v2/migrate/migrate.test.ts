@@ -4,7 +4,9 @@ import { makeStore, keyOf, rowId, type CommitError } from "../core/commit.ts";
 import { totalsByMonth } from "../core/flow.ts";
 import type { Change, ChangeEntry } from "../core/model.ts";
 import { CurrentOwner } from "../core/services.ts";
+import { overlapMs, planRun } from "../ingest/sync.ts";
 import { makeD1 } from "../store/d1/adapter.ts";
+import { makeD1Mailboxes } from "../store/d1/mailboxes.ts";
 import { checkMigration, type Difference } from "./check.ts";
 import { planDump } from "./plan.ts";
 import { bindingQuery, readRaw } from "./read.ts";
@@ -62,6 +64,15 @@ describe("write and check", () => {
     expect(first["transactions"]!.length).toBeGreaterThan(10);
     await migrate();
     expect(await snapshot(worlds.v2)).toEqual(first);
+  });
+
+  test("V2 reads a carried connection and starts where V1 stopped", async () => {
+    await migrate();
+    const mailbox = (await run(BOB, makeD1Mailboxes(worlds.v2).find()))!;
+    expect(mailbox).toMatchObject({ run: null, current: null, lastError: "temporary" });
+    const { senders } = await run(BOB, store().settings());
+    expect(mailbox.readSenders).toEqual(senders);
+    expect(planRun(mailbox, senders, ASOF + 60_000).from).toBe(mailbox.syncedThrough - overlapMs);
   });
 
   test("small chunks write the same rows", async () => {
@@ -139,6 +150,9 @@ describe("the check fails when V2 differs", () => {
     ],
     ["a grant", "UPDATE mcpGrants SET access = 'write' WHERE access = 'read'", "grant"],
     ["a Gmail cursor", "UPDATE gmailConnections SET syncedThrough = 9", "gmail.connection"],
+    ["a V1 run left behind", "UPDATE gmailConnections SET runId = 'v1'", "gmail.connection"],
+    ["a look back due at once", "UPDATE gmailConnections SET lookedBackAt = 0", "gmail.connection"],
+    ["a sender not read", "UPDATE gmailConnections SET readSenders = '[]'", "gmail.readSenders"],
     ["an analytics choice", "UPDATE ownerAnalytics SET enabled = 1", "analytics"],
     ["a row that does not decode", `UPDATE transactions SET status = 'odd' ${one}`, "v2.read"],
   ])("%s", async (_name, statement, rule) => {

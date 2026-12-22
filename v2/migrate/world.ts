@@ -1,6 +1,7 @@
 // One invented record that holds every shape the mapping handles.
 import {
   ALICE,
+  ASOF,
   BOB,
   batch,
   draft,
@@ -124,6 +125,19 @@ export const world = merge(
   {
     payees: [payee("KEDAI FIKSI", "transport", BOB)],
     mcpGrants: [grant("consent-1", BOB, { access: "read" })],
-    gmailConnections: [gmailConnection(BOB)],
+    // Bob's V1 run was cut short, a page in.
+    gmailConnections: [
+      gmailConnection(BOB, {
+        consentFrom: ASOF - 90 * 86_400_000,
+        syncedThrough: ASOF - 3 * 86_400_000,
+        lastError: "temporary",
+        runId: "v1-run",
+        runFrom: 1,
+        runThrough: 2,
+        pageToken: "v1-page",
+        leaseToken: "v1-lease",
+        leaseUntil: 3,
+      }),
+    ],
   },
 );

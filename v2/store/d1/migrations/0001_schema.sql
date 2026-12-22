@@ -60,6 +60,8 @@ CREATE INDEX transactions_occurred ON transactions (ownerId, occurredAt, id);
 CREATE INDEX transactions_payee ON transactions (ownerId, payeeKey, occurredAt);
 CREATE INDEX transactions_status ON transactions (ownerId, status, occurredAt, id);
 CREATE INDEX transactions_reference ON transactions (ownerId, reference) WHERE reference IS NOT NULL;
+-- Cron asks which Owners wait for a rate.
+CREATE INDEX transactions_fx ON transactions (ownerId) WHERE pendingReason = 'fx' AND deletedAt IS NULL;
 
 CREATE TABLE categories (
   ownerId TEXT NOT NULL,
@@ -140,6 +142,17 @@ CREATE TABLE gmailConnections (
   pageToken TEXT,
   leaseToken TEXT,
   leaseUntil INTEGER NOT NULL DEFAULT 0,
+  -- Mailbox runs. See core/mailboxes.ts.
+  runSenders TEXT CHECK (json_valid(runSenders)),
+  pass INTEGER NOT NULL DEFAULT 0,
+  found INTEGER NOT NULL DEFAULT 0 CHECK (found IN (0, 1)),
+  passed TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(passed)),
+  currentId TEXT,
+  tries INTEGER NOT NULL DEFAULT 0,
+  retryAt INTEGER NOT NULL DEFAULT 0,
+  readSenders TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readSenders)),
+  refusals TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(refusals)),
+  lookedBackAt INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ownerId)
 ) STRICT;
 

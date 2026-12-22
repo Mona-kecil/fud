@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { makeStore, type Edit, type Guard } from "../core/commit.ts";
 import { category, minor, row } from "../core/fixtures.ts";
+import type { MailboxesShape } from "../core/mailboxes.ts";
 import {
   ChangeId,
   type Account,
@@ -12,6 +13,7 @@ import {
   type Transaction,
 } from "../core/model.ts";
 import { CurrentOwner, type Adapter, type RateCache, type TxQuery } from "../core/services.ts";
+import type { Connection } from "./memory-mailboxes.ts";
 
 export type Harness = {
   readonly adapter: Adapter;
@@ -20,6 +22,12 @@ export type Harness = {
   readonly disconnectGmail: (owner: string) => void | Promise<void>;
   readonly grant: (owner: string, consentId: string, access: "read" | "write") => void | Promise<void>;
   readonly revoke: (owner: string, consentId: string) => void | Promise<void>;
+};
+
+/** A `Harness` that can also run a mailbox. */
+export type MailHarness = Harness & {
+  readonly mailboxes: MailboxesShape;
+  readonly connectMailbox: (owner: string, connection: Connection) => void | Promise<void>;
 };
 
 export const owner: Actor = { kind: "owner" };
