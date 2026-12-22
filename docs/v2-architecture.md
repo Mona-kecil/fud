@@ -271,7 +271,7 @@ export type CommitError =
 
 Rules in `planCommit`:
 
-- A transaction whose local date, before or after the edit, falls in a locked year fails with `YearLocked`. So does a balance for that year, and a time zone change while any year is locked. A year counts as locked when it is locked both before and after the commit, so one commit can edit a row and lock its year, and undo can reverse it.
+- A transaction whose local date, before or after the edit, falls in a locked year fails with `YearLocked`. One edit is exempt: a change to `alsoSourceIds` alone. So does a balance for that year, and a time zone change while any year is locked. A year counts as locked when it is locked both before and after the commit, so one commit can edit a row and lock its year, and undo can reverse it.
 - Locking a year with pending rows fails with `YearHasPending`.
 - A second source with the same mailbox and message id, or a reused id, fails with `Duplicate`, which names the existing row. A reference may repeat: bills, tips and refunds reuse one.
 - An edit to a missing row, or one that points at a missing category, account or source, fails with `NotFound`.
@@ -341,13 +341,16 @@ Each side carries the money its source printed: amount, total, amount plus fee, 
 | Other sender, a reference fits as above, but the money is not equal or two rows fit | ask |
 | Other sender, equal or related money, within 1 hour, no reference that fits | ask |
 | Other sender, different currencies and no related money, within 1 hour, counterparties share a distinctive word | ask |
+| Other sender, equal or related money, same local day, and one side prints no time | ask |
 | Anything else | a new row |
 
 - To ask is to post the item as `pending: duplicate`. It stays out of every total until the Owner answers. The screen finds the candidates again with the same function, so the row stores no pointer.
 - To link is to add the source to the row's `alsoSourceIds`, and to fill an empty note. The row keeps its money, counterparty and time.
 - **One charge takes one source per sender.** A row that already has a source from the item's sender is only a candidate for the same-sender rules. The sender is the matched domain. For forwarded mail it is the subject, since all of it comes from the Owner's address.
 - **Only a posted row or one in `pending: fx` takes a link.** Evidence that points at any other pending row asks.
-- **The answers.** "Another payment" posts the row. "Same payment" keeps one of the two rows, by default the one with the larger amount, since that one includes the fee. It deletes the other and moves its sources over. When the row to keep is in a locked year, only the pending row changes: it is deleted.
+- **The answers.** "Another payment" posts the row. "Same payment" keeps one of the two rows, deletes the other and moves its sources over. By default it keeps the row whose rupiah a source printed over one priced at a market rate, then the larger amount, since that one includes the fee. The edits hold whole source lists, so whoever commits an answer pins `head`.
+- **A row in a locked year still takes a source.** `commit` lets `alsoSourceIds` change there and nothing else, since no money moves. Without that, the row looks as if its receipt never came, and another payment's receipt can take the place.
+- **A deleted row still answers for its mail.** Proof that points at one asks. The Owner may have deleted that payment, or only one copy of it.
 
 **A reference proves less than it seems.** A bill can print the customer's number as its reference, the same one each month, often for the same amount. A Grab tip reuses its ride's booking code and pickup time. So a reference counts only within 3 days and only with equal money.
 
