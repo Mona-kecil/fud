@@ -1,130 +1,192 @@
-import { knownCurrencies } from "../core/money.ts";
+import type { ExtractedItem } from "../core/model.ts";
 import type { Redacted } from "../core/services.ts";
+
+/*
+ * The model gets a tag for each long number and each address, and code puts them back. So the
+ * rules here may hide what turns out to be money or a date: the answer comes back exact.
+ */
 
 // Each pattern that starts with a run of characters looks behind first, so the engine tries it
 // once per run and not once per character.
 const localName = `(?:"[^"\\n]{0,64}"|(?<![\\w.%+-])[\\w.%+-]+)`;
-const email = new RegExp(`${localName}@[\\w-]+(?:\\.[\\w-]+)+`, "g");
+const domain = "[\\w-]+(?:\\.[\\w-]+)+";
+const address = new RegExp(`${localName}@${domain}`, "g");
 const localPart = new RegExp(`${localName}@`, "g");
-
-const months =
-  "jan(?:uari|uary)?|feb(?:ruari|ruary)?|mar(?:et|ch)?|apr(?:il)?|may|mei|jun[ei]?|jul[iy]?|" +
-  "aug(?:ust)?|agu(?:stus)?|agt|sep(?:t(?:ember)?)?|o[ck]t(?:ober)?|no[vp](?:ember)?|de[cs](?:ember)?";
-const day = "(?:0?[1-9]|[12]\\d|3[01])";
-const month = "(?:0?[1-9]|1[0-2])";
-const year = "(?:19|20)\\d\\d";
-const numericDate =
-  `(?:${year}[-/.]${month}[-/.]${day}|${day}[-/.]${month}[-/.](?:${year}|\\d\\d)|` +
-  `${month}[-/.]${day}[-/.](?:${year}|\\d\\d)|${month}[-/]${year}|${year}[-/]${month})`;
+const senderDomain = new RegExp(`@${domain}`, "g");
 
 /** Hyphens, the dashes mail programs swap in for them, and the minus sign. */
 const dashes = "\\-\\u2012-\\u2015\\u2212";
-const joiner = `[${dashes}_/]`;
+// Spaces, marks and the characters that take no width. A new line parts two numbers.
+const between = `(?:[^\\S\\n]|[${dashes}/_.,:()\\[\\]·•'’\\u00ad\\u200b-\\u200f\\u2060])`;
+/** Ten or more of these digits are too long to show, however a bank groups them. */
+const run = new RegExp(`\\d(?:${between}{0,5}\\d)*`, "g");
+const longest = 9;
 
-/*
- * What a three-letter code may shield. A code labels accounts and columns too (`Tabungan IDR`,
- * `IDPEL PLN`, `Try`), so a long bare run after one is masked, unless it is a round million.
- * A masked amount does not parse, so its email shows as unrecorded and never as a wrong sum.
- * `Rp` marks money only. A bare figure with more short groups behind it starts a grouped number.
- */
-const codes = [...knownCurrencies].join("|");
-const gap = `(?:[^\\S\\n]|[.:|]){0,8}[${dashes}]?`;
-// Thousands in threes with up to two decimals, or a plain number with decimals.
-const marked = "(?:[1-9]\\d{0,2}(?:[.,]\\d{3})+(?:[.,]\\d{1,2})?|(?:[1-9]\\d*|0)[.,]\\d{1,2})(?!\\d|\\.\\d)";
-const mobileNext = "(?:08|628)(?:[ .-]?\\d){8}";
-// A figure ends here: no digit and no dot group goes on.
-const ends = "(?!\\d|\\.\\d)";
-const alone = `${ends}(?!(?:[^\\S\\n]|${joiner}){1,3}(?!${mobileNext})\\d{1,6}(?!\\d))`;
-// The day of `10/01/2026` or `10 Jan 2026` is no amount.
-const notADate = `(?!${numericDate}(?![-/.]?\\d)|${day}[ \\-.]?(?:${months})(?![a-z]))`;
-const short = `(?:[1-9]\\d{0,5}|0)${alone}`;
-const rupiahFigure = `${notADate}(?:${marked}|[1-9]\\d{6,}${ends}|${short})`;
-const codeFigure = `${notADate}(?:${marked}|(?:[1-9]\\d{6,8}|(?!628)[1-9]\\d{3,}0{6})${ends}|${short})`;
+const months =
+  "(?:jan|feb|mar|apr|may|mei|jun|jul|aug|agu|agt|sep|oct|okt|nov|nop|dec|des)[a-z]{0,6}";
+const day = "(?:0?[1-9]|[12]\\d|3[01])";
+const month = "(?:0?[1-9]|1[0-2])";
+const year = "(?:19|20)\\d\\d";
+const date =
+  `(?:${year}[-/.]${month}[-/.]${day}|${day}[-/.]${month}[-/.]${year}|${month}[-/.]${day}[-/.]${year}|` +
+  `${day}[ \\-.]?${months}\\.?[ \\-.,]{0,2}${year}|(?<![a-z])${months}\\.? ?${day}(?:st|nd|rd|th)?,? ?${year})`;
+const period = `(?:${date}|${month}[-/]${year})`;
+// Figures with other digits joined to them are part of a longer number.
+const alone = (figure: string) => `(?<!\\d[-/._,]?)(?:${figure})(?![-/._]?\\d)`;
 
-/** Amounts, dates and times. No mask reaches inside them. */
-const kept = new RegExp(
+/** What anyone reads as a time, a date or a sum of money. No hidden number reaches into one. */
+const plain = new RegExp(
   [
-    // An amount never starts with a zero, so a marked phone number is still a phone number.
-    `(?<![a-z])rp${gap}${rupiahFigure}`,
-    `(?<![a-z])(?:${codes})(?![a-z])${gap}${codeFigure}`,
-    `(?<![\\d.,])(?!628)[1-9]\\d{3,}0{6}(?=[^\\S\\n]?(?:${codes})(?![a-z]))`,
-    `(?<!\\d(?:${joiner}|\\.)?)${numericDate}(?!(?:${joiner}|\\.)?\\d)`,
-    // In `1 January 10, 2000` the 10 is a day, and the 1 belongs to whatever came before.
-    `(?<![\\d.,])${day}[ \\-.]?(?:${months})(?![a-z])\\.?[ \\-.,]{0,2}(?:${year}|\\d\\d(?!,? ${year}(?![-/.]?\\d)))(?!\\d)`,
-    `(?<![a-z])(?:${months})(?![a-z])\\.?[ -]?(?:${day}(?:st|nd|rd|th)?,? )?${year}(?!\\d)`,
-    `(?<![\\d.:])\\d{1,2}:\\d\\d(?::\\d\\d)?(?![\\d:])`,
-    `(?<![\\d.])(?:[01]?\\d|2[0-3])\\.[0-5]\\d\\.[0-5]\\d(?!\\d|\\.\\d)`,
+    "\\[@\\d+\\]",
+    "(?<![\\d:])(?:[01]?\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?(?![\\d:])",
+    "(?<![\\d.])(?:[01]?\\d|2[0-3])\\.[0-5]\\d(?= ?(?:wib|wita|wit)\\b)",
+    alone(`${period} ?[${dashes}] ?${period}|${date}`),
+    alone("[1-9]\\d{0,2}(?:(?:\\.\\d{3}){1,4},\\d\\d|(?:,\\d{3}){1,4}\\.\\d\\d)"),
   ].join("|"),
   "gi",
 );
 
-const separator = `(?:[^\\S\\n]?${joiner}[^\\S\\n]?|\\)[^\\S\\n]?|[^\\S\\n]\\(|[^\\S\\n]{1,3})`;
-// A mark before one to three digits is a thousands or decimal mark. Before four or more it
-// parts two numbers, as in a list of phone numbers or a card and its expiry.
-const fraction = "\\d{1,3}(?![\\d/])";
-const spaced = `(?:[^\\S\\n]{1,3}|[^\\S\\n]?${joiner}[^\\S\\n]|[^\\S\\n]${joiner})`;
-const groups = `(?:(?!${spaced}\\d+(?:\\.\\d+){2})${separator}\\d+)*`;
-const numberRun = new RegExp(
-  [
-    // `BCA-1234567890`: one word, then a run too long to be a serial. A code with more parts
-    // before its digits, such as `INV/20251003/MPL/3456789012`, stays.
-    `(?=\\d{10,19}(?![a-z0-9_]|[-_/][a-z]))(?<=(?<![\\w/\\]-])[a-z]+[-_/])\\d+${groups}(?!\\d|[.,]${fraction})`,
-    // A phone number after a word.
-    `(?<=[a-z]\\d{0,3}[-_/])(?:\\+?62|0)\\.?8\\d(?:(?:[-_.]| (?=\\d{3}))?\\d){7,11}${groups}(?!\\d|[.,]${fraction})`,
-    // Digits glued to letters, or joined to them, are a reference code and stay.
-    `(?<![a-z0-9_])(?<![a-z0-9_][-_/])(?!(?<=\\d[.,])(?!(?:62|0)\\.8)${fraction})(?:` +
-      [
-        // A card, whatever follows it.
-        `\\d{4}([ -])\\d{4}\\1\\d{4}\\1\\d{4}(?!(?:${separator}|\\.)?\\d)`,
-        // A phone number written with dots.
-        "\\(?(?:\\+62|62|0)\\.?8\\d{1,2}(?:\\.\\d{2,5}){2,3}(?!\\d|\\.\\d)",
-        // Dot groups that are not thousands, as some banks print an account.
-        `(?:\\+|\\()?(?!\\d{1,3}(?:\\.\\d{3})+(?!\\.?\\d))\\d+(?:\\.\\d+){2,}(?:${separator}\\d+(?![.,]?\\d))*`,
-        `(?:\\+|\\()?\\d+${groups}(?!\\d|[.,]${fraction}(?!\\.8\\d\\d))`,
-      ].join("|") +
-      ")",
-  ].join("|"),
-  "gi",
-);
+// Thousands with no decimals read as money only beside rupiah, the one currency that runs to
+// billions. Other codes name things too, as in `IDPEL PLN`. No sum starts with a zero.
+const grouped = /^[1-9]\d{0,2}(?:(?:\.\d{3}){1,3}(?:,\d\d)?|(?:,\d{3}){1,3}(?:\.\d\d)?)$/;
+const rupiahBefore = /(?<![a-z])(?:rp|idr)[^\S\n]?[.:]?[^\S\n]{0,3}$/i;
+const rupiahAfter = /^[^\S\n]{0,3}idr(?![a-z])/i;
 
-/** Shorter runs are too short to be an Indonesian account, card, NIK or phone number. */
-const longest = { harmless: 9, phone: 14 };
+const tag = /\[[#@]\d+\]/g;
+const squash = (value: string) => value.replace(/\s+/g, " ").trim();
+const blank = (found: string) => "\0".repeat(found.length);
 
-function maskRun(run: string, ...rest: unknown[]): string {
-  const [at, text] = rest.slice(-2) as [number, string];
-  const digits = run.replace(/\D/g, "");
-  if (digits.length <= longest.harmless) return run;
-  const phone =
-    digits.length <= longest.phone &&
-    (/^(?:62|0)8/.test(digits) || run.startsWith("+62") || run.startsWith("(0"));
-  if (phone) return "[phone]";
-  // The label may sit in the cell or on the line above.
-  if (digits.length === 16 && /\b(?:NIK|KTP)\b\D{0,15}$/i.test(text.slice(Math.max(0, at - 20), at)))
-    return "[nik]";
-  let masked = digits.length - 4;
-  return run.replace(/\d/g, (digit) => (masked-- > 0 ? "*" : digit));
+type Hidden = { readonly name: string; readonly original: string };
+type Part = { readonly text: Redacted; readonly hidden: ReadonlyArray<Hidden> };
+
+/** One numbering for a whole email: the same digits, or the same address, take the same tag. */
+function numbering() {
+  const counts = { "#": 0, "@": 0 };
+  const names = new Map<string, string>();
+  const originals = new Map<string, string>();
+  const nameOf = (kind: "#" | "@", key: string, original: string) => {
+    let name = names.get(kind + key);
+    if (name === undefined) {
+      name = `[${kind}${++counts[kind]}]`;
+      names.set(kind + key, name);
+      originals.set(name, original);
+    }
+    return name;
+  };
+  return { nameOf, originals };
 }
 
-function maskOnce(text: string): string {
-  const parts: string[] = [];
-  let at = 0;
-  for (const match of text.matchAll(kept)) {
-    parts.push(text.slice(at, match.index).replace(numberRun, maskRun), match[0]);
-    at = match.index + match[0].length;
+function hidePart(
+  source: string,
+  nameOf: ReturnType<typeof numbering>["nameOf"],
+  isSender: boolean,
+): Part {
+  // A tag the email wrote itself must not stand for one of ours.
+  let text = source.replace(/\[(?=[#@]\d)/g, "(");
+  // A sender keeps its domain, which says which bank sent the mail.
+  if (isSender) text = text.replace(localPart, "***@");
+  const found: Array<Hidden & { at: number }> = [];
+  let open = isSender
+    ? text.replace(senderDomain, blank)
+    : text.replace(address, (original, at: number) => {
+        found.push({ at, original, name: nameOf("@", original, original) });
+        return blank(original);
+      });
+  open = open.replace(plain, blank);
+  for (const { 0: original, index: at } of open.matchAll(run)) {
+    const digits = original.replace(/\D/g, "");
+    if (digits.length <= longest) continue;
+    const money =
+      grouped.test(original) &&
+      (rupiahBefore.test(text.slice(Math.max(0, at - 12), at)) ||
+        rupiahAfter.test(text.slice(at + original.length, at + original.length + 8)));
+    if (!money) found.push({ at, original, name: nameOf("#", digits, original) });
   }
-  parts.push(text.slice(at).replace(numberRun, maskRun));
-  return parts.join("");
+  found.sort((a, b) => a.at - b.at);
+  const out: string[] = [];
+  let end = 0;
+  for (const { at, original, name } of found) {
+    out.push(text.slice(end, at), name);
+    end = at + original.length;
+  }
+  out.push(text.slice(end));
+  return { text: out.join("") as Redacted, hidden: found };
 }
 
-// A mask can part two numbers that one run had joined, so what it uncovers gets a second look.
-function maskNumbers(text: string): string {
-  const once = maskOnce(text);
-  return once === text ? once : maskOnce(once);
+/** What a tag becomes where no amount, date or reference cites it. */
+const masked = ({ name, original }: Hidden) =>
+  name[1] === "@" ? "[email]" : `••••${original.replace(/\D/g, "").slice(-4)}`;
+
+/**
+ * An email with its long numbers and addresses tagged, and the way back. The originals stay
+ * inside `reveal`: they leave only where a field that must be read cites them.
+ */
+export function hide(email: { from: string; subject: string; text: string }) {
+  const { nameOf, originals } = numbering();
+  const sender = hidePart(email.from, nameOf, true);
+  const subject = hidePart(email.subject, nameOf, false);
+  const text = hidePart(email.text, nameOf, false);
+  const parts = [text, subject, sender].map((part) => ({ ...part, squashed: squash(part.text) }));
+
+  const reveal = (items: ReadonlyArray<ExtractedItem>) => {
+    const cited = new Set(
+      items.flatMap((item) =>
+        [
+          item.amountText,
+          item.feeText,
+          item.totalText,
+          item.statedIdrText,
+          item.dateText,
+          item.timeText,
+          item.referenceText,
+        ].flatMap((value) => value?.match(tag) ?? []),
+      ),
+    );
+    const shown = (hidden: Hidden) =>
+      cited.has(hidden.name) ? hidden.original : masked(hidden);
+
+    // The same digits may be grouped two ways, so a field takes the spelling found where the
+    // model copied it from.
+    const restore = (value: string) => {
+      if (!value.match(tag)) return value;
+      const needle = squash(value);
+      const from = parts.find((part) => part.squashed.includes(needle));
+      let next = from?.squashed.slice(0, from.squashed.indexOf(needle)).match(tag)?.length ?? 0;
+      return value.replace(tag, (name) => {
+        const here = from?.hidden[next++];
+        if (here?.name === name) return shown(here);
+        const original = originals.get(name);
+        return original === undefined ? name : shown({ name, original });
+      });
+    };
+    const optional = (value: string | null) => (value === null ? null : restore(value));
+    const whole = (part: Part) => {
+      let next = 0;
+      return part.text.replace(tag, () => shown(part.hidden[next++]!)) as Redacted;
+    };
+
+    return {
+      items: items.map((item): ExtractedItem => ({
+        ...item,
+        amountText: restore(item.amountText),
+        feeText: optional(item.feeText),
+        totalText: optional(item.totalText),
+        statedIdrText: optional(item.statedIdrText),
+        dateText: optional(item.dateText),
+        timeText: optional(item.timeText),
+        accountText: optional(item.accountText),
+        referenceText: optional(item.referenceText),
+        itemText: optional(item.itemText),
+        note: optional(item.note),
+        parties: item.parties.map((party) => ({ ...party, text: restore(party.text) })),
+      })),
+      redacted: { sender: whole(sender), subject: whole(subject), text: whole(text) },
+    };
+  };
+
+  return { sender: sender.text, subject: subject.text, text: text.text, reveal };
 }
 
+/** A label with no way back: a long number keeps its last four digits. */
 export const redact = (text: string): Redacted =>
-  maskNumbers(text.replace(email, "[email]")) as Redacted;
-
-/** A From header. The domain stays: it says which bank sent the mail. */
-export const redactSender = (from: string): Redacted =>
-  maskNumbers(from.replace(localPart, "***@")) as Redacted;
+  hide({ from: "", subject: "", text }).reveal([]).redacted.text;

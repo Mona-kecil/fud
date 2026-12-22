@@ -12,11 +12,12 @@ import {
   klikbcaRefundEmail,
 } from "../../../tests/fixtures/klikbca";
 import { incomingReceipt, onlineReceipt, walletReceipt } from "../../../tests/fixtures/receipt";
+import { madeFixtures } from "./made.ts";
 
 /** The account holders the fixtures name. JAMIE SAMPLE is a beneficiary in V1's, so not one. */
 export const OWNER_NAMES = ["ALEX EXAMPLE", "NARA CONTOH", "Nora Vale"];
 
-export type Group = "bca" | "klikbca" | "apple" | "grab" | "receipt";
+export type Group = "bca" | "klikbca" | "apple" | "grab" | "receipt" | "made";
 export type Half = "tune" | "test";
 export type Fixture = { name: string; group: Group; email: EmailPayload };
 
@@ -57,6 +58,9 @@ export type ExpectedItem = {
   counterparty?: string | undefined;
   occurredAt?: number | undefined;
   reference?: string | undefined;
+  account?: string;
+  /** The instant, the reference and the account must all be what the email prints. */
+  exact?: boolean;
 };
 
 /** V1 read no receipt from these. Checked by hand against the total each one prints. */
@@ -66,6 +70,8 @@ const checkedByHand: Record<string, { amountMinor: number; currency: string }> =
 };
 
 export function expectedFor({ name, group, email }: Fixture): ExpectedItem[] {
+  const made = madeFixtures.find((fixture) => fixture.name === name);
+  if (made) return made.expected;
   const { result } = parseAttempt(email);
   if (group === "grab") {
     // V1 kept the trip and no Transaction. V2 posts the receipt: the ride was paid some way.
@@ -126,4 +132,7 @@ function split(all: ReadonlyArray<string>): Map<string, Half> {
 
 const halves = split([...names]);
 
-export const evalSet = fixtures.map((fixture) => ({ ...fixture, half: halves.get(fixture.name)! }));
+export const evalSet: ReadonlyArray<Fixture & { half: Half }> = [
+  ...fixtures.map((fixture) => ({ ...fixture, half: halves.get(fixture.name)! })),
+  ...madeFixtures.map((fixture) => ({ ...fixture, half: "tune" as const })),
+];

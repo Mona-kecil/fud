@@ -86,6 +86,15 @@ export function differences(
     !(item.reference && squashed(want.reference).endsWith(squashed(item.reference)))
   )
     note("reference", want.reference, item.reference);
+  // A made fixture knows what it printed, so a near reading is a miss.
+  if (want.exact) {
+    if (want.occurredAt !== item.occurredAt)
+      note("instant", new Date(want.occurredAt!).toISOString(), new Date(item.occurredAt).toISOString());
+    if (squashed(want.reference ?? "") !== squashed(item.reference ?? ""))
+      note("whole reference", want.reference, item.reference);
+    if (want.account && !item.accountText?.endsWith(want.account))
+      note("account", want.account, item.accountText);
+  }
   return wrong;
 }
 

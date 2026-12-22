@@ -107,6 +107,7 @@ const refusals = new Set([
   "LANGUAGE",
   "BLOCKLIST",
   "PROHIBITED_CONTENT",
+  "IMAGE_SAFETY",
   "SPII",
 ]);
 const cuts = new Set(["MAX_TOKENS", "CONTINUATION"]);
@@ -117,7 +118,11 @@ const read = (body: string, offered: ReadonlySet<string>) =>
     const envelope = decodeEnvelope(body);
     if (envelope._tag === "None") return yield* Effect.fail(unavailable("badResponse", 200));
     const { promptFeedback, candidates } = envelope.value;
-    if (promptFeedback?.blockReason) return yield* unreadable("refused");
+    const block = promptFeedback?.blockReason;
+    if (block)
+      return refusals.has(block)
+        ? yield* unreadable("refused")
+        : yield* Effect.fail(unavailable("badResponse", 200));
     const candidate = candidates?.[0];
     const finish = candidate?.finishReason ?? "";
     if (cuts.has(finish)) return yield* unreadable("cutShort");

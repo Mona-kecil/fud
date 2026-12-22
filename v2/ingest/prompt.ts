@@ -11,7 +11,7 @@ const rules = [
   "Fields:",
   '- amountText: the main amount of the movement with its currency marker, as written, such as "IDR 33,000.00" or "Rp 275.000". Always copy an occurrence of the figure that carries a marker; never copy a bare figure.',
   "- feeText: a separate fee or admin charge for the same movement, with its marker, as written. Null when none.",
-  "- totalText: a total the message states for the movement, next to a label such as Total, Total Payment or Total Bayar, with its marker, as written. Copy an occurrence that carries a marker when there is one. Null when none.",
+  "- totalText: what the message says was paid or charged in all, next to a label such as Total, Total Payment or Total Bayar, with its marker, as written. Give it whenever the message states it, even when it repeats amountText. Copy an occurrence that carries a marker when there is one. Null when none.",
   "- statedIdrText: when the charge is in another currency and the message writes the rupiah amount, that amount with its marker, as written. Null otherwise.",
   '- dateText: the date of the movement as written, without the time, such as "03 Sep 2025". Null when none.',
   '- timeText: the time as written, with any AM or PM, zone or offset written beside it, such as "08:09:10", "1:30PM" or "12:06:55 WIB". Null when none.',
@@ -24,7 +24,7 @@ const rules = [
   '- note: the remark or description line as written. For a ride, the pickup and drop-off lines as written, joined by " -> ". Null when none.',
   "- suggestedCategoryId: the id of the one category below that fits this movement. Null when none fits.",
   "- categorySure: true only when a merchant name, item or remark in the message shows the category plainly. False when you guess, when the only clue is a person's name or a bank, and when suggestedCategoryId is null.",
-  "Digits of account and card numbers are masked. Amounts and dates are not.",
+  "A tag such as [#1] or [@1] stands for a hidden number or address. Copy it like any other text, brackets included.",
 ].join("\n");
 
 const jakartaIso = (ms: number) =>

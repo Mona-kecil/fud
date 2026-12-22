@@ -31,6 +31,7 @@ const lineEnds = new Set([
 ]);
 
 const tagStart = /<(\/?)([A-Za-z][^\s/<>]*)|<[!?/]/y;
+const wholeTag = /<\/?[A-Za-z][^<>]*>/;
 
 const isSpace = (char: string | undefined) => char !== undefined && /\s/.test(char);
 
@@ -60,8 +61,9 @@ function tagEnd(html: string, from: number): number {
       continue;
     }
     at = html.indexOf(quote, value + 1);
-    // A quote that never closes, or closes in the middle of a word, ran away with the text.
-    if (at === -1 || !/[\s/>]/.test(html[at + 1] ?? "")) return plainEnd(html, from);
+    // A quote that never closes, closes in the middle of a word, or holds a whole tag ran away.
+    if (at === -1 || !/[\s/>]/.test(html[at + 1] ?? "") || wholeTag.test(html.slice(value + 1, at)))
+      return plainEnd(html, from);
   }
   return -1;
 }
@@ -115,13 +117,13 @@ function stripTags(html: string): string {
     else if (closing && (name === "td" || name === "th")) out.push(" | ");
     else out.push(" ");
     if (!closing && name !== undefined && rawText.has(name) && !unclosed.has(name)) {
-      const close = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+      // A style or title that holds a whole tag lost its end and found a later one's.
+      const either = name === "script" ? "" : `|${wholeTag.source}`;
+      const close = new RegExp(`(</${name}(?=[\\s/>]))${either}`, "gi");
       close.lastIndex = at;
       const found = close.exec(html);
-      if (!found) {
-        unclosed.add(name);
-        continue;
-      }
+      if (!found) unclosed.add(name);
+      if (!found?.[1]) continue;
       const after = tagEnd(html, found.index + found[0].length);
       at = after === -1 ? found.index + found[0].length : after + 1;
     }

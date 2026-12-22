@@ -147,9 +147,12 @@ function scaledRupiah(text: string): Money | null | undefined {
   return { amount: Minor.make(rupiah * 100), currency: "IDR" };
 }
 
-const scaleAfterDigit = /\d\s+(?:ribu|juta|miliar|milyar|triliun)\b/i;
+const scaleAfter = /^\s*(?:ribu|juta|miliar|milyar|triliun|rb|jt)\b/i;
+// `satu` alone is a count. A spoken sum names its currency or its scale.
+const saysMoney = /\b(?:rupiah|rp|(?:se)?(?:ribu|juta|miliar|milyar|triliun))\b/i;
 
 function spokenRupiah(spoken: string): Money | null {
+  if (!saysMoney.test(spoken)) return null;
   const value = parseSpokenNumber(spoken);
   return value === null || !Number.isSafeInteger(value * 100)
     ? null
@@ -159,36 +162,45 @@ function spokenRupiah(spoken: string): Money | null {
 const dash = "[-\\u2012-\\u2015\\u2212]";
 const markers = `(?:rp\\.?|${[...knownCurrencies].join("|")})`;
 // A minus against the number or its marker, or one that opens the text before the marker.
-// `Total - Rp 5.000` uses its dash to separate. `*` is what redaction leaves of a digit.
+// `Total - Rp 5.000` and `Total-Rp 5.000` use a dash to separate. `*` and `•` hide digits.
 const noAmount = new RegExp(
-  `(?:${dash}|\\*|(?:${dash}|(?:^|\\()\\s*${dash}\\s*)${markers}\\s*[:=]?)$`,
-  "i",
+  `(?:${dash}|[*•]|(?:(?<![\\p{L}\\p{N}])${dash}|(?:^|\\()\\s*${dash}\\s*)${markers}\\s*[:=]?)$`,
+  "iu",
 );
 
 const textBefore = (text: string, number: RegExpExecArray) => text.slice(0, number.index).trimEnd();
+const textAfter = (text: string, number: RegExpExecArray) =>
+  text.slice(number.index + number[0].length);
 
+// A marker may hang on a label, as in `(Rp`, `Total:Rp` and `Debit/Rp`, or carry a unit: `IDR/bulan`.
 const markedBefore = (text: string, number: RegExpExecArray) =>
-  currencyOf(textBefore(text, number).split(/\s+/).pop()?.replace(/[:=]$/, ""));
+  currencyOf(
+    textBefore(text, number)
+      .split(/\s+/)
+      .pop()
+      ?.split(/[:=(/]|(?<=\p{L})-/u)
+      .filter(Boolean)
+      .pop(),
+  );
 
 const markedAfter = (text: string, number: RegExpExecArray) =>
   currencyOf(
-    text
-      .slice(number.index + number[0].length)
+    textAfter(text, number)
       .trim()
       .split(/\s+/)[0]
-      ?.replace(/[.,;:]+$/, ""),
+      ?.split("/")[0]
+      ?.replace(/[.,;:)]+$/, ""),
   );
 
-/** The number a marker sits beside, else the first. `Order 5 IDR 50,000` reads 50,000. */
-function priceAmong(text: string, numbers: ReadonlyArray<RegExpExecArray>): RegExpExecArray {
-  const marks = (number: RegExpExecArray) => /[.,]/.test(number[0]);
-  const at = numbers.findIndex((number) => markedBefore(text, number));
-  if (at === -1) return numbers.find((number) => markedAfter(text, number)) ?? numbers[0]!;
-  // In `50.000 IDR 2 item` the marker closes the price and only happens to precede the count.
-  const previous = numbers[at - 1];
-  return previous && !marks(numbers[at]!) && marks(previous) && markedAfter(text, previous)
-    ? previous
-    : numbers[at]!;
+const currencyBeside = (text: string, number: RegExpExecArray) =>
+  markedBefore(text, number) ?? markedAfter(text, number);
+
+/** The one figure that can be the price, or none. A guess would post a wrong sum. */
+function only(numbers: ReadonlyArray<RegExpExecArray>): RegExpExecArray | null {
+  if (numbers.length === 1) return numbers[0]!;
+  // `5 IDR 50,000.00`: one of the two is written like money.
+  const written = numbers.filter((number) => /[.,]/.test(number[0]));
+  return written.length === 1 ? written[0]! : null;
 }
 
 export function parseMoney(text: string, defaultCurrency?: string): Money | null {
@@ -196,11 +208,20 @@ export function parseMoney(text: string, defaultCurrency?: string): Money | null
   if (scaled !== undefined) return scaled;
   const numbers = [...text.matchAll(/\d[\d.,]*\d|\d/g)];
   if (!numbers.length) return spokenRupiah(text);
-  const number = priceAmong(text, numbers);
-  if (noAmount.test(textBefore(text, number))) return null;
-  if (scaleAfterDigit.test(text))
-    return spokenRupiah(text) ?? spokenRupiah(text.slice(numbers[0]!.index));
-  const currency = markedBefore(text, number) ?? markedAfter(text, number) ?? defaultCurrency;
+  const marked = numbers.filter((number) => currencyBeside(text, number));
+  const inScale = (number: RegExpExecArray) => scaleAfter.test(textAfter(text, number));
+  if (marked.length > 1 && marked.some(inScale)) return null;
+  // `Pulsa 50 ribu IDR 51,500.00` names a product, then prices it.
+  if (marked.length ? marked.some(inScale) : numbers.some(inScale)) {
+    const first = numbers[0]!;
+    if (noAmount.test(textBefore(text, first))) return null;
+    if ((currencyBeside(text, first) ?? "IDR") !== "IDR") return null;
+    return spokenRupiah(text) ?? spokenRupiah(text.slice(first.index));
+  }
+  if (new Set(marked.map((number) => currencyBeside(text, number))).size > 1) return null;
+  const number = only(marked.length ? marked : numbers);
+  if (!number || noAmount.test(textBefore(text, number))) return null;
+  const currency = currencyBeside(text, number) ?? defaultCurrency;
   if (!currency) return null;
   const amount = parseNumber(number[0], decimalsOf(currency));
   return amount === null ? null : { amount, currency };

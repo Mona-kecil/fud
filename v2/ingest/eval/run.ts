@@ -18,9 +18,10 @@ import { gate, judge, type Entry } from "./score.ts";
 
 /**
  * Fixtures gemini-3.8-flash gets right, Grab receipts included: in each half, step 0's score on
- * V1's fixtures (21 tune, 22 test) plus every Grab receipt of that half (5 and 4).
+ * V1's fixtures (21 tune, 22 test) plus every Grab receipt of that half (5 and 4). Tune also
+ * holds the 6 made-up fixtures.
  */
-const BASELINE: Record<Half, number> = { tune: 26, test: 26 };
+const BASELINE: Record<Half, number> = { tune: 32, test: 26 };
 
 /** USD per 1M tokens, standard tier, through 2026-12-31. Output includes thinking. */
 const PRICE = { input: 0.75, output: 3.75 };

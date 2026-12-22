@@ -82,7 +82,8 @@ function resolveMoney(
 ): { money: Money; statedIdr: Minor | null } | Unresolvable {
   const amount = parseMoney(item.amountText);
   if (!amount || amount.amount <= 0) return fail("amount", item.amountText);
-  const fee = item.feeText === null ? null : parseMoney(item.feeText, amount.currency);
+  const marked = item.feeText === null ? null : parseMoney(item.feeText);
+  const fee = item.feeText === null ? null : (marked ?? parseMoney(item.feeText, amount.currency));
   const sums: number[] = [amount.amount];
   if (fee?.currency === amount.currency) sums.push(amount.amount + fee.amount);
   let money = amount;
@@ -95,9 +96,16 @@ function resolveMoney(
     if (fee.currency !== amount.currency) return fail("feeCurrency", item.feeText);
     money = { amount: Minor.make(amount.amount + fee.amount), currency: amount.currency };
   }
+  // A bare fee is any number in the email until a printed total holds it.
+  if (fee && !marked && !(item.totalText !== null && money.amount === amount.amount + fee.amount))
+    return fail("fee", item.feeText);
   let statedIdr: Minor | null = null;
   if (item.statedIdrText !== null) {
-    const stated = readFigure(item.statedIdrText, amount, sums);
+    const stated = readFigure(
+      item.statedIdrText,
+      amount,
+      money.currency === "IDR" ? [...sums, money.amount] : sums,
+    );
     if (!stated || stated.currency !== "IDR") return fail("statedIdr", item.statedIdrText);
     statedIdr = money.currency === "IDR" ? null : stated.amount;
   }

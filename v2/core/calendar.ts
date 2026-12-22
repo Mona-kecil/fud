@@ -187,15 +187,17 @@ function readHour(hour: number, after: string): { hour: number; rest: string } {
 }
 
 function takeClock(text: string): { clock: Clock | null; rest: string } {
-  const colon = /(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(text);
-  // A dotted time needs seconds or a marker, or a figure such as `1.30` would read as one.
-  const dotted =
-    /(?<!\d)(\d{1,2})\.(\d{2})(?:\.(\d{2})(?!\d)|(?=\s*[ap]\.?\s?m\b))/i.exec(text);
-  const time = colon && dotted ? (dotted.index < colon.index ? dotted : colon) : (colon ?? dotted);
+  // The dates are gone, so what is left was copied as a time: `14.30 WIB`, `7 PM`.
+  const colon = /(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?/.exec(text);
+  const other =
+    /(?<![\d.:]|\d,)(\d{1,2})(?:\.(\d{2})(?:\.(\d{2}))?(?![.,]?\d)|(?=\s*[ap]\.?\s?m\b))/i.exec(
+      text,
+    );
+  const time = colon && other ? (other.index < colon.index ? other : colon) : (colon ?? other);
   if (!time) return { clock: null, rest: text };
   const { hour, rest } = readHour(Number(time[1]), text.slice(time.index + time[0].length));
   return {
-    clock: { hour, minute: Number(time[2]), second: Number(time[3] ?? 0) },
+    clock: { hour, minute: Number(time[2] ?? 0), second: Number(time[3] ?? 0) },
     rest: `${text.slice(0, time.index)} ${rest}`,
   };
 }
