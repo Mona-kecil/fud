@@ -1,6 +1,6 @@
 # fud V2 architecture (draft)
 
-Status: draft for Owner review. Step 1 is built in `v2/core`. Step 2 is in progress.
+Status: draft for Owner review. Steps 1 and 2 are built in `v2/`. Step 3 is in progress.
 
 ## Goal
 
@@ -46,6 +46,8 @@ core/     pure rules and service interfaces; no I/O
   transfer.ts   which transfers need an own-account question
   repeating.ts  repeating series, money in and out
   tax.ts        tax-year summary
+  ground.ts     checks an Extraction against its source
+  match.ts      whether two sources describe one payment
   report.ts     PDF, XLSX, CSV building
   services.ts   Store, Ai, Fx, Gmail, Clock tags
   api.ts        HttpApi definition shared by server and UI
@@ -54,12 +56,16 @@ store/
   contract.ts   the tests every adapter passes
   d1/           Store implemented on D1
 ingest/   outside input → pending or posted transactions
-  gmail.ts      OAuth, search, fetch, sync cursor
-  redact.ts     masks account, card, NIK and phone numbers
-  extract.ts    any input → Gemini → Extraction
-  ground.ts     checks Extraction against the source
-  fx.ts         rate lookup
-  pipeline.ts   source → extraction → grounding → commit
+  senders.ts    which mail fud may open; the Gmail search; the sender check
+  gmail.ts      Google HTTP: token refresh, search, headers, body
+  html.ts       HTML → text
+  redact.ts     masks account, card, NIK, phone and email
+  prompt.ts     the prompt and its JSON schema
+  gemini.ts     Ai over Gemini
+  fx.ts         Fx over Frankfurter
+  plan.ts       one read source → the edits it makes; pure
+  sync.ts       one step of a mailbox run
+  eval/         V1 fixtures through extract and ground
 mcp/      tool schemas and grant checks over core and ingest
 ui/       Effect UI app, built to static files; talks to the server through the HttpApi client
 worker.ts builds the Layers; fetch → api, mcp, static files; scheduled and queue → ingest
@@ -162,6 +168,7 @@ export type ExtractedItem = {
   referenceText: string | null;
   bankTransfer: boolean;
   suggestedCategoryId: string | null;
+  categorySure: boolean;
   itemText: string | null;
   note: string | null;
 };
@@ -171,12 +178,24 @@ export declare function resolveItem(
   context: { ownerNames: ReadonlyArray<string>; receivedAt: number; zone: TimeZone },
 ): ResolvedItem | Unresolvable;
 
-export type PendingReason = "grounding" | "draft" | "fx";
+export type PendingReason = "grounding" | "draft" | "fx" | "duplicate";
+
+export type Sender =
+  | { kind: "domain"; domain: string }
+  | { kind: "forwarded"; subject: string };
+
+export type Settings = {
+  zone: TimeZone;
+  transferCheckMinIdr: Minor;
+  ownerNames: ReadonlyArray<string>;
+  senders: ReadonlyArray<Sender>;
+};
 
 export type Transaction = {
   id: string;
   sourceId: string;
   itemIndex: number;
+  alsoSourceIds: ReadonlyArray<string>;
   status: "posted" | "pending";
   pendingReason: PendingReason | null;
   occurredAt: number;
@@ -232,7 +251,7 @@ export type Edit =
   | { op: "set"; entity: "taxYear"; year: number; set: { lockedAt: number | null } }
   | { op: "set"; entity: "settings"; set: Partial<Settings> };
 
-export type Guard = { gmailConnectionId: string };
+export type Guard = { gmailConnectionId?: string; head?: number };
 
 export type CommitError =
   | YearLocked | YearHasPending | Conflict | Duplicate | NotFound | GuardFailed | StoreError;
@@ -247,6 +266,8 @@ export type CommitError =
 **The change number is the lock.** `changes` has the primary key `(ownerId, seq)`, and a commit writes the number after the one it loaded. If another commit landed in between, that number is taken, the batch rolls back, and `commit` loads and plans again. It gives up with `Conflict` after five tries. A commit that lands therefore planned against the current rows. No row needs a version column.
 
 **Guards sit in the same batch.** The insert into `changes` selects from the live Gmail connection, or from a live write grant when the actor is an agent. When neither exists it inserts nothing, the entries break their foreign key, and the batch rolls back with `GuardFailed`. If another commit took the number as well, the entries collide with that commit's entries instead. The batch still rolls back, and the next try returns `GuardFailed`. The grant check comes from the actor, so no MCP tool can forget it. This is the only foreign key in the schema.
+
+**`head` pins a plan to what it read.** Ingestion picks a match and a category from rows it read before the commit. It passes the change number it read. If that number has moved, `commit` fails with `Conflict` at once, and ingestion reads and plans again. The model is not called again.
 
 Rules in `planCommit`:
 
@@ -279,29 +300,72 @@ Gmail search (Owner's sender list)
   → discard body
 ```
 
-- **Sender patterns are data.** Each Owner keeps a list of domain wildcards, such as `*example-bank.co.id`. A shared default list ships as seed data. Owners add and remove patterns in the UI or through MCP. No bank appears in code. A pattern matches the sender's domain, including subdomains, never the display name or the local part. Gmail search runs only over these domains, so fud never opens other mail.
-- **Authenticated senders only.** Before fetching a body, fud reads the `Authentication-Results` header Gmail adds and requires DMARC to pass for the matched domain. A forged bank email from another server never reaches the record.
+- **Senders are data.** `settings.senders` lists the mail fud may open. A shared default list ships as seed data. Owners change it in the UI or through MCP, and undo works. No bank appears in code. There are two kinds:
+  - `domain` matches the sender's address domain and its subdomains, never the display name or the local part.
+  - `forwarded` matches mail the Owner sent from the connected mailbox with that exact subject. V1 read forwarded Apple receipts this way.
+
+  Gmail search covers only these, so fud never opens other mail. A new sender starts a run over the whole consent window. Known message ids cost nothing.
+- **Authenticated senders only.** Before fetching a body, fud reads the `Authentication-Results` header Gmail adds and requires DMARC to pass for the matched domain. A forwarded message must carry Gmail's `SENT` label instead. A forged bank email from another server never reaches the record.
 - Bank newsletters from a matched domain cost one extraction each and return zero items.
 - **Redaction** runs before any AI call. It masks account and card numbers down to the last four digits, and masks NIK, phone numbers and email addresses. Amounts and dates stay.
-- **One call per email** returns the items and a suggested category from the Owner's own list. V1's separate Payee AI call goes away. A saved Owner choice for that Payee always wins.
+- **One call per email** returns the items and a category from the Owner's own list, with `categorySure`. V1's separate Payee AI call goes away. A sure answer becomes the Payee's category, an unsure one its suggestion. A Payee that has a category keeps it. The model never sees `internal` categories, since a wrong one would hide money from Spent.
 - **Media** (receipt photos, voice notes, PDFs) goes to Gemini through the egress Worker, as in V1.
 - **The model copies, code decides.** The model returns text exactly as written and labels from fixed lists. It never computes. `resolveItem` in `core` parses amounts and dates, uses a stated total or adds the fee, falls back to the receive time when the email has no date, and picks the counterparty from the parties after dropping the Owner's own names. It is pure and unit-tested.
 - **Grounding** checks that every `*Text` field and the chosen party appear verbatim in the redacted text, the subject or the sender. A failure posts the row as `pending: grounding`, out of every total until fixed. Media has no text to check, so media items always start as `pending: draft`.
 - **Extract once.** The stored Extraction is the record. fud re-extracts a source only when the Owner asks, and that re-extraction is a `commit` with a trail.
 - **Dedupe** by Owner, mailbox and message id, then by Owner and reference.
-- **Same payment, two sources.** A merchant receipt and a bank alert often describe one charge. When a new item matches a posted row from another source on amount, currency and direction within a short time window, fud links it to that row as a second source instead of posting a new row. A near match goes to `pending` for the Owner to confirm.
+- **An email the model cannot read** (refused, cut short, or no usable body) becomes a source with no Extraction. It shows as unread and never blocks the run. An outage does block it: the run stops, keeps its place and tries again.
+- **Same payment, two sources.** See below.
 - **Bodies** never reach the database, R2 or logs.
+
+### Same payment, two sources
+
+A merchant receipt and a bank alert often describe one charge. Posting both counts the money twice. Linking two real payments loses one. V1's record shows both cases: 262 Grab receipts pair with a bank charge of the same amount that prints their booking code, almost all within an hour. The record also holds 82 pairs of separate payments with the same amount within an hour. So amount and time alone never link.
+
+`core/match.ts` compares a new item with live rows. A row is a candidate when it has the same direction, currency and amount, and no source from the item's sender domain. Two alerts from one bank are two payments, and one charge takes one receipt per sender.
+
+| Evidence | Result |
+| --- | --- |
+| Same reference and same money, from any sender | link |
+| One side's reference appears as a word in the other's counterparty or reference, same money, within 3 days, one candidate | link |
+| The counterparties share a distinctive word, same money, within 1 hour, one candidate | link |
+| Same money within 1 hour, names differ, or more than one candidate fits | post as `pending: duplicate` |
+| One side's reference appears in the other, the money differs, within 3 days | post as `pending: duplicate` |
+| Anything else | a new row |
+
+To link is to add the source to the row's `alsoSourceIds`, and to fill an empty note. The first row keeps its counterparty and time. A pending duplicate stays out of every total until the Owner answers: the same payment (delete it, link its source) or another one (post it). The screen finds the candidates again with the same function, so the row stores no pointer.
+
+A row in a locked year cannot take a link. The item then becomes `pending: duplicate`.
+
+V2 refuses a second row with the same reference. When the money or direction differs, as with a refund, the new row leaves `reference` empty and the Extraction keeps the text.
+
+**Receipts with no bank charge post.** V1 kept 286 Grab receipts out of the record because no BCA charge printed their code. V2 posts such receipts, since the ride was paid some other way. A wallet top-up then needs an `internal` category, or the money counts at the top-up and again at the ride. Rows from V1 stay as they are.
+
+### Mailbox runs
+
+A run covers one mailbox from its last finished time to now. Its place lives on the connection row: run id, window, page token, and a lease that lets one job work at a time.
+
+- **One email per job.** A job claims the lease, lists the page, drops ids it knows, reads the first one left, commits it, and queues the next job. The free D1 plan allows 50 statements per job, and one email needs about 20.
+- **The database holds the progress.** A lost or repeated job lists the same page and drops the same known ids. Ids refused by the header check leave no source, so the queue message carries them. If that message is lost, they are checked again and refused again.
+- **The window closes last.** `syncedThrough` moves only when the last page is empty of new ids. The next run starts ten minutes before it.
+- **Cron** runs every five minutes. It starts due runs, resumes stalled ones, and retries rows in `pending: fx`.
+- **Disconnect** deletes the connection row. Every commit carries that connection as its guard, so a job in flight writes nothing after it.
+- **A refused refresh token** marks the connection `reconnect` and stops its runs until the Owner signs in to Google again.
+
+The mailbox state is not part of the record. It has its own service, `Mailboxes`, with a memory and a D1 adapter and one contract.
+
+Connecting and disconnecting Gmail need a signed-in screen, so they come with the UI. Until then V2 can use a connection carried over from V1.
 
 ### Evaluation
 
-V1 fixtures become an eval set. Each fixture keeps the V1 Parser output as the expected result. `pnpm eval:extract` runs every fixture through `extract` and `ground` and reports matches, misses and wrong amounts. A wrong amount that passes grounding fails the run. Fixtures from any new bank join the set the same way.
+V1 fixtures become an eval set. Each fixture keeps the V1 Parser output as the expected result. `pnpm eval` runs every fixture through `extract` and `ground` and reports matches, misses and wrong amounts. A wrong amount that passes grounding fails the run. Fixtures from any new bank join the set the same way.
 
 ## Foreign currency
 
 1. If the email states the IDR amount charged, use it. `rateSource: "statement"`. This is what the bank took, so it beats any market rate.
-2. Otherwise call Frankfurter once for that currency and the transaction's date: `GET https://api.frankfurter.app/<date>?from=<currency>&to=IDR`. It is free, needs no key and serves historical rates. Store the rate on the row. `rateSource: "frankfurter"`.
+2. Otherwise call Frankfurter once for that currency and the transaction's date: `GET https://api.frankfurter.dev/v1/<date>?base=<currency>&symbols=IDR`. It is free, needs no key and serves historical rates. Store the rate and the date it is for on the row; a weekend gets Friday's. `rateSource: "frankfurter"`.
 3. Cache rates by currency and date, so a backfill makes one call per currency per day.
-4. If Frankfurter lacks the currency or fails, the row stays `pending: fx` and the Owner types the rate. `rateSource: "owner"`.
+4. If Frankfurter lacks the currency or fails, the row stays `pending: fx`. Cron tries again, and the Owner can type the rate. `rateSource: "owner"`.
 
 The call sends only a currency code and a date. Rates are stored, never fetched again, so a filed year never changes.
 
@@ -370,13 +434,14 @@ Build and test the migration on a copy of production D1. Run it on production at
 | V1 table | V2 |
 | --- | --- |
 | `transactions` | `transactions`, same ids. `debit`/`credit` → `out`/`in`. A deleted row stays deleted, and a change records who deleted it and when |
-| `inboundEmails` | `sources` (gmail), same ids. A parsed email or Grab receipt gets an Extraction with `model: "parser:<id>"` and one item built from V1's stored values. An unrecognized one gets zero items. A failed one gets no Extraction, so step 3 can read it again |
+| `inboundEmails` | `sources` (gmail), same ids. A parsed email or Grab receipt gets an Extraction with `model: "parser:<id>"` and one item built from V1's stored values. An unrecognized one gets zero items. A failed one gets no Extraction |
 | `ingestionSources` | `sources` (upload, csv, manual), same ids. An open draft becomes a `pending: draft` transaction. Rejected and expired drafts keep only their source |
 | `grabReceipts` | `transactions.note` on the matching ride or tip, as V1 labels it. The receipt itself stays in its source's Extraction |
 | `payees`, `payeeAiGroups` | `payees`. The category V1 shows, whether saved, matched by rule or guessed with confidence, becomes the category. An unsure guess becomes the suggestion |
 | `domain/groups.ts` | `categories`, seeded per Owner with the same ids and Indonesian labels. `own` → internal, the rest → spending |
 | incoming money in V1 | a seeded income category on the row. A row whose Payee is in `own` stays internal |
 | foreign rows | `pending: fx`. V1 leaves them out of Spent, and V2 does too until step 3 adds the rate |
+| `gmailConnections.sources` | `settings.senders`: each V1 source becomes its sender domain, and Apple becomes its forwarded subjects |
 | `ownerSpendingRules` | `settings.transferCheckMinIdr` from V1 `alertIdr` × 100 (rupiah to minor units), history into `changes`. Pace thresholds drop with pace |
 | `groupChangeBatches` (applied) | `changes`, in order. A closing `migration` change covers any Payee whose category moved outside a batch, so undo of an old batch refuses when it should. A batch that confirmed the category V1 already showed changed nothing, so it leaves no change |
 | `repeatingPaymentEnds` | dismissed series, with the amount taken from the series V2 finds up to that payment |
@@ -412,8 +477,8 @@ Each step ends in a state a reviewer can check.
    - Gemini extraction on the V1 email fixtures, scored against V1 Parser output. Gemini on sample media.
 1. **core**, test-first. Port the rules V1 tests pin: day boundaries, spent, dedupe keys, reports. Pace is dropped from V2 for now.
 2. **store/d1** with the `Store` contract tests, plus the migration and migration check on a production copy.
-3. **ingest** with the eval set green.
-4. **mcp** on core and ingest.
+3. **ingest**, in three parts. (a) Read one email: text, redaction, prompt, Gemini, with the eval set green. (b) Record it: matching, categories, rates, the edits. (c) Mailbox runs: senders, Gmail, the queue and cron.
+4. **mcp** on core and ingest. This adds reading a source again when the Owner asks.
 5. **ui** on the HttpApi.
 6. **Cutover.** Create the production V2 database and add the migration command that writes to it. Today the command writes only to a local rehearsal database. Then run the migration, switch routes, delete V1.
 
