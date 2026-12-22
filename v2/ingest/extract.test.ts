@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
-import { category } from "../core/fixtures.ts";
+import { blank, category } from "../core/fixtures.ts";
+import type { ExtractedItem } from "../core/model.ts";
 import { Ai, type ExtractInput } from "../core/services.ts";
 import { extract, type Email } from "./extract.ts";
 
@@ -11,7 +12,11 @@ const email: Email = {
   html: "<p>Rekening 9876543210 milik budi@contoh.test</p><p>IDR 33,000.00</p>",
 };
 
-const read = async (over: Partial<Email> = {}, categories = [category("food", "spending")]) => {
+const read = async (
+  over: Partial<Email> = {},
+  categories = [category("food", "spending")],
+  items: ExtractedItem[] = [],
+) => {
   const inputs: ExtractInput[] = [];
   const result = await Effect.runPromise(
     Effect.result(
@@ -23,7 +28,7 @@ const read = async (over: Partial<Email> = {}, categories = [category("food", "s
               model: "gemini@fake" as const,
               promptVersion: "p",
               extractedAt: 2,
-              items: [],
+              items,
             });
           },
         }),
@@ -41,25 +46,44 @@ describe("extract", () => {
       expect(seen).not.toContain(secret);
     expect(inputs[0]).toMatchObject({
       from: "Bank Rekaan <***@bank.example>",
-      subject: "Transfer ke ******7890",
-      text: "Rekening ******3210 milik [email]\nIDR 33,000.00",
+      subject: "Transfer ke [#1]",
+      text: "Rekening [#2] milik [@1]\nIDR 33,000.00",
       receivedAt: 1_000,
     });
   });
 
   test("returns the Extraction with the text it is grounded against", async () => {
-    const { result, inputs } = await read();
+    const { result } = await read();
     expect(result).toMatchObject({
       _tag: "Success",
       success: {
         extraction: { model: "gemini@fake" },
         redacted: {
-          text: inputs[0]!.text,
-          subject: inputs[0]!.subject,
-          sender: inputs[0]!.from,
+          text: "Rekening ••••3210 milik [email]\nIDR 33,000.00",
+          subject: "Transfer ke ••••7890",
+          sender: "Bank Rekaan <***@bank.example>",
         },
       },
     });
+  });
+
+  test("a number the model cites as a reference comes back whole, and no other does", async () => {
+    const answer = {
+      ...blank,
+      amountText: "IDR 33,000.00",
+      referenceText: "[#1]",
+      accountText: "Rekening [#2]",
+    };
+    const { result } = await read({}, undefined, [answer]);
+    expect(result).toMatchObject({
+      success: {
+        extraction: {
+          items: [{ referenceText: "1234567890", accountText: "Rekening ••••3210" }],
+        },
+        redacted: { subject: "Transfer ke 1234567890" },
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("9876543210");
   });
 
   test("the model sees live categories and never an internal one", async () => {

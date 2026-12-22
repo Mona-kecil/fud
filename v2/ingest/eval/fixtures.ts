@@ -12,11 +12,12 @@ import {
   klikbcaRefundEmail,
 } from "../../../tests/fixtures/klikbca";
 import { incomingReceipt, onlineReceipt, walletReceipt } from "../../../tests/fixtures/receipt";
+import { madeFixtures } from "./made.ts";
 
 /** The account holders the fixtures name. JAMIE SAMPLE is a beneficiary in V1's, so not one. */
 export const OWNER_NAMES = ["ALEX EXAMPLE", "NARA CONTOH", "Nora Vale"];
 
-export type Group = "bca" | "klikbca" | "apple" | "grab" | "receipt";
+export type Group = "bca" | "klikbca" | "apple" | "grab" | "receipt" | "made";
 export type Half = "tune" | "test";
 export type Fixture = { name: string; group: Group; email: EmailPayload };
 
@@ -54,36 +55,42 @@ export type ExpectedItem = {
   amountMinor: number;
   currency: string;
   direction: "in" | "out";
-  counterparty: string;
-  occurredAt: number;
-  reference: string | undefined;
+  counterparty?: string | undefined;
+  occurredAt?: number | undefined;
+  reference?: string | undefined;
+  account?: string;
+  /** The instant, the reference and the account must all be what the email prints. */
+  exact?: boolean;
 };
 
-export type Expected = {
-  items: ExpectedItem[];
-  /** A Grab receipt: V1 kept the trip and no Transaction. */
-  grabAmountMinor: number | null;
+/** V1 read no receipt from these. Checked by hand against the total each one prints. */
+const checkedByHand: Record<string, { amountMinor: number; currency: string }> = {
+  "grab-food-id": { amountMinor: 8_095_000, currency: "IDR" },
+  "grab-food-myr": { amountMinor: 4976, currency: "MYR" },
 };
 
-export function expectedFor({ email }: Fixture): Expected {
+export function expectedFor({ name, group, email }: Fixture): ExpectedItem[] {
+  const made = madeFixtures.find((fixture) => fixture.name === name);
+  if (made) return made.expected;
   const { result } = parseAttempt(email);
-  if (result.status === "grabReceipt")
-    return { items: [], grabAmountMinor: result.grabReceipt.amountMinor };
-  if (result.status !== "parsed") return { items: [], grabAmountMinor: null };
+  if (group === "grab") {
+    // V1 kept the trip and no Transaction. V2 posts the receipt: the ride was paid some way.
+    const paid = result.status === "grabReceipt" ? result.grabReceipt : checkedByHand[name];
+    if (!paid) throw new Error(`no expected amount for ${name}`);
+    return [{ amountMinor: paid.amountMinor, currency: paid.currency, direction: "out" }];
+  }
+  if (result.status !== "parsed") return [];
   const t = result.transaction;
-  return {
-    grabAmountMinor: null,
-    items: [
-      {
-        amountMinor: t.amountMinor,
-        currency: t.currency,
-        direction: t.direction === "credit" ? "in" : "out",
-        counterparty: t.counterparty,
-        occurredAt: t.occurredAt,
-        reference: t.reference,
-      },
-    ],
-  };
+  return [
+    {
+      amountMinor: t.amountMinor,
+      currency: t.currency,
+      direction: t.direction === "credit" ? "in" : "out",
+      counterparty: t.counterparty,
+      occurredAt: t.occurredAt,
+      reference: t.reference,
+    },
+  ];
 }
 
 // The split is step 0's, seed and all, so each half's score compares with its baseline.
@@ -125,4 +132,7 @@ function split(all: ReadonlyArray<string>): Map<string, Half> {
 
 const halves = split([...names]);
 
-export const evalSet = fixtures.map((fixture) => ({ ...fixture, half: halves.get(fixture.name)! }));
+export const evalSet: ReadonlyArray<Fixture & { half: Half }> = [
+  ...fixtures.map((fixture) => ({ ...fixture, half: halves.get(fixture.name)! })),
+  ...madeFixtures.map((fixture) => ({ ...fixture, half: "tune" as const })),
+];

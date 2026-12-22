@@ -89,3 +89,22 @@ propTest(
     expect(parsed, text).toBeGreaterThanOrEqual(0);
   }),
 );
+
+propTest(
+  "money: a count or an order number beside a marked amount never becomes the amount",
+  property(
+    rupiah,
+    gen.int({ min: 1, max: 999 }),
+    gen.constantFrom("Order", "Qty", "No", "x"),
+    gen.constantFrom("Rp ", "IDR ", "Rp"),
+    gen.bool(),
+    (whole, count, label, mark, after) => {
+      const figure = `${mark}${grouped(whole, ".")}`;
+      const text = after ? `${figure} ${label} ${count}` : `${label} ${count} ${figure}`;
+      const parsed = parseMoney(text);
+      // With no grouping, a count between words and a spaced `Rp` could be either figure.
+      if (parsed === null && whole < 1000) return;
+      expect(parsed, text).toEqual({ amount: whole * 100, currency: "IDR" });
+    },
+  ),
+);

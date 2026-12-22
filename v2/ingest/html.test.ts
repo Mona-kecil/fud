@@ -16,6 +16,32 @@ describe("htmlToText", () => {
     expect(htmlToText("saldo < Rp5 <3")).toBe("saldo < Rp5 <3");
   });
 
+  test.each([
+    ["<a href=http://x?a=1&b='oops>Rp 5.000</a><p>Total</p>", "Rp 5.000 Total"],
+    ['<a href=x?q=="y>Rp 5.000</a>', "Rp 5.000"],
+    ["<p>Total <Rp 50.000</p><p>lunas</p>", "Total < Rp 50.000\nlunas"],
+    ["<p>Total</p> <Rp 50.000", "Total\n< Rp 50.000"],
+    ['<a title="oops>Rp 5.000</a><p>lunas</p>', "Rp 5.000 lunas"],
+    ['<a title="oops>Rp 5.000</a> <p class="x">lunas</p>', "Rp 5.000 lunas"],
+    ["<!-- oops <p>Rp 5.000</p>", "< !-- oops Rp 5.000"],
+    ["<style>Rp 5.000 <p>lunas</p>", "Rp 5.000 lunas"],
+    ["<p>Rp 5.000</p><! oops <p>lunas</p>", "Rp 5.000\n< ! oops\nlunas"],
+    ["<p>Rp 5.000</p></p <p>lunas</p>", "Rp 5.000\n< /p\nlunas"],
+    ["<script>x</script <p>Rp 5.000</p>", "Rp 5.000"],
+    // A quoted value that holds a whole tag ran away with the rows after it.
+    ['<a title="oops><td>Total</td><td>Rp 50.000</td><a href="/help">', "Total | Rp 50.000"],
+    ["<style>oops <p>Rp 5.000</p><style>a{}</style><p>lunas</p>", "oops Rp 5.000\nlunas"],
+    ["<title>Struk <p>Rp 5.000</p></title>", "Struk Rp 5.000"],
+    // A quoted value that holds the start of a tag ran away too.
+    ['<a title="oops>Total Rp 50.000 <a href="/help">click</a>', "Total Rp 50.000 click"],
+  ])("one malformed tag loses no text: %j", (html, text) => {
+    expect(htmlToText(html).replaceAll("\n", " ")).toBe(text.replaceAll("\n", " "));
+  });
+
+  test("a sloppy but whole tag stays a tag", () => {
+    expect(htmlToText('<td style="a"width="1">Rp 5</td><a href=x>y</a>')).toBe("Rp 5 | y");
+  });
+
   test("an entity named like an object member stays as written", () => {
     expect(htmlToText("a &constructor; b &toString; c")).toBe("a &constructor; b &toString; c");
   });
@@ -27,6 +53,24 @@ describe("htmlToText", () => {
     "<a =",
     '<a ="',
     "<!",
+    "</",
+    "<?",
+    "<a",
+    "<a='",
+    '<a="x',
+    "<a =x",
+    "<a href=",
+    "<!-->",
+    "<!--<",
+    "<style>",
+    "<title>",
+    "<script></script",
+    '<a x="<b>" ',
+    "<style><b>",
+    "<title><b></b>",
+    "<style></b ",
+    "<a x=\">",
+    "a<",
     "<script>",
     "<br>",
     "<td> | </td>",
@@ -57,7 +101,7 @@ const hidden: Gen<Node> = gen
     "<!-- SECRET <p> -->",
     "<!-->",
     '<img alt="SECRET > tail" src=x>',
-    "<span title='SECRET > <b>'></span>",
+    "<span title='SECRET > 2 < 3'></span>",
     "<!DOCTYPE SECRET>",
     "<br/>",
   )
@@ -72,7 +116,7 @@ const tree = gen.recursive(
     gen
       .tuple(
         gen.constantFrom("div", "p", "td", "tr", "table", "span", "b", "li", "H2"),
-        gen.constantFrom("", ' class="a>b"', " data-x='</div>'", " hidden"),
+        gen.constantFrom("", ' class="a>b"', " data-x='> 2 < 3'", " hidden"),
         gen.array(child, { maxLength: 4 }),
       )
       .map(([tag, attribute, children]) => ({
@@ -164,4 +208,44 @@ propTest(
     expect(text).not.toMatch(/\p{Surrogate}/u);
     expect(text).not.toContain("native code");
   }),
+);
+
+const broken = gen
+  .array(
+    gen.constantFrom(
+      "<",
+      ">",
+      "/",
+      "!",
+      "=",
+      '"',
+      "'",
+      " ",
+      "a",
+      "p",
+      "href",
+      "<a ",
+      "<p>",
+      "</p>",
+      "<!--",
+      "<style>",
+      "<script>",
+      "<!",
+    ),
+    { maxLength: 10 },
+  )
+  .map((parts) => parts.join(""));
+
+propTest(
+  "html: a word between two well-formed tags survives any malformed markup before it",
+  { maxRuns: 3000 },
+  property(broken, broken, (head, tail, cx) => {
+    const html = `${head}<b></b>KEEP<b></b>${tail}`;
+    cx.collect(head.includes("<") ? "a tag before" : "none before");
+    // A whole comment, style or quoted value may hide it, as it would from a reader.
+    cx.assume(!(head.includes("<!--") && tail.includes("-->")));
+    cx.assume(![...`"'`].some((quote) => head.includes(quote) && tail.includes(quote)));
+    cx.assume(!/<(?:style|script)>/.test(head) || !/<\/(?:style|script)/.test(tail));
+    expect(htmlToText(html), html).toContain("KEEP");
+  }).cover("a tag before", 30),
 );

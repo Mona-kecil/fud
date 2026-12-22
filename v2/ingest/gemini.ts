@@ -1,7 +1,7 @@
 import { Clock, Effect, Schema, type Context, type Duration } from "effect";
 import { Direction, Party, type ExtractedItem } from "../core/model.ts";
 import { Ai, AiUnavailable, AiUnreadable, type ExtractInput } from "../core/services.ts";
-import { emailPrompt, PROMPT_VERSION, responseSchema } from "./prompt.ts";
+import { emailPrompt, PROMPT_VERSION, responseSchema, systemPrompt } from "./prompt.ts";
 
 export const GEMINI_MODEL = "gemini-3.8-flash";
 
@@ -50,9 +50,7 @@ const Envelope = Schema.Struct({
   ),
 });
 
-const Failure = Schema.Struct({
-  error: Schema.Struct({ status: Text, message: Text }),
-});
+const Failure = Schema.Struct({ error: Schema.Struct({ status: Text }) });
 
 const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(Answer));
 const decodeEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(Envelope));
@@ -93,25 +91,26 @@ const unavailable = (
   googleStatus: string | null = null,
 ) => new AiUnavailable({ reason, httpStatus, googleStatus });
 
-// Google answers 400 INVALID_ARGUMENT for a bad key, a bad schema and a bad input alike.
-// Only its message tells them apart. An unknown 400 counts as ours, so a broken setup stops
-// the run and no email is written off as unreadable.
-const namesTheInput = /input token|token count|payload size|\bcontents\b/i;
-
+/** Only 413 says the email itself is too much. Every other status may pass later. */
 function failed(httpStatus: number, body: string) {
+  if (httpStatus === 413) return unreadable("badInput");
   const error = decodeFailure(body);
-  const detail = error._tag === "Some" ? error.value.error : undefined;
-  const word = detail?.status;
+  const word = error._tag === "Some" ? error.value.error.status : undefined;
   const googleStatus = typeof word === "string" && /^[A-Z_]{1,40}$/.test(word) ? word : null;
-  const aboutInput =
-    httpStatus === 413 ||
-    (httpStatus === 400 &&
-      googleStatus === "INVALID_ARGUMENT" &&
-      namesTheInput.test(detail?.message ?? ""));
-  return aboutInput
-    ? unreadable("badInput")
-    : Effect.fail(unavailable("http", httpStatus, googleStatus));
+  return Effect.fail(unavailable("http", httpStatus, googleStatus));
 }
+
+/** Finish reasons that judge this email. */
+const refusals = new Set([
+  "SAFETY",
+  "RECITATION",
+  "LANGUAGE",
+  "BLOCKLIST",
+  "PROHIBITED_CONTENT",
+  "IMAGE_SAFETY",
+  "SPII",
+]);
+const cuts = new Set(["MAX_TOKENS", "CONTINUATION"]);
 
 /** The items in a 200 answer. */
 const read = (body: string, offered: ReadonlySet<string>) =>
@@ -119,13 +118,19 @@ const read = (body: string, offered: ReadonlySet<string>) =>
     const envelope = decodeEnvelope(body);
     if (envelope._tag === "None") return yield* Effect.fail(unavailable("badResponse", 200));
     const { promptFeedback, candidates } = envelope.value;
-    if (promptFeedback?.blockReason) return yield* unreadable("refused");
+    const block = promptFeedback?.blockReason;
+    if (block)
+      return refusals.has(block)
+        ? yield* unreadable("refused")
+        : yield* Effect.fail(unavailable("badResponse", 200));
     const candidate = candidates?.[0];
-    if (!candidate) return yield* Effect.fail(unavailable("badResponse", 200));
-    if (candidate.finishReason === "MAX_TOKENS") return yield* unreadable("cutShort");
-    if (candidate.finishReason && candidate.finishReason !== "STOP")
-      return yield* unreadable("refused");
-    const text = (candidate.content?.parts ?? []).map((part) => part.text ?? "").join("");
+    const finish = candidate?.finishReason ?? "";
+    if (cuts.has(finish)) return yield* unreadable("cutShort");
+    if (refusals.has(finish)) return yield* unreadable("refused");
+    const text = (candidate?.content?.parts ?? []).map((part) => part.text ?? "").join("");
+    // `OTHER`, a reason we do not know, or a `STOP` that says nothing may pass on a second try.
+    if (finish !== "STOP" || text.trim() === "")
+      return yield* Effect.fail(unavailable("badResponse", 200));
     const answer = decodeAnswer(text);
     if (answer._tag === "None") return yield* unreadable("unparseable");
     return answer.value.items.map((raw) => itemOf(raw, offered));
@@ -146,6 +151,7 @@ export function geminiAi(options: {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-goog-api-key": options.apiKey },
             body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt(input.categories) }] },
               contents: [{ role: "user", parts: [{ text: emailPrompt(input) }] }],
               generationConfig: {
                 temperature: 0,

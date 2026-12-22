@@ -30,33 +30,54 @@ const lineEnds = new Set([
   ..."p div tr li h1 h2 h3 h4 h5 h6 table ul ol section".split(" "),
 ]);
 
-const tagStart = /<(\/?)([A-Za-z][^\s/>]*)|<[!?/]/y;
+const tagStart = /<(\/?)([A-Za-z][^\s/<>]*)|<[!?/]/y;
+const wholeTag = /<\/?[A-Za-z][^<>]*>/;
+const tagOpening = /<(?:\/?[A-Za-z]|!--)/;
 
 const isSpace = (char: string | undefined) => char !== undefined && /\s/.test(char);
+
+/** The first `>` from `from`, or -1 when a `<` or the end comes first. */
+function plainEnd(html: string, from: number): number {
+  for (let at = from; at < html.length; at++) {
+    if (html[at] === ">") return at;
+    if (html[at] === "<") return -1;
+  }
+  return -1;
+}
 
 /** The index of the `>` that closes a tag, skipping quoted attribute values; -1 when none does. */
 function tagEnd(html: string, from: number): number {
   for (let at = from; at < html.length; at++) {
     const char = html[at];
     if (char === ">") return at;
+    if (char === "<") return -1;
     if (char !== "=") continue;
     let value = at + 1;
     while (isSpace(html[value])) value++;
     const quote = html[value];
-    if (quote !== '"' && quote !== "'") continue;
+    if (quote !== '"' && quote !== "'") {
+      // An unquoted value runs to a space or `>`. A quote or `=` inside it opens nothing.
+      while (value < html.length && !isSpace(html[value]) && !"<>".includes(html[value]!)) value++;
+      at = value - 1;
+      continue;
+    }
     at = html.indexOf(quote, value + 1);
-    if (at === -1) return -1;
+    // A quote that never closes, closes in the middle of a word, or holds a tag's start ran away.
+    if (at === -1 || !/[\s/>]/.test(html[at + 1] ?? "") || tagOpening.test(html.slice(value + 1, at)))
+      return plainEnd(html, from);
   }
   return -1;
 }
 
 /*
  * One forward pass. Email HTML is hostile input on a 10 ms CPU budget, and a regex that
- * scans for a closing mark from every opening mark is quadratic when the mark is missing.
- * Anything left open ends the document, as in a browser.
+ * scans for a closing mark from every opening mark is quadratic when the mark is missing,
+ * so a missing mark is looked for once. A browser lets an open tag, comment or style eat
+ * the rest of the page. Here it stays as text: an amount must never vanish in silence.
  */
 function stripTags(html: string): string {
   const out: string[] = [];
+  const unclosed = new Set<string>();
   let at = 0;
   while (at < html.length) {
     const open = html.indexOf("<", at);
@@ -65,38 +86,47 @@ function stripTags(html: string): string {
       break;
     }
     out.push(html.slice(at, open));
-    if (html.startsWith("<!--", open)) {
+    if (html.startsWith("<!--", open) && !unclosed.has("!--")) {
       const end = html.indexOf("-->", open + 2);
-      if (end === -1) break;
-      out.push(" ");
-      at = end + 3;
-      continue;
+      if (end !== -1) {
+        out.push(" ");
+        at = end + 3;
+        continue;
+      }
+      unclosed.add("!--");
     }
     tagStart.lastIndex = open;
     const tag = tagStart.exec(html);
-    if (!tag) {
-      out.push("<");
+    const name = tag?.[2]?.toLowerCase();
+    // A comment that never closes is no tag either.
+    const end =
+      !tag || html.startsWith("<!--", open)
+        ? -1
+        : name === undefined
+          ? plainEnd(html, open + 2)
+          : tagEnd(html, open + tag[0].length);
+    if (!tag || end === -1) {
+      // Not a tag. The space keeps what follows from reading as one.
+      out.push(tag ? "< " : "<");
       at = open + 1;
       continue;
     }
-    const name = tag[2]?.toLowerCase();
-    const end =
-      name === undefined ? html.indexOf(">", open) : tagEnd(html, open + tag[0].length);
-    if (end === -1) break;
     at = end + 1;
     const closing = tag[1] === "/";
     if (name === "br") out.push("\n");
     else if (closing && name !== undefined && lineEnds.has(name)) out.push("\n");
     else if (closing && (name === "td" || name === "th")) out.push(" | ");
     else out.push(" ");
-    if (!closing && name !== undefined && rawText.has(name)) {
-      const close = new RegExp(`</${name}(?=[\\s/>])`, "gi");
+    if (!closing && name !== undefined && rawText.has(name) && !unclosed.has(name)) {
+      // A style or title that holds a whole tag lost its end and found a later one's.
+      const either = name === "script" ? "" : `|${wholeTag.source}`;
+      const close = new RegExp(`(</${name}(?=[\\s/>]))${either}`, "gi");
       close.lastIndex = at;
       const found = close.exec(html);
-      if (!found) break;
+      if (!found) unclosed.add(name);
+      if (!found?.[1]) continue;
       const after = tagEnd(html, found.index + found[0].length);
-      if (after === -1) break;
-      at = after + 1;
+      at = after === -1 ? found.index + found[0].length : after + 1;
     }
   }
   return out.join("");

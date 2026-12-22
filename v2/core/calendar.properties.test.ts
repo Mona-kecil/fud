@@ -11,6 +11,7 @@ import {
   isLocalDate,
   isMonth,
   localDate,
+  parseWrittenDateTime,
   shiftMonth,
 } from "./calendar.ts";
 import type { LocalDate, Month } from "./model.ts";
@@ -92,4 +93,38 @@ propTest(
     expect(isLocalDate(moved)).toBe(true);
     expect(daysBetween(date, moved)).toBe(days);
   }),
+);
+
+const written = gen.record({
+  date: dateNear,
+  hour: gen.int({ min: 0, max: 23 }),
+  minute: gen.int({ min: 0, max: 59 }),
+  marker: gen.constantFrom(["AM", "PM"], ["am", "pm"], ["a.m.", "p.m."], ["A.M", "P.M"]),
+  gap: gen.constantFrom("", " "),
+  zone,
+});
+
+propTest(
+  "calendar: a 12-hour time reads as the same instant as its 24-hour form",
+  property(written, ({ date, hour, minute, marker, gap, zone }, cx) => {
+    cx.collect(hour % 12 === 0 ? "twelve" : "other hour");
+    const mm = String(minute).padStart(2, "0");
+    const short = `${hour % 12 || 12}:${mm}${gap}${marker[hour < 12 ? 0 : 1]}`;
+    const long = `${String(hour).padStart(2, "0")}:${mm}`;
+    const read = (time: string) => parseWrittenDateTime(date, time, { zone, receivedAt: null });
+    expect(read(short), short).toBe(read(long));
+  }).cover("twelve", 3),
+);
+
+propTest(
+  "calendar: an hour no 12-hour clock shows is refused",
+  property(
+    dateNear,
+    gen.oneOf(gen.constant(0), gen.int({ min: 13, max: 23 })),
+    gen.constantFrom("AM", "PM", " p.m."),
+    (date, hour, marker) => {
+      const time = `${hour}:30${marker}`;
+      expect(parseWrittenDateTime(date, time, { zone: "WIB", receivedAt: null }), time).toBeNull();
+    },
+  ),
 );
