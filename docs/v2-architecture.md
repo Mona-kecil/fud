@@ -315,6 +315,9 @@ Gmail search (Owner's sender list)
 - **Extract once.** The stored Extraction is the record. fud re-extracts a source only when the Owner asks, and that re-extraction is a `commit` with a trail.
 - **Dedupe** by Owner, mailbox and message id, then by Owner and reference.
 - **An email the model cannot read** (refused, cut short, or no usable body) becomes a source with no Extraction. It shows as unread and never blocks the run. An outage does block it: the run stops, keeps its place and tries again.
+- **An item that cannot become a row** keeps its source and Extraction and makes no transaction. This covers an amount nobody can parse and a payment dated in a locked year. Such a source shows as unrecorded, next to the unread ones, so no money goes missing in silence.
+- **Accounts.** An item takes an account when the last four digits it prints match exactly one live account. Ingestion never creates one.
+- **A transfer between the Owner's own accounts** can name only the Owner. The Owner's name is then the counterparty.
 - **Same payment, two sources.** See below.
 - **Bodies** never reach the database, R2 or logs.
 
@@ -445,7 +448,7 @@ Build and test the migration on a copy of production D1. Run it on production at
 | `domain/groups.ts` | `categories`, seeded per Owner with the same ids and Indonesian labels. `own` → internal, the rest → spending |
 | incoming money in V1 | a seeded income category on the row. A row whose Payee is in `own` stays internal |
 | foreign rows | `pending: fx`. V1 leaves them out of Spent, and V2 does too until step 3 adds the rate |
-| `gmailConnections.sources` | `settings.senders`: each V1 source becomes its sender domain, and Apple becomes its forwarded subjects |
+| `gmailConnections.sources` | `settings.senders`: each V1 source becomes its sender domain, and Apple becomes its forwarded subjects. V1's `receipts` source, any sender with a receipt subject, has no V2 match and drops. It never made a transaction in V1's record |
 | `ownerSpendingRules` | `settings.transferCheckMinIdr` from V1 `alertIdr` × 100 (rupiah to minor units), history into `changes`. Pace thresholds drop with pace |
 | `groupChangeBatches` (applied) | `changes`, in order. A closing `migration` change covers any Payee whose category moved outside a batch, so undo of an old batch refuses when it should. A batch that confirmed the category V1 already showed changed nothing, so it leaves no change |
 | `repeatingPaymentEnds` | dismissed series, with the amount taken from the series V2 finds up to that payment |
