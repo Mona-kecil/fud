@@ -489,6 +489,14 @@ Each step ends in a state a reviewer can check.
 5. **ui** on the HttpApi.
 6. **Cutover.** Create the production V2 database and add the migration command that writes to it. Today the command writes only to a local rehearsal database. Then run the migration, switch routes, delete V1.
 
+## Proof
+
+The Owner set these rules. They hold for every step.
+
+- **Tests.** Every part gets property-based tests. A part that keeps state also gets a model-based test. Each test is seen failing against a planted bug.
+- **Pictures.** Every UI change comes with a picture that marks the change with a red box, or a video that shows how it looks and behaves. They use made-up data.
+- **Outside opinion.** Gemini 4 Neon at High reviews every design before it is built and every part before it is pushed. It gets the design or the code, not our conclusions. Each finding is checked by running it, then fixed or answered. The Owner hears what it found.
+
 ## Docs
 
 Code is the source of truth. CONTEXT.md shrinks to a glossary of terms the code uses. PRODUCT.md and the V1 parts of AGENTS.md (SvelteKit, Parsers) get rewritten from V2 code at cutover. The privacy page changes in the same release as AI extraction.
