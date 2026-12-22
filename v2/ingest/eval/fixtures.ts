@@ -54,36 +54,37 @@ export type ExpectedItem = {
   amountMinor: number;
   currency: string;
   direction: "in" | "out";
-  counterparty: string;
-  occurredAt: number;
-  reference: string | undefined;
+  counterparty?: string | undefined;
+  occurredAt?: number | undefined;
+  reference?: string | undefined;
 };
 
-export type Expected = {
-  items: ExpectedItem[];
-  /** A Grab receipt: V1 kept the trip and no Transaction. */
-  grabAmountMinor: number | null;
+/** V1 read no receipt from these. Checked by hand against the total each one prints. */
+const checkedByHand: Record<string, { amountMinor: number; currency: string }> = {
+  "grab-food-id": { amountMinor: 8_095_000, currency: "IDR" },
+  "grab-food-myr": { amountMinor: 4976, currency: "MYR" },
 };
 
-export function expectedFor({ email }: Fixture): Expected {
+export function expectedFor({ name, group, email }: Fixture): ExpectedItem[] {
   const { result } = parseAttempt(email);
-  if (result.status === "grabReceipt")
-    return { items: [], grabAmountMinor: result.grabReceipt.amountMinor };
-  if (result.status !== "parsed") return { items: [], grabAmountMinor: null };
+  if (group === "grab") {
+    // V1 kept the trip and no Transaction. V2 posts the receipt: the ride was paid some way.
+    const paid = result.status === "grabReceipt" ? result.grabReceipt : checkedByHand[name];
+    if (!paid) throw new Error(`no expected amount for ${name}`);
+    return [{ amountMinor: paid.amountMinor, currency: paid.currency, direction: "out" }];
+  }
+  if (result.status !== "parsed") return [];
   const t = result.transaction;
-  return {
-    grabAmountMinor: null,
-    items: [
-      {
-        amountMinor: t.amountMinor,
-        currency: t.currency,
-        direction: t.direction === "credit" ? "in" : "out",
-        counterparty: t.counterparty,
-        occurredAt: t.occurredAt,
-        reference: t.reference,
-      },
-    ],
-  };
+  return [
+    {
+      amountMinor: t.amountMinor,
+      currency: t.currency,
+      direction: t.direction === "credit" ? "in" : "out",
+      counterparty: t.counterparty,
+      occurredAt: t.occurredAt,
+      reference: t.reference,
+    },
+  ];
 }
 
 // The split is step 0's, seed and all, so each half's score compares with its baseline.

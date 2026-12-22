@@ -172,14 +172,31 @@ function findDay(text: string): Day | null {
 
 type Clock = { hour: number; minute: number; second: number };
 
+/** `am`, `PM` or `p.m.`, with or without a space before it. */
+const meridiem = /^\s*([ap])\.?\s?m\b\.?/i;
+
+/** The 24-hour reading of an hour and the text after its time. No 12-hour clock shows 0 or 13. */
+function readHour(hour: number, after: string): { hour: number; rest: string } {
+  const marker = meridiem.exec(after);
+  if (!marker) return { hour, rest: after };
+  const half = marker[1]!.toLowerCase() === "p" ? 12 : 0;
+  return {
+    hour: hour >= 1 && hour <= 12 ? (hour % 12) + half : 24,
+    rest: after.slice(marker[0].length),
+  };
+}
+
 function takeClock(text: string): { clock: Clock | null; rest: string } {
   const colon = /(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(text);
-  const dotted = /(?<!\d)(\d{1,2})\.(\d{2})\.(\d{2})(?!\d)/.exec(text);
+  // A dotted time needs seconds or a marker, or a figure such as `1.30` would read as one.
+  const dotted =
+    /(?<!\d)(\d{1,2})\.(\d{2})(?:\.(\d{2})(?!\d)|(?=\s*[ap]\.?\s?m\b))/i.exec(text);
   const time = colon && dotted ? (dotted.index < colon.index ? dotted : colon) : (colon ?? dotted);
   if (!time) return { clock: null, rest: text };
+  const { hour, rest } = readHour(Number(time[1]), text.slice(time.index + time[0].length));
   return {
-    clock: { hour: Number(time[1]), minute: Number(time[2]), second: Number(time[3] ?? 0) },
-    rest: `${text.slice(0, time.index)} ${text.slice(time.index + time[0].length)}`,
+    clock: { hour, minute: Number(time[2]), second: Number(time[3] ?? 0) },
+    rest: `${text.slice(0, time.index)} ${rest}`,
   };
 }
 
@@ -205,10 +222,14 @@ function readWritten(
   if (iso) {
     const date = dateOf(`${iso[1]}-${iso[2]}-${iso[3]}`);
     if (!date) return null;
-    const rest = `${joined.slice(0, iso.index)} ${iso[7] ?? ""} ${joined.slice(iso.index + iso[0].length)}`;
+    const { hour, rest: after } = readHour(
+      Number(iso[4]),
+      joined.slice(iso.index + iso[0].length),
+    );
+    const rest = `${joined.slice(0, iso.index)} ${iso[7] ?? ""} ${after}`;
     return {
       date,
-      clock: { hour: Number(iso[4]), minute: Number(iso[5]), second: Number(iso[6] ?? 0) },
+      clock: { hour, minute: Number(iso[5]), second: Number(iso[6] ?? 0) },
       offset: writtenOffset(rest),
     };
   }

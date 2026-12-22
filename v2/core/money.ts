@@ -156,22 +156,51 @@ function spokenRupiah(spoken: string): Money | null {
     : { amount: Minor.make(value * 100), currency: "IDR" };
 }
 
+const dash = "[-\\u2012-\\u2015\\u2212]";
+const markers = `(?:rp\\.?|${[...knownCurrencies].join("|")})`;
+// A minus against the number or its marker, or one that opens the text before the marker.
+// `Total - Rp 5.000` uses its dash to separate. `*` is what redaction leaves of a digit.
+const noAmount = new RegExp(
+  `(?:${dash}|\\*|(?:${dash}|(?:^|\\()\\s*${dash}\\s*)${markers}\\s*[:=]?)$`,
+  "i",
+);
+
+const textBefore = (text: string, number: RegExpExecArray) => text.slice(0, number.index).trimEnd();
+
+const markedBefore = (text: string, number: RegExpExecArray) =>
+  currencyOf(textBefore(text, number).split(/\s+/).pop()?.replace(/[:=]$/, ""));
+
+const markedAfter = (text: string, number: RegExpExecArray) =>
+  currencyOf(
+    text
+      .slice(number.index + number[0].length)
+      .trim()
+      .split(/\s+/)[0]
+      ?.replace(/[.,;:]+$/, ""),
+  );
+
+/** The number a marker sits beside, else the first. `Order 5 IDR 50,000` reads 50,000. */
+function priceAmong(text: string, numbers: ReadonlyArray<RegExpExecArray>): RegExpExecArray {
+  const marks = (number: RegExpExecArray) => /[.,]/.test(number[0]);
+  const at = numbers.findIndex((number) => markedBefore(text, number));
+  if (at === -1) return numbers.find((number) => markedAfter(text, number)) ?? numbers[0]!;
+  // In `50.000 IDR 2 item` the marker closes the price and only happens to precede the count.
+  const previous = numbers[at - 1];
+  return previous && !marks(numbers[at]!) && marks(previous) && markedAfter(text, previous)
+    ? previous
+    : numbers[at]!;
+}
+
 export function parseMoney(text: string, defaultCurrency?: string): Money | null {
   const scaled = scaledRupiah(text);
   if (scaled !== undefined) return scaled;
-  const number = /\d[\d.,]*\d|\d/.exec(text);
-  if (!number) return spokenRupiah(text);
+  const numbers = [...text.matchAll(/\d[\d.,]*\d|\d/g)];
+  if (!numbers.length) return spokenRupiah(text);
+  const number = priceAmong(text, numbers);
+  if (noAmount.test(textBefore(text, number))) return null;
   if (scaleAfterDigit.test(text))
-    return spokenRupiah(text) ?? spokenRupiah(text.slice(number.index));
-  const prefix = text.slice(0, number.index).trimEnd();
-  if (/[-−]$/.test(prefix)) return null;
-  const before = prefix.split(/\s+/).pop()?.replace(/[:=]$/, "");
-  const after = text
-    .slice(number.index + number[0].length)
-    .trim()
-    .split(/\s+/)[0]
-    ?.replace(/[.,;:]+$/, "");
-  const currency = currencyOf(before) ?? currencyOf(after) ?? defaultCurrency;
+    return spokenRupiah(text) ?? spokenRupiah(text.slice(numbers[0]!.index));
+  const currency = markedBefore(text, number) ?? markedAfter(text, number) ?? defaultCurrency;
   if (!currency) return null;
   const amount = parseNumber(number[0], decimalsOf(currency));
   return amount === null ? null : { amount, currency };

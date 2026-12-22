@@ -66,25 +66,38 @@ export function pickCounterparty(
 const fail = (reason: Unresolvable["reason"], text: string | null): Unresolvable =>
   Unresolvable.make({ reason, text });
 
+/**
+ * A total or a stated rupiah. With its marker it stands alone. A bare number could be any number
+ * in the email, a call centre's included, so it must repeat a figure already read.
+ */
+function readFigure(text: string, amount: Money, sums: ReadonlyArray<number>): Money | null {
+  const marked = parseMoney(text);
+  if (marked) return marked.amount > 0 ? marked : null;
+  const bare = parseMoney(text, amount.currency);
+  return bare && bare.amount > 0 && sums.includes(bare.amount) ? bare : null;
+}
+
 function resolveMoney(
   item: ExtractedItem,
 ): { money: Money; statedIdr: Minor | null } | Unresolvable {
   const amount = parseMoney(item.amountText);
   if (!amount || amount.amount <= 0) return fail("amount", item.amountText);
+  const fee = item.feeText === null ? null : parseMoney(item.feeText, amount.currency);
+  const sums: number[] = [amount.amount];
+  if (fee?.currency === amount.currency) sums.push(amount.amount + fee.amount);
   let money = amount;
   if (item.totalText !== null) {
-    const total = parseMoney(item.totalText, amount.currency);
+    const total = readFigure(item.totalText, amount, sums);
     if (!total) return fail("total", item.totalText);
     money = total;
   } else if (item.feeText !== null) {
-    const fee = parseMoney(item.feeText, amount.currency);
     if (!fee) return fail("fee", item.feeText);
     if (fee.currency !== amount.currency) return fail("feeCurrency", item.feeText);
     money = { amount: Minor.make(amount.amount + fee.amount), currency: amount.currency };
   }
   let statedIdr: Minor | null = null;
   if (item.statedIdrText !== null) {
-    const stated = parseMoney(item.statedIdrText, "IDR");
+    const stated = readFigure(item.statedIdrText, amount, sums);
     if (!stated || stated.currency !== "IDR") return fail("statedIdr", item.statedIdrText);
     statedIdr = money.currency === "IDR" ? null : stated.amount;
   }
