@@ -304,8 +304,8 @@ Gmail search (Owner's sender list)
   - `domain` matches the sender's address domain and its subdomains, never the display name or the local part.
   - `forwarded` matches mail the Owner sent from the connected mailbox with that exact subject. V1 read forwarded Apple receipts this way.
 
-  Gmail search covers only these, so fud never opens other mail. A new sender starts a run over the whole consent window. Known message ids cost nothing.
-- **Authenticated senders only.** Before fetching a body, fud reads the `Authentication-Results` header Gmail adds and requires DMARC to pass for the matched domain. A forwarded message must carry Gmail's `SENT` label instead. A forged bank email from another server never reaches the record.
+  Gmail search covers only these, so fud never opens other mail. A domain is a lowercase hostname, a subject holds no quote or line break, and an Owner keeps at most 50. With no sender there is no search. A new sender starts a run over the whole consent window. Known message ids cost nothing.
+- **Authenticated senders only.** Before fetching a body, fud reads the topmost `Authentication-Results` header, which must be the one Gmail's own server wrote. DMARC must pass for the sender's domain. When the domain publishes no DMARC, a DKIM pass for that same domain counts. A forwarded message must carry Gmail's `SENT` label instead. The connection row counts refusals per domain, so the Owner can see that a sender's mail fails the check. A forged bank email from another server never reaches the record.
 - Bank newsletters from a matched domain cost one extraction each and return zero items.
 - **Redaction** runs before any AI call. Each run of ten or more digits, however it is grouped, becomes a tag such as `[#1]`, and each email address `[@1]`. Figures that plainly read as money or a date stay. The digits stay in the Worker. The model copies the tag, and code puts the digits back in an amount, a date, a time or a reference. Anywhere else, such as an account or a party, only the last four return. So a number hidden by mistake costs nothing, and the rule can lean toward hiding.
 - **One call per email** returns the items and a category from the Owner's own list, with `categorySure`. V1's separate Payee AI call goes away. A sure answer becomes the Payee's category, an unsure one its suggestion. A Payee that has a category keeps it. A sure answer whose kind does not fit the direction, spending for money in or income for money out, is only a suggestion: a deposit filed as spending would count as a refund. The model never sees `internal` categories, since a wrong one would hide money from Spent.
@@ -329,7 +329,7 @@ A merchant receipt and a bank alert often describe one charge. Posting both coun
 
 Each side carries the money its source printed: amount, total, amount plus fee, and stated rupiah. Two sides have
 
-- **equal money** when the amounts they would record are the same, and
+- **equal money** when the amounts they would record are the same, stated rupiah included when both state it, and
 - **related money** when any printed figure of one equals one of the other in the same currency. A shop prints Rp 100.000 where the bank prints that plus a Rp 2.500 fee. An SGD receipt meets the bank alert that prints both SGD and rupiah.
 
 | Evidence | Result |
@@ -339,18 +339,22 @@ Each side carries the money its source printed: amount, total, amount plus fee, 
 | Same sender, every copied field the same, no time or no seconds | ask |
 | Same sender, same reference and equal money, within 3 days, anything else differs | ask |
 | Other sender, a reference fits as above, but the money is not equal or two rows fit | ask |
-| Other sender, equal or related money, within 1 hour, no reference that fits | ask |
+| Other sender, equal money, within 24 hours, no reference that fits | ask |
+| Other sender, related money, within 1 hour, no reference that fits | ask |
+| Other sender, same currency, amounts at most Rp 10.000 apart, within 1 hour, counterparties share a distinctive word | ask: the bank may have folded its fee in |
 | Other sender, different currencies and no related money, within 1 hour, counterparties share a distinctive word | ask |
-| Other sender, equal or related money, same local day, and one side prints no time | ask |
+| Other sender, equal or related money, local days at most one apart, and one side prints no time | ask: Apple prints the date in California |
 | Anything else | a new row |
 
 - To ask is to post the item as `pending: duplicate`. It stays out of every total until the Owner answers. The screen finds the candidates again with the same function, so the row stores no pointer.
-- To link is to add the source to the row's `alsoSourceIds`, and to fill an empty note. The row keeps its money, counterparty and time.
+- To link is to add the source to the row's `alsoSourceIds`, and to fill an empty note. The row keeps its money, counterparty and time. A stated rupiah amount replaces a market rate.
+- "Every copied field" leaves out the item name and the note, where the model's wording drifts.
 - **One charge takes one source per sender.** A row that already has a source from the item's sender is only a candidate for the same-sender rules. The sender is the matched domain. For forwarded mail it is the subject, since all of it comes from the Owner's address.
 - **Only a posted row or one in `pending: fx` takes a link.** Evidence that points at any other pending row asks.
 - **The answers.** "Another payment" posts the row. "Same payment" keeps one of the two rows, deletes the other and moves its sources over. By default it keeps the row whose rupiah a source printed over one priced at a market rate, then the larger amount, since that one includes the fee. The edits hold whole source lists, so whoever commits an answer pins `head`.
 - **A row in a locked year still takes a source.** `commit` lets `alsoSourceIds` change there and nothing else, since no money moves. Without that, the row looks as if its receipt never came, and another payment's receipt can take the place.
-- **A deleted row still answers for its mail.** Proof that points at one asks. The Owner may have deleted that payment, or only one copy of it.
+- **"Same payment" onto a row that waits as a duplicate** leaves the kept row waiting, since its own question is still open.
+- **A deleted row still answers for its mail.** Proof that points at one asks, and so does equal money within 1 hour. The Owner may have deleted that payment, or only one copy of it.
 
 **A reference proves less than it seems.** A bill can print the customer's number as its reference, the same one each month, often for the same amount. A Grab tip reuses its ride's booking code and pickup time. So a reference counts only within 3 days and only with equal money.
 
@@ -360,14 +364,16 @@ Each side carries the money its source printed: amount, total, amount plus fee, 
 
 A run covers one mailbox from its last finished time to now. Its place lives on the connection row: run id, window, page token, and a lease that lets one job work at a time.
 
-- **One email per job.** A job claims the lease, lists the page, drops ids it knows, reads the first one left, commits it, and queues the next job. The free D1 plan allows 50 statements per job, and one email needs about 20.
+- **One email per job.** A job claims the lease, lists the page, drops ids it knows, reads the first one left, commits it, clears the lease, and only then queues the next job. The free plan allows 50 D1 statements per job, and one email needs about 20. `record` plans at most three times in one job.
 - **The database holds the progress.** A lost or repeated job lists the same page and drops the same known ids. Ids refused by the header check, or gone from Gmail, leave no source, so the connection row lists them until the page is done. The queue message holds only the Owner and the connection.
 - **The lease outlives the job.** It lasts ten minutes, and one job's calls time out long before. Every write to the connection row names the lease, so a job that lost it writes nothing.
-- **One bad email never blocks the rest.** The row counts failed tries on the current email. After five, the job tries the next one. If that one works, the fault is in the email: it becomes an unread source and the run goes on. If that one fails too, the service is down, and the run waits.
-- **The window closes last.** `syncedThrough` moves only when the last page is empty of new ids. The next run starts ten minutes before it. One run a day starts seven days before it, for bank mail the Owner rescues from spam.
-- **A new sender asks for a rescan.** The row keeps that request, so one made during a run starts the full window after it.
-- **Cron** runs every five minutes. It starts due runs and resumes stalled ones. Once an hour it retries rows in `pending: fx`.
-- **Disconnect** deletes the connection row. Every commit carries that connection as its guard, so a job in flight writes nothing after it.
+- **One bad email never blocks the rest.** The row names the current email and counts its tries. A job counts the try before it fetches the body, so a job Cloudflare kills still counts. A `Conflict` in the Store does not. Failed tries wait longer each time, about an hour in all. After the fifth, the next job sends Gemini a short made-up email. If Gemini reads that one, the fault is in the Owner's email: it becomes an unread source and the run goes on. If not, the service is down: the count starts over and the run waits.
+- **An email too large to read** becomes an unread source from its headers alone. Its body is never fetched.
+- **A run keeps its own copy of the senders and its window**, since a Gmail page token belongs to one search. It covers from the later of the consent date and ten minutes before `syncedThrough`, to the moment it began. Once a day it starts seven days earlier, for bank mail the Owner rescues from spam, and never before the consent date.
+- **The window closes last.** When the last page has no new ids, `syncedThrough` moves to the end of the window, never to the present and never back.
+- **A new sender needs no flag.** The row lists the senders whose whole window has been read. A run that begins with any other sender in `settings.senders` covers the whole consent window, and adds them to that list when it ends. So a sender added by the screen, an agent or an undo is always read.
+- **Cron** runs every five minutes. It only queues jobs: due runs, stalled runs, and once an hour one job per Owner with rows in `pending: fx`.
+- **Disconnect** deletes the connection row. Every commit carries that connection as its guard, so a job in flight writes nothing after it. The job checks the connection again before it fetches a body and before it calls Gemini.
 - **A refused refresh token** marks the connection `reconnect` and stops its runs until the Owner signs in to Google again.
 
 The mailbox state is not part of the record. It has its own service, `Mailboxes`, with a memory and a D1 adapter and one contract.
@@ -383,7 +389,7 @@ V1 fixtures become an eval set. Each fixture keeps the V1 Parser output as the e
 1. If the email states the IDR amount charged, use it. `rateSource: "statement"`. This is what the bank took, so it beats any market rate.
 2. Otherwise call Frankfurter once for that currency and the transaction's date: `GET https://api.frankfurter.dev/v1/<date>?base=<currency>&symbols=IDR`. It is free, needs no key and serves historical rates. Store the rate and the date it is for on the row; a weekend gets Friday's. `rateSource: "frankfurter"`.
 3. Cache rates by currency and date, so a backfill makes one call per currency per day.
-4. If Frankfurter lacks the currency or fails, the row stays `pending: fx`. Cron tries an outage again. A currency Frankfurter does not serve is remembered and not asked again for a week. The Owner can type the rate at any time. The cron commit pins `head`, so it never writes over the Owner's rate or a deleted row. `rateSource: "owner"`.
+4. If Frankfurter lacks the currency or fails, the row stays `pending: fx`. Cron tries an outage again. A currency Frankfurter does not serve is remembered and not asked again for a week. Only a refusal for a recent date says that. An old or future date says nothing about the currency, and never holds back other rows. The Owner can type the rate at any time. The cron commit pins `head`, so it never writes over the Owner's rate or a deleted row. `rateSource: "owner"`.
 
 The call sends only a currency code and a date. Rates are stored, never fetched again, so a filed year never changes.
 
