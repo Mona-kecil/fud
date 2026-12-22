@@ -292,7 +292,7 @@ function sourceRows(v1: V1Owner, v2: V2, note: Note) {
         subject: email.subject,
         receivedAt: email.receivedAt,
       },
-      email._creationTime,
+      Math.floor(email._creationTime),
       emailAmounts(email),
     );
 

@@ -112,7 +112,7 @@ export function ownerWorld(userId: string, spec: OwnerSpec): World {
     const row = tx({
       userId,
       _id: id,
-      _creationTime: n,
+      _creationTime: n + 0.25,
       emailId: via === "email" ? `e${n}` : null,
       sourceId: via === "email" ? null : `i${n}`,
       amountMinor: item.amount * 100,

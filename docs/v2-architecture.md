@@ -378,7 +378,7 @@ Build and test the migration on a copy of production D1. Run it on production at
 | incoming money in V1 | a seeded income category on the row. A row whose Payee is in `own` stays internal |
 | foreign rows | `pending: fx`. V1 leaves them out of Spent, and V2 does too until step 3 adds the rate |
 | `ownerSpendingRules` | `settings.transferCheckMinIdr` from V1 `alertIdr` × 100 (rupiah to minor units), history into `changes`. Pace thresholds drop with pace |
-| `groupChangeBatches` (applied) | `changes`, in order. A closing `migration` change covers any Payee whose category moved outside a batch, so undo of an old batch refuses when it should |
+| `groupChangeBatches` (applied) | `changes`, in order. A closing `migration` change covers any Payee whose category moved outside a batch, so undo of an old batch refuses when it should. A batch that confirmed the category V1 already showed changed nothing, so it leaves no change |
 | `repeatingPaymentEnds` | dismissed series, with the amount taken from the series V2 finds up to that payment |
 | `gmailConnections`, `mcpGrants`, `ownerAnalytics` | kept |
 | `ownerPreferences` | dropped. V1 already ignores the saved group list |
@@ -387,6 +387,8 @@ Build and test the migration on a copy of production D1. Run it on production at
 | `ownerDailySpending`, `ownerHomeState`, `homeChecks`, `ownerGroupVersions` | dropped (derived) |
 
 V1 rows keep their V1 extraction. They are not re-extracted.
+
+Convex stamped V1 rows with a fraction of a millisecond. V2 keeps the whole one. Every V2 time is a whole number of milliseconds.
 
 A run replaces an Owner's migrated rows as a whole, so it can repeat until cutover. It refuses once that Owner has a change made in V2.
 
@@ -397,6 +399,8 @@ A run replaces an Owner's migrated rows as a whole, so it can repeat until cutov
 - **Categories.** Every transaction shows the category it showed in V1.
 
 The script uses V1's own code for the V1 side, so it compares against what the Owner sees today. It also compares V1's stored daily totals. A second run changes nothing.
+
+Rehearsed on a copy of production on 2026-12-22: 2,804 transactions, 3,889 sources, no difference. The production writer has not run.
 
 ## Build order
 

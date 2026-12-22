@@ -25,7 +25,7 @@ export function tx(over: RawRow = {}): RawRow {
   return {
     userId: ALICE,
     _id: "t1",
-    _creationTime: 1,
+    _creationTime: 1.25,
     emailId: over["sourceId"] ? null : "e1",
     sourceId: null,
     amountMinor: 2_500_000,
@@ -51,7 +51,7 @@ export function email(over: RawRow = {}): RawRow {
   return {
     userId: ALICE,
     _id: id,
-    _creationTime: 1,
+    _creationTime: 1.25,
     gmailMessageId: `message-${id}`,
     mailbox: "kotak@contoh.test",
     from: "kabar@bank.contoh.test",

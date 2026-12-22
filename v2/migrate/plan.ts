@@ -171,6 +171,9 @@ const extraction = (
 const inSourceOrder = (rows: Rows["transactions"]) =>
   [...rows].sort((a, b) => compare(a._creationTime, b._creationTime) || compare(a._id, b._id));
 
+/** Convex stamped rows with a fraction of a millisecond. V2 keeps the whole one. */
+const createdAtOf = (row: { readonly _creationTime: number }) => Math.floor(row._creationTime);
+
 function emailSources(owner: V1Owner): SourceRecord[] {
   const transactions = byId(owner.transactions, (row) => row._id);
   const made = new Map<string, Row<"transactions">[]>();
@@ -180,12 +183,13 @@ function emailSources(owner: V1Owner): SourceRecord[] {
   const read = new Set<string>();
 
   const readEmail = (email: Row<"inboundEmails">): Extraction | null => {
-    const { parse, _id, _creationTime } = email;
+    const { parse, _id } = email;
+    const createdAt = createdAtOf(email);
     switch (parse.status) {
       case "failed":
         return null;
       case "unrecognized":
-        return extraction("v1", _creationTime, []);
+        return extraction("v1", createdAt, []);
       case "parsed": {
         const named = found(
           transactions.get(parse.transactionId),
@@ -197,7 +201,7 @@ function emailSources(owner: V1Owner): SourceRecord[] {
         if (own.length && !own.includes(named)) fail("transaction.source.status", _id);
         return extraction(
           named.parserId,
-          _creationTime,
+          createdAt,
           (own.length ? own : [named]).map((row) =>
             itemOf({
               money: moneyOf(row.amountMinor, row.currency, row._id),
@@ -213,7 +217,7 @@ function emailSources(owner: V1Owner): SourceRecord[] {
         const receipt = receipts.get(parse.grabReceiptId);
         if (receipt?.emailId !== _id) return fail("email.grabReceipt.missing", _id);
         read.add(receipt._id);
-        return extraction("grab-receipt", _creationTime, [
+        return extraction("grab-receipt", createdAt, [
           itemOf({
             money: moneyOf(receipt.amountMinor, receipt.currency, receipt._id),
             direction: "out",
@@ -236,7 +240,7 @@ function emailSources(owner: V1Owner): SourceRecord[] {
       receivedAt: email.receivedAt,
     },
     extraction: readEmail(email),
-    createdAt: email._creationTime,
+    createdAt: createdAtOf(email),
   }));
   const orphan = owner.grabReceipts.find((receipt) => !read.has(receipt._id));
   if (orphan) fail("grabReceipt.orphan", orphan._id);

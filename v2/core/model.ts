@@ -3,6 +3,9 @@ import { Schema } from "effect";
 export const Minor = Schema.Int.pipe(Schema.brand("Minor"));
 export type Minor = typeof Minor.Type;
 
+/** Whole milliseconds since 1970. D1 refuses a fraction. */
+export const Instant = Schema.Int;
+
 export const Currency = Schema.String.check(Schema.isPattern(/^[A-Z]{3}$/));
 export type Currency = typeof Currency.Type;
 
@@ -53,7 +56,7 @@ export const Category = Schema.Struct({
   kind: CategoryKind,
   taxKind: Schema.NullOr(TaxKind),
   inRepeatingPayments: Schema.Boolean,
-  archivedAt: Schema.NullOr(Schema.Number),
+  archivedAt: Schema.NullOr(Instant),
 });
 export type Category = typeof Category.Type;
 
@@ -62,7 +65,7 @@ export const Account = Schema.Struct({
   institutionText: Schema.String,
   last4: Schema.NullOr(Schema.String),
   label: Schema.String,
-  archivedAt: Schema.NullOr(Schema.Number),
+  archivedAt: Schema.NullOr(Instant),
 });
 export type Account = typeof Account.Type;
 
@@ -80,7 +83,7 @@ export const Source = Schema.Union([
     messageId: Schema.String,
     from: Schema.String,
     subject: Schema.String,
-    receivedAt: Schema.Number,
+    receivedAt: Instant,
   }),
   Schema.Struct({
     kind: Schema.Literal("upload"),
@@ -122,7 +125,7 @@ export const Extraction = Schema.Struct({
     Schema.TemplateLiteral([Schema.Literal("parser:"), Schema.String]),
   ]),
   promptVersion: Schema.String,
-  extractedAt: Schema.Number,
+  extractedAt: Instant,
   items: Schema.Array(ExtractedItem),
 });
 export type Extraction = typeof Extraction.Type;
@@ -131,7 +134,7 @@ export const SourceRecord = Schema.Struct({
   id: Schema.String,
   source: Source,
   extraction: Schema.NullOr(Extraction),
-  createdAt: Schema.Number,
+  createdAt: Instant,
 });
 export type SourceRecord = typeof SourceRecord.Type;
 
@@ -144,7 +147,7 @@ export const Transaction = Schema.Struct({
   itemIndex: Schema.Int,
   status: Schema.Literals(["posted", "pending"]),
   pendingReason: Schema.NullOr(PendingReason),
-  occurredAt: Schema.Number,
+  occurredAt: Instant,
   money: Money,
   idr: Schema.NullOr(
     Schema.Struct({
@@ -162,7 +165,7 @@ export const Transaction = Schema.Struct({
   reference: Schema.NullOr(Schema.String),
   bankTransfer: Schema.Boolean,
   note: Schema.NullOr(Schema.String),
-  deletedAt: Schema.NullOr(Schema.Number),
+  deletedAt: Schema.NullOr(Instant),
 });
 export type Transaction = typeof Transaction.Type;
 
@@ -191,7 +194,7 @@ export type SeriesKey = typeof SeriesKey.Type;
 
 export const Dismissal = Schema.Struct({
   ...SeriesKey.fields,
-  endedAt: Schema.NullOr(Schema.Number),
+  endedAt: Schema.NullOr(Instant),
 });
 export type Dismissal = typeof Dismissal.Type;
 
@@ -204,7 +207,7 @@ export type YearEndBalance = typeof YearEndBalance.Type;
 
 export const TaxYear = Schema.Struct({
   year: Schema.Int,
-  lockedAt: Schema.NullOr(Schema.Number),
+  lockedAt: Schema.NullOr(Instant),
 });
 export type TaxYear = typeof TaxYear.Type;
 
@@ -232,7 +235,7 @@ export type Row<E extends Entity = Entity> = Extract<ChangeEntry, { entity: E }>
 export const Change = Schema.Struct({
   id: ChangeId,
   actor: Actor,
-  at: Schema.Number,
+  at: Instant,
   undoes: Schema.NullOr(ChangeId),
   entries: Schema.Array(ChangeEntry),
 });
