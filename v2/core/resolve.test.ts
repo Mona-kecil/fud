@@ -205,6 +205,41 @@ describe("amounts", () => {
     });
   });
 
+  test.each([
+    ["total", "0"],
+    ["total", "Rp 0"],
+    ["total", "1500888"],
+    ["total", "IDR -33,000.00"],
+    ["total", "- Rp 10000"],
+    ["total", "******7890"],
+  ] as const)("a %s of %s is refused", (reason, totalText) => {
+    expect(unresolvable(amounts({ totalText }))).toMatchObject({ reason, text: totalText });
+  });
+
+  test.each(["33,000.00", "35,500.00"])("a bare total of %s agrees with the figures", (totalText) => {
+    expect(amounts({ feeText: "IDR 2,500.00", totalText })).toMatchObject({
+      money: { currency: "IDR" },
+    });
+  });
+
+  test.each(["Rp 0", "-Rp 5.000", "1500888"])("a stated rupiah of %s is refused", (text) => {
+    expect(unresolvable(amounts({ amountText: "USD 13.25", statedIdrText: text }))).toMatchObject({
+      reason: "statedIdr",
+      text,
+    });
+  });
+
+  test("a bare stated rupiah counts when it repeats a rupiah amount", () => {
+    expect(amounts({ statedIdrText: "33,000.00" })).toMatchObject({ statedIdr: null });
+    expect(unresolvable(amounts({ statedIdrText: "1500888" }))).toMatchObject({
+      reason: "statedIdr",
+    });
+  });
+
+  test("a discount is no fee", () => {
+    expect(unresolvable(amounts({ feeText: "- Rp 10000" }))).toMatchObject({ reason: "fee" });
+  });
+
   test("a spoken amount resolves", () => {
     expect(amounts({ amountText: "dua puluh lima ribu rupiah" })).toMatchObject({
       money: { amount: 2_500_000, currency: "IDR" },

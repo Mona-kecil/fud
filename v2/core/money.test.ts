@@ -36,6 +36,42 @@ describe("parseMoney", () => {
     expect(parseMoney(text)).toEqual({ amount, currency });
   });
 
+  test.each([
+    ["Order 5 IDR 50,000.00", 5_000_000, "IDR"],
+    ["2 item Rp 5.000", 500_000, "IDR"],
+    ["Qty 2 Rp 5.000", 500_000, "IDR"],
+    ["Order 5 total 50.000 IDR", 5_000_000, "IDR"],
+    ["1x Kopi USD 13.25", 1325, "USD"],
+    ["Total - Rp 5.000", 500_000, "IDR"],
+    ["50.000 IDR 2 item", 5_000_000, "IDR"],
+  ])("the marker picks its number: %s", (text, amount, currency) => {
+    expect(parseMoney(text)).toEqual({ amount, currency });
+    expect(parseMoney(text, "IDR")).toEqual({ amount, currency });
+  });
+
+  test.each([
+    "- Rp 10000",
+    "-Rp 5.000",
+    "Diskon -IDR 5,000.00",
+    "– Rp 5.000",
+    "Rp - 5.000",
+    "(- Rp 5.000)",
+    "-25 ribu",
+    "- Rp 2 juta",
+  ])(
+    "a minus before the marker is no amount: %s",
+    (text) => {
+      expect(parseMoney(text)).toBeNull();
+      expect(parseMoney(text, "IDR")).toBeNull();
+    },
+  );
+
+  test("masked digits are no figure", () => {
+    expect(parseMoney("******7890", "IDR")).toBeNull();
+    expect(parseMoney("IDR ******0000")).toBeNull();
+    expect(parseMoney("**** **** **** 1111", "IDR")).toBeNull();
+  });
+
   test("a figure without a marker takes the fallback currency", () => {
     expect(parseMoney("2,500.00", "IDR")).toEqual({ amount: 250_000, currency: "IDR" });
     expect(parseMoney("2,500.00")).toBeNull();

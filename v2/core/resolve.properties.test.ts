@@ -146,17 +146,43 @@ propTest(
   }).cover("fee", 20),
 );
 
+/** Another figure, often the leading groups or digits of the one the email prints. */
+const otherFigure = gen.oneOf(
+  rupiah.map((value) => () => value),
+  gen
+    .constantFrom(10, 100, 1000, 1_000_000)
+    .map((cut) => (whole: number) => Math.max(1, Math.floor(whole / cut))),
+);
+
 propTest(
-  "ground: an amount text that is not in the email fails",
-  property(email, rupiah, (spec, other, cx) => {
+  "ground: an amount the email does not print fails, even as a piece of one it prints",
+  property(email, otherFigure, (spec, pick, cx) => {
     const { text, item } = render(spec);
-    const absent = renderAmount(spec.amountStyle, other);
-    cx.assume(!text.includes(absent));
-    cx.collect(other === spec.whole ? "same amount" : "other amount");
+    const absent = renderAmount(spec.amountStyle, pick(spec.whole));
+    cx.assume(absent !== item.amountText && absent !== item.feeText);
+    cx.collect(text.includes(absent) ? "a piece of a number" : "nowhere");
     const result = ground({ ...item, amountText: absent }, null, { text });
-    expect(result.passed, absent).toBe(false);
-    expect(result.failed).toEqual(["amountText"]);
-  }),
+    expect(result.failed, absent).toEqual(["amountText"]);
+  }).cover("a piece of a number", 10),
+);
+
+propTest(
+  "ground: a number cut from either end of an amount fails",
+  property(email, gen.int({ min: 1, max: 12 }), gen.bool(), (spec, cut, fromStart, cx) => {
+    const { text, item } = render({ ...spec, fee: null });
+    const figure = item.amountText.replace(/^\D+/, "");
+    cx.assume(cut < figure.length);
+    const piece = fromStart ? figure.slice(cut) : figure.slice(0, -cut);
+    cx.assume(/^\d.*\d$|^\d$/.test(piece));
+    // A date or a time may hold the same digits as a number of its own.
+    cx.assume(!text.replace(item.amountText, "").match(new RegExp(`(?<![\\d.,:-])${piece.replace(/\./g, "\\.")}(?![\\d.,:-])`)));
+    cx.collect(fromStart ? "tail" : "head");
+    expect(ground({ ...item, amountText: piece }, null, { text }).failed, piece).toEqual([
+      "amountText",
+    ]);
+  })
+    .cover("tail", 10)
+    .cover("head", 10),
 );
 
 propTest(
@@ -171,4 +197,28 @@ propTest(
       "amountText",
     ]);
   }),
+);
+
+propTest(
+  "resolve: a total with no marker counts only when it is the amount or the amount plus the fee",
+  property(rupiah, gen.option(gen.int({ min: 1, max: 99_999 })), otherFigure, gen.bool(), (whole, fee, pick, sum, cx) => {
+    const total = sum ? whole + (fee ?? 0) : pick(whole);
+    const agrees = total === whole || total === whole + (fee ?? 0);
+    cx.collect(agrees ? "agrees" : "differs");
+    const item: ExtractedItem = {
+      ...blank,
+      amountText: `Rp ${grouped(whole, ".")}`,
+      feeText: fee === null ? null : `Rp ${grouped(fee, ".")}`,
+      totalText: grouped(total, "."),
+      parties: [{ text: "Shop", role: "merchant" }],
+    };
+    const resolved = resolveItem(item, { ownerNames: [], receivedAt, zone: "WIB" });
+    if (!agrees) {
+      expect(resolved, item.totalText!).toMatchObject({ reason: "total" });
+      return;
+    }
+    expect(resolved, item.totalText!).toMatchObject({ money: { amount: total * 100 } });
+  })
+    .cover("agrees", 20)
+    .cover("differs", 20),
 );

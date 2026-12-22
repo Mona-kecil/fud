@@ -350,3 +350,45 @@ describe("parseWrittenDateTime", () => {
     expect(parse("03 Juno 2025", null)).toBeNull();
   });
 });
+
+describe("12-hour times", () => {
+  const parse = (timeText: string, dateText = "02 October 2026") =>
+    parseWrittenDateTime(dateText, timeText, { zone: "WIB", receivedAt: null });
+
+  test.each([
+    ["1:30 PM", "13:30"],
+    ["1:30PM", "13:30"],
+    ["1:30 p.m.", "13:30"],
+    ["1:30p.m.", "13:30"],
+    ["1:30 pm", "13:30"],
+    ["01:30:00 Pm", "13:30"],
+    ["1.30 PM", "13:30"],
+    ["01.30.00 PM", "13:30"],
+    ["12:30PM", "12:30"],
+    ["12:30 AM", "00:30"],
+    ["12:00 a.m.", "00:00"],
+    ["11:59 PM", "23:59"],
+    ["1:30 AM", "01:30"],
+  ])("%s is %s", (written, clock) => {
+    expect(parse(written)).toBe(at(`2026-10-02T${clock}:00+07:00`));
+  });
+
+  test("the marker reads before a zone, and after an ISO date", () => {
+    expect(parse("1:30 PM WITA")).toBe(at("2026-10-02T13:30:00+08:00"));
+    expect(parse("1:30 PM", "2026-10-02")).toBe(at("2026-10-02T13:30:00+07:00"));
+    expect(parse("1:30 PM", "kemarin")).toBeNull();
+    expect(
+      parseWrittenDateTime("kemarin", "1:30 PM", { zone: "WIB", receivedAt: at("2026-10-02T09:00:00+07:00") }),
+    ).toBe(at("2026-10-01T13:30:00+07:00"));
+  });
+
+  test.each(["13:30 PM", "0:30 PM", "00:30 AM", "24:00 AM"])("%s is no time", (written) => {
+    expect(parse(written)).toBeNull();
+    expect(parse(written, "2026-10-02")).toBeNull();
+  });
+
+  test("a word that only starts like a marker is not one", () => {
+    expect(parse("1:30 amanah")).toBe(at("2026-10-02T01:30:00+07:00"));
+    expect(parse("1:30 PMK")).toBe(at("2026-10-02T01:30:00+07:00"));
+  });
+});

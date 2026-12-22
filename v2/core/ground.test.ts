@@ -19,6 +19,51 @@ describe("ground", () => {
     expect(appearsVerbatim("a\u00a0b", "a b")).toBe(true);
   });
 
+  test.each([
+    ["Rp 1.500", "Total Rp 1.500.000"],
+    ["Rp 1.500", "Total Rp 1.500,50"],
+    ["500.000", "Total Rp 1.500.000"],
+    ["1.500.000", "Total Rp 11.500.000"],
+    ["Rp 5", "Total Rp 50"],
+    ["Rp 1.", "Total Rp 1.500"],
+    [".500", "Total Rp 1.500"],
+    ["Rp 1.500", "Total Rp 1.500rb"],
+    ["Rp 1.500", "Total Rp 1.500jt"],
+    ["8:09", "Waktu 18:09"],
+    ["08:09", "Waktu 08:09:10"],
+    ["1:30", "Waktu 11:30"],
+    ["12:30", "Waktu 12:30PM"],
+    ["03-09", "Tanggal 03-09-2025"],
+    ["9/2025", "Tanggal 03/9/2025"],
+    ["Fable", "Fable26 Cafe"],
+    ["Fern", "Fernwood"],
+    ["Fern", "Fable-Fern"],
+    ["BOOK0004", "Booking A-FICTBOOK0004"],
+    ["0001", "REF_0001"],
+  ])("%s is only a piece of %s", (needle, text) => {
+    expect(appearsVerbatim(text, needle)).toBe(false);
+  });
+
+  test.each([
+    ["Rp 1.500", "Bayar Rp 1.500."],
+    ["Rp 1.500", "Bayar Rp 1.500, lunas"],
+    ["Rp 1.500", "Bayar (Rp 1.500)"],
+    ["(Rp 1.500)", "Bayar (Rp 1.500)"],
+    ["Rp 1.500", "Bayar Rp 1.500.Terima kasih"],
+    ["Rp 1.500", "Rp 1.500.000 lalu Rp 1.500"],
+    ["Rp 1.500", "Rp 1.500/bulan"],
+    ["Rp 50.000", "Rp 50.000,-"],
+    ["50.000", "Total Rp50.000"],
+    ["1,000.00", "Total IDR1,000.00"],
+    ["2026-10-18", "Paid 2026-10-18T05:01:00Z"],
+    ["05:01:00Z", "Paid 2026-10-18T05:01:00Z"],
+    ["05:01:00", "Paid 2026-10-18T05:01:00Z"],
+    ["7890", "Rekening ******7890"],
+    ["Fern Cafe", "Fable & Fern Cafe."],
+  ])("%s is whole in %s", (needle, text) => {
+    expect(appearsVerbatim(text, needle)).toBe(true);
+  });
+
   test("a converted amount fails", () => {
     expect(
       ground({ ...item, amountText: "IDR 33000" }, "Fable & Fern Cafe", source).failed,
