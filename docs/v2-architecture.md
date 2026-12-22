@@ -469,7 +469,8 @@ Build and test the migration on a copy of production D1. Run it on production at
 | `ownerSpendingRules` | `settings.transferCheckMinIdr` from V1 `alertIdr` × 100 (rupiah to minor units), history into `changes`. Pace thresholds drop with pace |
 | `groupChangeBatches` (applied) | `changes`, in order. A closing `migration` change covers any Payee whose category moved outside a batch, so undo of an old batch refuses when it should. A batch that confirmed the category V1 already showed changed nothing, so it leaves no change |
 | `repeatingPaymentEnds` | dismissed series, with the amount taken from the series V2 finds up to that payment |
-| `gmailConnections`, `mcpGrants`, `ownerAnalytics` | kept |
+| `gmailConnections` | kept. V1's senders count as read up to `syncedThrough`, so V2 starts where V1 stopped and does not read old mail again |
+| `mcpGrants`, `ownerAnalytics` | kept |
 | `ownerPreferences` | dropped. V1 already ignores the saved group list |
 | `gmailStates`, `mediaUploads` | dropped. They hold sign-ins and upload links that expire in minutes |
 | `pushSubscriptions`, `monthAlerts` | dropped (push is cut) |
