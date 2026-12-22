@@ -14,6 +14,7 @@ import {
   localMonth,
   monthEnd,
   monthStart,
+  namesDayOnly,
   parseClockTime,
   parseWrittenDateTime,
   resolveOccurredAt,
@@ -431,4 +432,18 @@ describe("12-hour times", () => {
     expect(parse("1:30 amanah")).toBe(at("2026-10-02T01:30:00+07:00"));
     expect(parse("1:30 PMK")).toBe(at("2026-10-02T01:30:00+07:00"));
   });
+});
+
+test.each([
+  ["10 Jun 2026", null, true],
+  ["kemarin", null, true],
+  ["10 Jun 2026", "12:00 WIB", false],
+  ["10 Jun 2026 12:00", null, false],
+  ["2026-06-10T12:00:00Z", null, false],
+  ["hari ini", "7 PM", false],
+  [null, "12:00", false],
+  [null, null, false],
+  ["soon", null, false],
+])("namesDayOnly(%s, %s) is %s", (dateText, timeText, expected) => {
+  expect(namesDayOnly(dateText, timeText)).toBe(expected);
 });

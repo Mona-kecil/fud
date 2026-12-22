@@ -62,7 +62,7 @@ export type NearbyQuery = {
 };
 
 export type Nearby = {
-  /** Live transactions that occurred inside a window. */
+  /** Transactions that occurred inside a window. A deleted one still answers for its mail. */
   readonly rows: ReadonlyArray<Transaction>;
   /** The stored payees among the keys. */
   readonly payees: ReadonlyArray<Payee>;
@@ -101,7 +101,7 @@ export type Writes = {
 
 export class Store extends Context.Service<Store, Reads & Writes>()("fud/Store") {}
 
-/** Text with account, card, NIK, phone and email masked. Only `ingest/redact.ts` makes it. */
+/** Text `ingest/redact.ts` has been over: no address, and no long number a field did not cite. */
 export type Redacted = string & Brand.Brand<"Redacted">;
 
 export type ExtractInput = {

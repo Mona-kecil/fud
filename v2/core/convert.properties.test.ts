@@ -11,12 +11,19 @@ const amounts = gen.oneOf(
   gen.int({ min: 1, max: 1_000_000 }),
   gen.int({ min: 1, max: 10_000_000_000 }),
 );
-/** A rate as its digits over a power of ten. Few digits, so halves come up. */
-const quoted = gen.record({
-  digits: gen.oneOf(gen.int({ min: 1, max: 99 }), gen.int({ min: 1, max: 999_999_999 })),
-  places: gen.int({ min: 0, max: 7 }),
-  padded: gen.bool(),
-});
+/** A rate as its digits over a power of ten. A rate ending in .5 makes halves common. */
+const quoted = gen.oneOf(
+  gen.record({
+    digits: gen.oneOf(gen.int({ min: 1, max: 99 }), gen.int({ min: 1, max: 999_999_999 })),
+    places: gen.int({ min: 0, max: 7 }),
+    padded: gen.bool(),
+  }),
+  gen.record({
+    digits: gen.constantFrom(5, 15, 25, 160_005),
+    places: gen.constantFrom(1),
+    padded: gen.bool(),
+  }),
+);
 
 const decimalText = (digits: number, places: number, padded: boolean) => {
   const text = String(digits).padStart(places + 1, "0");

@@ -553,7 +553,7 @@ export function makeD1(db: D1Database): Adapter {
               "row",
               transaction,
               () =>
-                `AND occurredAt >= json_each.value ->> 'from' AND occurredAt < json_each.value ->> 'before' AND deletedAt IS NULL`,
+                `AND occurredAt >= json_each.value ->> 'from' AND occurredAt < json_each.value ->> 'before'`,
               // The windows drive the join, so each one is a search of the index.
               `json_each(?2) CROSS JOIN ${transaction.name}`,
             ),

@@ -1,7 +1,7 @@
 // Whether two sources describe one payment. The rules are the table in
 // docs/v2-architecture.md, "Same payment, two sources": a link needs proof, and anything
 // less asks the Owner.
-import { localDate, taxYear } from "./calendar.ts";
+import { localDate, namesDayOnly, taxYear } from "./calendar.ts";
 import type { Edit } from "./commit.ts";
 import { commonWords } from "./common-words.ts";
 import { impliedRate } from "./convert.ts";
@@ -46,9 +46,18 @@ export type Sighting = Report & {
   readonly counterparty: string;
   /** The message writes a date and a time with seconds, so an equal copy is the same mail. */
   readonly toTheSecond: boolean;
+  /** The message writes a day and no time, so `occurredAt` is a stand-in. */
+  readonly dayOnly: boolean;
 };
 
-export type Candidate = { readonly row: Transaction; readonly reports: ReadonlyArray<Report> };
+export type Candidate = {
+  readonly row: Transaction;
+  readonly reports: ReadonlyArray<Report>;
+  /** The mail that made the row writes a day and no time. */
+  readonly dayOnly: boolean;
+  /** The mail that made the row holds no other item. */
+  readonly onlyItem: boolean;
+};
 
 export type Match =
   | { readonly kind: "link"; readonly row: Transaction }
@@ -133,6 +142,7 @@ export function sightingOf(
     occurredAt: resolved.occurredAt,
     counterparty: resolved.counterparty,
     toTheSecond: item.dateText !== null && seconds.test(item.timeText ?? ""),
+    dayOnly: namesDayOnly(item.dateText, item.timeText),
   };
 }
 
@@ -172,7 +182,14 @@ export function candidateOf(
     if (!mine.length) return [{ sender, reference: null, copy: null, figures: [] }];
     return mine.map((item) => reportOf(sender, item));
   });
-  return { row, reports };
+  const items = sources.get(row.sourceId)?.extraction?.items ?? [];
+  const made = items[row.itemIndex];
+  return {
+    row,
+    reports,
+    dayOnly: made !== undefined && namesDayOnly(made.dateText, made.timeText),
+    onlyItem: items.length <= 1,
+  };
 }
 
 type Stated = { readonly money: Money; readonly statedIdr: Minor | null };
@@ -224,12 +241,16 @@ type Facts = {
   readonly related: boolean;
   readonly sameCurrency: boolean;
   readonly sharedWord: boolean;
+  /** One side prints no time, and both fall on one local day. */
+  readonly sameUntimedDay: boolean;
 };
+
+type Context = { readonly ownerNames: ReadonlyArray<string>; readonly zone: TimeZone };
 
 function factsOf(
   item: Sighting,
-  { row, reports }: Candidate,
-  ownerNames: ReadonlyArray<string>,
+  { row, reports, dayOnly }: Candidate,
+  { ownerNames, zone }: Context,
 ): Facts {
   const lower = (text: string | null) => text?.toLowerCase() ?? null;
   const references = [row.reference, ...reports.map((report) => report.reference)];
@@ -254,6 +275,9 @@ function factsOf(
     ),
     sameCurrency: item.money.currency === row.money.currency,
     sharedWord: [...distinctiveWords(row.counterparty, ownerNames)].some((word) => words.has(word)),
+    sameUntimedDay:
+      (item.dayOnly || dayOnly) &&
+      localDate(item.occurredAt, zone) === localDate(row.occurredAt, zone),
   };
 }
 
@@ -264,19 +288,32 @@ const doubts: ReadonlyArray<(facts: Facts) => boolean> = [
   (f) => !f.sameSender && f.referenceFits && f.apart <= daysMs,
   (f) => !f.sameSender && (f.equal || f.related) && f.apart <= hourMs,
   (f) => !f.sameSender && !f.sameCurrency && !f.related && f.sharedWord && f.apart <= hourMs,
+  (f) => !f.sameSender && (f.equal || f.related) && f.sameUntimedDay,
 ];
 
+const isLive = (row: Transaction) => row.deletedAt === null;
+
 /** A row that waits for anything but its rate is not settled enough to take a source. */
-const takesLink = (row: Transaction) => row.status === "posted" || row.pendingReason === "fx";
+const takesLink = (row: Transaction) =>
+  isLive(row) && (row.status === "posted" || row.pendingReason === "fx");
+
+/** A deleted row whose mail another row took over, as "same payment" does, is that row now. */
+const mergedAway = ({ row, onlyItem }: Candidate, all: ReadonlyArray<Candidate>) =>
+  !isLive(row) &&
+  onlyItem &&
+  all.some((other) => other.row.id !== row.id && other.row.alsoSourceIds.includes(row.sourceId));
 
 export function match(
   item: Sighting,
   candidates: ReadonlyArray<Candidate>,
-  context: { readonly ownerNames: ReadonlyArray<string> },
+  context: Context,
 ): Match {
   const facts = candidates
-    .filter(({ row }) => row.deletedAt === null && row.direction === item.direction)
-    .map((candidate) => factsOf(item, candidate, context.ownerNames))
+    .filter(
+      (candidate) =>
+        candidate.row.direction === item.direction && !mergedAway(candidate, candidates),
+    )
+    .map((candidate) => factsOf(item, candidate, context))
     .sort((a, b) => a.apart - b.apart || (a.row.id < b.row.id ? -1 : 1));
 
   // The bank sent the mail twice. The copy belongs to the row that has the first.
@@ -285,13 +322,16 @@ export function match(
     (f) => !f.sameSender && f.equal && f.referenceFits && f.apart <= daysMs,
   );
   const proof = twice.length
-    ? (twice.find((f) => takesLink(f.row)) ?? twice[0])
+    ? (twice.find((f) => takesLink(f.row)) ?? twice.find((f) => isLive(f.row)) ?? twice[0])
     : referenced.length === 1
       ? referenced[0]
       : undefined;
   if (proof && takesLink(proof.row)) return { kind: "link", row: proof.row };
 
-  const rows = facts.filter((f) => f === proof || doubts.some((doubt) => doubt(f)));
+  // A deleted row answers to proof alone.
+  const rows = facts.filter(
+    (f) => f === proof || (isLive(f.row) && doubts.some((doubt) => doubt(f))),
+  );
   return rows.length ? { kind: "duplicate", rows: rows.map(({ row }) => row) } : { kind: "new" };
 }
 
@@ -348,6 +388,10 @@ export function attach(
 const rupiahOf = (row: Transaction) =>
   row.money.currency === "IDR" ? row.money.amount : (row.idr?.amount ?? null);
 
+/** A market rate, or none yet, guesses at what the bank took. */
+const estimated = (row: Transaction) =>
+  row.money.currency !== "IDR" && (row.idr === null || row.idr.rateSource === "frankfurter");
+
 /** The one with more money, since that one includes the fee. A tie keeps the row on record. */
 function larger(onRecord: Transaction, pending: Transaction): Transaction {
   if (onRecord.money.currency === pending.money.currency)
@@ -357,10 +401,21 @@ function larger(onRecord: Transaction, pending: Transaction): Transaction {
   return asked !== null && (kept === null || asked > kept) ? pending : onRecord;
 }
 
+/** The row "same payment" keeps when the Owner names none. */
+const preferred = (onRecord: Transaction, pending: Transaction) =>
+  estimated(onRecord) === estimated(pending)
+    ? larger(onRecord, pending)
+    : estimated(onRecord)
+      ? pending
+      : onRecord;
+
 /**
  * The Owner's answer to a row pending as a duplicate. "Same payment" keeps one of the two,
- * by default the larger, deletes the other and moves its sources over. A row in a locked
- * year cannot change, so then only the pending row goes.
+ * deletes the other and moves its sources over. A deleted row, or one in a locked year, only
+ * takes the sources, so it is the one that stays.
+ *
+ * The edits hold whole source lists from what the caller read. Whoever commits them must pin
+ * `head`, or a source that joined meanwhile is dropped.
  */
 export function answerDuplicate(
   pending: Transaction,
@@ -388,10 +443,20 @@ export function answerDuplicate(
 
   const onRecord = answer.sameAs;
   if (onRecord.id === pending.id) return [];
-  if (context.lockedYears.includes(taxYear(onRecord.occurredAt, context.zone)))
-    return [remove(pending)];
+  if (
+    !isLive(onRecord) ||
+    context.lockedYears.includes(taxYear(onRecord.occurredAt, context.zone))
+  )
+    return [
+      remove(pending),
+      attach(onRecord, {
+        sourceIds: [pending.sourceId, ...pending.alsoSourceIds],
+        note: null,
+        charged: null,
+      }),
+    ];
 
-  const chosen = answer.keep?.id ?? larger(onRecord, pending).id;
+  const chosen = answer.keep?.id ?? preferred(onRecord, pending).id;
   const [kept, gone] = chosen === pending.id ? [pending, onRecord] : [onRecord, pending];
   // A stated figure carries over only to the same foreign money.
   const stated = chargedIdr(gone);

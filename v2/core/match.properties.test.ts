@@ -11,7 +11,7 @@ const hour = 3_600_000;
 const side = gen.record({
   sender: gen.constantFrom("bank.test", "merchant.test", "other.test", null),
   reference: gen.constantFrom(null, "INV-000001", "INV-000002", "77"),
-  copy: gen.constantFrom("a", "b"),
+  copy: gen.constantFrom("a", "b", "c"),
   fee: gen.constantFrom(null, null, minor(100)),
   direction: gen.constantFrom("out", "out", "in"),
   money: gen.constantFrom(
@@ -40,6 +40,7 @@ const sighting = ({ stated, fee, copy, ...rest }: Side): Sighting => {
     ...rest,
     copy,
     toTheSecond: copy === "a",
+    dayOnly: copy === "c",
     statedIdr,
     figures: [
       rest.money,
@@ -53,6 +54,8 @@ const candidate = (spec: Side): Candidate => {
   const sight = sighting(spec);
   const { sender, reference, copy, figures, statedIdr, occurredAt, counterparty } = sight;
   return {
+    dayOnly: sight.dayOnly,
+    onlyItem: true,
     row: row({
       direction: sight.direction,
       money: sight.money,
@@ -76,9 +79,9 @@ const candidate = (spec: Side): Candidate => {
 propTest(
   "match: which side arrived first does not change what the table says of the pair",
   property(side, side, (a, b, cx) => {
-    const forward = match(sighting(a), [candidate(b)], { ownerNames: [] }).kind;
+    const forward = match(sighting(a), [candidate(b)], { ownerNames: [], zone: "WIB" }).kind;
     cx.collect(forward);
-    expect(match(sighting(b), [candidate(a)], { ownerNames: [] }).kind).toBe(forward);
+    expect(match(sighting(b), [candidate(a)], { ownerNames: [], zone: "WIB" }).kind).toBe(forward);
   })
     .cover("link", 3)
     .cover("duplicate", 5)

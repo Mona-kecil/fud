@@ -348,10 +348,18 @@ function brokenRule(
     const year = taxYear(row["occurredAt"] as number, zone);
     return closed.has(year) ? year : null;
   };
+  // The mail behind a row may grow in a closed year, since no money moves.
+  const onlySources = ({ before, current }: Slot) =>
+    before !== null &&
+    Object.keys({ ...before, ...current }).every(
+      (field) => field === "alsoSourceIds" || Equal.equals(before[field], current[field]),
+    );
   for (const slot of changed) {
     const year =
       slot.entity === "transaction"
-        ? (closedYearOf(slot.before) ?? closedYearOf(slot.current))
+        ? onlySources(slot)
+          ? null
+          : (closedYearOf(slot.before) ?? closedYearOf(slot.current))
         : slot.entity === "balance" && closed.has(slot.current["year"] as number)
           ? (slot.current["year"] as number)
           : null;

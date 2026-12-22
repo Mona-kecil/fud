@@ -217,12 +217,8 @@ export function makeMemory() {
       owned((state) => {
         const transactions = all(state, "transaction");
         return {
-          rows: transactions.filter(
-            (row) =>
-              row.deletedAt === null &&
-              windows.some(
-                ({ from, before }) => row.occurredAt >= from && row.occurredAt < before,
-              ),
+          rows: transactions.filter((row) =>
+            windows.some(({ from, before }) => row.occurredAt >= from && row.occurredAt < before),
           ),
           payees: all(state, "payee").filter((row) => payeeKeys.includes(row.key)),
         };

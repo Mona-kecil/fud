@@ -279,6 +279,18 @@ function relativeOffset(text: string): number | null {
   return null;
 }
 
+/** Whether the text names a day and no time of day, so its instant is a stand-in. */
+export function namesDayOnly(
+  dateText: string | null | undefined,
+  timeText: string | null | undefined,
+): boolean {
+  if (!dateText) return false;
+  const written = readWritten(dateText, timeText);
+  if (written) return written.clock === null;
+  const joined = firstOfRange([dateText, timeText].filter(Boolean).join(" "));
+  return relativeOffset(joined) !== null && takeClock(joined).clock === null;
+}
+
 export function parseWrittenDateTime(
   dateText: string | null | undefined,
   timeText: string | null | undefined,

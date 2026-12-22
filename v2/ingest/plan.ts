@@ -184,8 +184,7 @@ function categorized(
  * A row waits for one reason only. The first that applies wins:
  * 1. grounding: the figures may be invented, so nothing built on them can be trusted, and
  *    matching them could hide a real payment inside another row.
- * 2. duplicate: only the Owner can answer it. A link whose row is in a locked year cannot be
- *    written, so it asks too.
+ * 2. duplicate: only the Owner can answer it.
  * 3. fx: cron answers it, and the answer to 2 leads here when the rate is still missing.
  */
 export function planRecord(input: {
@@ -232,14 +231,18 @@ export function planRecord(input: {
       : ({ kind: "new" } as const);
     const idr = priced(item, rates);
 
-    if (found.kind === "link" && !closed(found.row.occurredAt)) {
+    if (found.kind === "link") {
       joined.add(found.row.id);
+      // A row in a locked year takes the mail and nothing that moves money or text.
+      const frozen = closed(found.row.occurredAt);
       edits.push(
         attach(found.row, {
           sourceIds: [sourceId],
-          note,
+          note: frozen ? null : note,
           charged:
-            resolved.statedIdr === null ? null : { amount: resolved.statedIdr, date: item.date },
+            frozen || resolved.statedIdr === null
+              ? null
+              : { amount: resolved.statedIdr, date: item.date },
         }),
       );
       continue;
@@ -248,7 +251,7 @@ export function planRecord(input: {
 
     const pendingReason = !grounded
       ? "grounding"
-      : found.kind !== "new"
+      : found.kind === "duplicate"
         ? "duplicate"
         : resolved.money.currency !== "IDR" && idr === null
           ? "fx"

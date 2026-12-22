@@ -53,6 +53,8 @@ type MailSpec = {
   readonly garbled: boolean;
   /** Whether it states what the bank took. */
   readonly shows: boolean;
+  /** Minutes after the payment that it is read. */
+  readonly lag?: number;
 };
 
 /** What `pay` draws. */
@@ -72,6 +74,8 @@ type Spec = {
   fee: boolean;
   /** A mail that writes its time without seconds. */
   coarse: "alert" | "receipt" | null;
+  /** The receipt prints a day and no time, and is read this many minutes later. */
+  untimed: number | null;
   resend: "alert" | "receipt" | null;
   garble: "alert" | "receipt" | null;
   skew: number;
@@ -200,6 +204,7 @@ function paymentOf(n: number, drawn: Spec, earlier: ReadonlyArray<Payment>): Pay
     shows: boolean,
   ) => {
     const time = written(at + after * minute);
+    const lag = part === "receipt" ? spec.untimed : null;
     if (direction === "in") fields = { ...fields, direction };
     const made: MailSpec = {
       id: `p${n}-${part}`,
@@ -207,8 +212,10 @@ function paymentOf(n: number, drawn: Spec, earlier: ReadonlyArray<Payment>): Pay
       item: {
         ...time,
         ...(spec.coarse === part ? { timeText: time.timeText.slice(0, 5) } : {}),
+        ...(lag === null ? {} : { timeText: null }),
         ...fields,
       },
+      ...(lag === null ? {} : { lag }),
       garbled: spec.garble === part,
       shows,
     };
@@ -220,6 +227,39 @@ function paymentOf(n: number, drawn: Spec, earlier: ReadonlyArray<Payment>): Pay
   if (spec.receipt || !paid)
     add("receipt", "shop", receipt, kind === "tip" ? 0 : spec.skew, receiptShows);
   return { id: `p${n}`, kind, at, direction, amount, real, estimate, codes, mails };
+}
+
+/** Whether the table takes a later mail for proof against a row that holds `held`. */
+function provesAgainst(
+  later: MailSpec,
+  held: ReadonlyArray<MailSpec>,
+  codes: ReadonlyArray<string>,
+): boolean {
+  if (later.garbled) return false;
+  const fields = JSON.stringify(later.item);
+  // The same mail again, to the second.
+  const again = held.some(
+    (each) => each.sender === later.sender && JSON.stringify(each.item) === fields,
+  );
+  if (again && later.item.timeText?.length === 8) return true;
+  // Another sender's mail with the same code and the same figure.
+  const prints = (mail: MailSpec, code: string) =>
+    mail.item.referenceText === code || mail.item.name.includes(code);
+  return (
+    held.every((each) => each.sender !== later.sender) &&
+    held.some(
+      (each) =>
+        !later.item.feeText &&
+        !each.item.feeText &&
+        each.item.amountText === later.item.amountText &&
+        codes.some(
+          (code) =>
+            prints(each, code) &&
+            prints(later, code) &&
+            (each.item.referenceText === code || later.item.referenceText === code),
+        ),
+    )
+  );
 }
 
 const meet = <A>(a: ReadonlyArray<A>, b: ReadonlyArray<A>) => a.some((value) => b.includes(value));
@@ -260,6 +300,13 @@ function corner(payment: Payment, others: ReadonlyArray<Payment>): string | null
   if (!shared) return "no sender writes about every payment with this reference and amount";
   if (others.some((other) => meet(copies(other), copies(payment))))
     return "two payments whose mail is a perfect copy";
+  const untimed = payment.mails.some((each) => each.item.timeText === null);
+  if (untimed && new Set(payment.mails.map((each) => each.item.dateText)).size > 1)
+    return "a receipt with no time, and its alert past midnight";
+  const foreign = payment.mails.map((each) => each.item.amountText!.startsWith("USD"));
+  const stated = payment.mails.some((each) => each.item.statedIdrText);
+  if (untimed && !payment.codes.length && new Set(foreign).size > 1 && !stated)
+    return "a foreign receipt with no time, and no figure or code its alert prints";
   return null;
 }
 
@@ -293,9 +340,9 @@ type Snapshot = {
 
 type Pace = readonly [number, number, number];
 type Delivery = { mail: MailSpec; at: number };
-type Deletion = { id: string; mails: string[] };
-/** What the Owner knows: the payments, and the ones they struck. */
-type World = { payments: Payment[]; struck: string[] };
+type Deletion = { id: string; mails: string[]; payment: string };
+/** The true world, as far as the Owner knows it. */
+type World = { payments: Payment[] };
 
 type Act =
   | { op: "pay"; spec: Spec }
@@ -314,14 +361,16 @@ type Reply = {
   readonly change?: number;
   /** An answer had to name the row to keep, since the default holds another figure. */
   readonly overrode?: boolean;
-  /** Payments the Owner answered against a locked row, which took no source. */
-  readonly unjoined?: ReadonlyArray<string>;
+  /** An answer said "same payment" about a row the Owner had deleted. */
+  readonly struckAgain?: boolean;
 };
 
 type App = {
   readonly harness: Harness;
   readonly ownerId: string;
   readonly sources: string[];
+  /** The payment the Owner struck with each delete that stands. They know it at once. */
+  readonly struck: Map<number, string>;
   readonly rates: Map<string, Rate>;
   up: boolean;
   delivered: number;
@@ -445,7 +494,9 @@ const replied = (
       : { outcome: "written", change: result.success };
 
 const deliveries = (payments: ReadonlyArray<Payment>): Delivery[] =>
-  payments.flatMap((payment) => payment.mails.map((spec) => ({ mail: spec, at: payment.at })));
+  payments.flatMap((payment) =>
+    payment.mails.map((spec) => ({ mail: spec, at: payment.at + (spec.lag ?? 0) * minute })),
+  );
 
 const paymentsOf = (payments: ReadonlyArray<Payment>) =>
   new Map(payments.flatMap((payment) => payment.mails.map((each) => [each.id, payment.id])));
@@ -465,14 +516,15 @@ const rupiahOf = (row: Transaction) =>
  * payment no other row counts is another payment. Any other is the same as the row that
  * counts it, and the Owner keeps the one with the true figure.
  */
-async function answer(app: App, { payments, struck }: World, id: string | null) {
+async function answer(app: App, { payments }: World, id: string | null) {
   const about = paymentsOf(payments);
   const { head, rows, locked } = await read(app);
   const live = rows.filter((row) => row.deletedAt === null);
   const pending = live.find((row) => question(row) && (id === null || row.id === id));
   if (!pending) return null;
   const heldBy = (row: Row) => [...new Set(row.mails.flatMap((each) => about.get(each) ?? []))];
-  const real = (payment: string) => !struck.includes(payment);
+  const struck = new Set(app.struck.values());
+  const real = (payment: string) => !struck.has(payment);
   const count = (among: ReadonlyArray<Row>) =>
     matching(
       payments.map((payment) => payment.id).filter(real),
@@ -485,9 +537,19 @@ async function answer(app: App, { payments, struck }: World, id: string | null) 
 
   let edits: ReadonlyArray<Edit>;
   let overrode = false;
-  let unjoined: string[] = [];
+  let struckAgain = false;
   if (!mine.length) {
-    edits = [{ op: "set", entity: "transaction", id: pending.id, set: { deletedAt: 1 } }];
+    // The Owner struck this payment. Its deleted row takes the mail, when one holds it.
+    const theirs = rows.find(
+      (row) =>
+        row.deletedAt !== null &&
+        heldBy(row).some((payment) => heldBy(pending).includes(payment)) &&
+        !rows.some((other) => other.alsoSourceIds.includes(row.sourceId)),
+    );
+    struckAgain = theirs !== undefined && pending.pendingReason === "duplicate";
+    edits = struckAgain
+      ? answerDuplicate(pending, { sameAs: theirs! }, context)
+      : [{ op: "set", entity: "transaction", id: pending.id, set: { deletedAt: 1 } }];
   } else if (count([...counted, pending]).size > before.size) {
     edits = answerDuplicate(pending, "another", context);
   } else {
@@ -498,14 +560,13 @@ async function answer(app: App, { payments, struck }: World, id: string | null) 
     const fitting = [pending, sameAs].filter((row) => rupiahOf(row) === want);
     const keep = fitting.length === 1 ? fitting[0] : undefined;
     edits = answerDuplicate(pending, { sameAs, ...(keep ? { keep } : {}) }, context);
-    if (locked && taxYear(sameAs.occurredAt, "WIB") === lockable) unjoined = mine;
-    else if (keep) {
+    if (keep && !(locked && taxYear(sameAs.occurredAt, "WIB") === lockable)) {
       const [usual] = answerDuplicate(pending, { sameAs }, context);
       overrode = usual?.op === "set" && usual.entity === "transaction" && usual.id === keep.id;
     }
   }
   const result = await commit(app, edits, [0, 0, 0], head);
-  return { result, overrode, unjoined };
+  return { result, overrode, struckAgain };
 }
 
 async function deliver(app: App, { mail: spec, at }: Delivery, pace: Pace): Promise<string> {
@@ -591,7 +652,7 @@ async function act(app: App, action: Act): Promise<Reply> {
       const row = rows.find((each) => each.id === id);
       if (!row || row.deletedAt !== null || !row.mails.every((each) => mails.includes(each)))
         return { outcome: "moved" };
-      return replied(
+      const deleted = replied(
         await commit(
           app,
           [{ op: "set", entity: "transaction", id, set: { deletedAt: 1 } }],
@@ -599,6 +660,8 @@ async function act(app: App, action: Act): Promise<Reply> {
           head,
         ),
       );
+      if (deleted.change !== undefined) app.struck.set(deleted.change, action.row.payment);
+      return deleted;
     }
     case "lock":
       return replied(await commit(app, [lock(lockable, action.locked ? 1 : null)]));
@@ -610,6 +673,7 @@ async function act(app: App, action: Act): Promise<Reply> {
         ),
         ++app.clock,
       );
+      if (Result.isSuccess(result)) app.struck.delete(action.change);
       return replied(result);
     }
     case "market":
@@ -622,9 +686,9 @@ async function act(app: App, action: Act): Promise<Reply> {
     case "answer": {
       const answered = await answer(app, action.world, action.row);
       if (!answered) return { outcome: "gone" };
-      const { result, overrode, unjoined } = answered;
+      const { result, overrode, struckAgain } = answered;
       const reply = replied(result);
-      return reply.change === undefined ? reply : { ...reply, overrode, unjoined };
+      return reply.change === undefined ? reply : { ...reply, overrode, struckAgain };
     }
     case "close":
       return close(app, action.world, action.order);
@@ -640,8 +704,13 @@ type State = World & {
   delivered: string[];
   /** Whether the Owner has merged or posted rows by hand. */
   answered: boolean;
-  /** Payments whose answer a locked row did not take. */
-  unjoined: string[];
+  struck: string[];
+  /** Payments with mail that reached a locked row, which took no figure from it. */
+  frozen: string[];
+  /** Each mail on each row after the last step. */
+  seen: string[];
+  /** Whether the lock changed in the current step. */
+  relocked: boolean;
   /** A year that was ever locked may have turned mail away. */
   everLocked: boolean;
   categories: Record<string, string>;
@@ -654,6 +723,24 @@ type State = World & {
   closes: number;
   labels: string[];
 };
+
+const pairsOf = (rows: ReadonlyArray<Row>) =>
+  rows.flatMap((row) => row.mails.map((id) => ({ row, id, key: `${row.id} ${id}` })));
+
+/** The mail that rows of the locked year took in a step during which it was shut. */
+const tookWhileShut = (
+  state: { readonly seen: ReadonlyArray<string>; readonly relocked: boolean },
+  rows: ReadonlyArray<Row>,
+  locked: boolean,
+) =>
+  locked || state.relocked
+    ? pairsOf(rows)
+        .filter(
+          ({ row, key }) =>
+            taxYear(row.occurredAt, "WIB") === lockable && !state.seen.includes(key),
+        )
+        .map(({ id }) => id)
+    : [];
 
 const unreadable = "junk-unreadable";
 const junk = ["junk-newsletter", unreadable];
@@ -675,6 +762,7 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
         harness,
         ownerId,
         sources: [],
+        struck: new Map(),
         rates: new Map(),
         up: true,
         delivered: 0,
@@ -695,7 +783,9 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
       payments: [],
       delivered: [],
       struck: [],
-      unjoined: [],
+      frozen: [],
+      seen: [],
+      relocked: false,
       answered: false,
       everLocked: false,
       categories: {},
@@ -721,13 +811,15 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
       "paid tip": 3,
       "paid refund": 3,
       "paid abroad": 10,
+      "paid untimed": 10,
+      "a deleted row asked": 1,
       "totals compared": 40,
     },
 
     choices(w): Choice<Act>[] {
       const state = w.state;
       const snapshot = w.snapshots.store;
-      const world = { payments: state.payments, struck: state.struck };
+      const world = { payments: state.payments };
       const close = generated<Act>(
         "close",
         g.object({
@@ -773,6 +865,7 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
             ]),
             fee: g.element([false, false, false, true]),
             coarse: g.element<Spec["coarse"]>([null, null, null, "alert", "receipt"]),
+            untimed: g.element([null, null, null, 0, 600]),
             resend: g.element<Spec["resend"]>([null, null, "alert", "receipt"]),
             garble: g.element<Spec["garble"]>([null, null, null, null, null, "alert", "receipt"]),
             skew: g.element([0, 0, 3]),
@@ -826,17 +919,25 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
           ),
         );
 
-      // Excluded by name, "a later source of a row the Owner deleted": the Owner deletes a row
-      // only when it is all one payment, and every mail about that payment is on it.
+      // Excluded by name, "a source without proof after its row was deleted": the Owner
+      // deletes a row that is all one payment, and every mail about it that is not on the row
+      // proves itself against it.
       const about = paymentsOf(state.payments);
       const deletable = snapshot.rows.flatMap((row) => {
         if (row.deletedAt !== null || row.status !== "posted") return [];
         const payment = state.payments.find((entry) => entry.id === about.get(row.mails[0]!));
         if (!payment) return [];
         const own = payment.mails.map(({ id }) => id);
-        return own.every((id) => row.mails.includes(id)) && row.mails.every((id) => own.includes(id))
-          ? [{ id: row.id, mails: own }]
-          : [];
+        if (!row.mails.every((id) => own.includes(id))) return [];
+        const held = payment.mails.filter(({ id }) => row.mails.includes(id));
+        const alone = groupOf(payment, state.payments).length === 1;
+        const missing = payment.mails.filter(({ id }) => !row.mails.includes(id));
+        // Once one mail of a sender is in, only a copy to the second proves the next.
+        const proves = (later: MailSpec) =>
+          (later.item.timeText?.length === 8 ||
+            missing.every((other) => other === later || other.sender !== later.sender)) &&
+          provesAgainst(later, held, alone ? payment.codes : []);
+        return missing.every(proves) ? [{ id: row.id, mails: own, payment: payment.id }] : [];
       });
       if (deletable.length)
         choices.push(
@@ -869,11 +970,19 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
     act(w, action) {
       const state = w.state;
       if (state.step !== w.step) {
+        const { rows, locked } = w.snapshots.store;
+        const about = paymentsOf(state.payments);
+        state.frozen.push(
+          ...tookWhileShut(state, rows, locked).flatMap((id) => about.get(id) ?? []),
+        );
+        state.seen = pairsOf(rows).map(({ key }) => key);
         state.step = w.step;
         state.inStep = 0;
         state.closes = 0;
         state.labels = [];
+        state.relocked = false;
       }
+      if (action.op === "lock") state.relocked = true;
       state.inStep++;
       if (action.op === "close") state.closes++;
       if (action.op === "pay") {
@@ -883,6 +992,8 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
         else {
           state.payments.push(payment);
           state.labels.push(`paid ${payment.kind}`);
+          if (payment.mails.some((each) => each.lag !== undefined))
+            state.labels.push("paid untimed");
         }
       }
       w.hosts.store.send(action);
@@ -890,10 +1001,11 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
 
     reply(w, sent, reply) {
       const action = sent.action as Act;
-      const { outcome, change, overrode, unjoined } = reply as Reply;
+      const { outcome, change, overrode, struckAgain } = reply as Reply;
       const state = w.state;
       assert(outcome !== "StoreError", "no-store-error", `${action.op} hit a StoreError`);
       if (overrode) state.labels.push("the default keeps the wrong row");
+      if (struckAgain) state.labels.push("a deleted row asked");
       if (action.op === "deliver") {
         const { id } = action.entry.mail;
         assert(
@@ -926,11 +1038,10 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
       }
       if (action.op === "answer") {
         state.answered = true;
-        state.unjoined.push(...(unjoined ?? []));
         state.edits.push({ change, undo: null });
       }
       if (action.op === "delete") {
-        const payment = paymentsOf(state.payments).get(action.row.mails[0]!)!;
+        const { payment } = action.row;
         state.struck.push(payment);
         state.edits.push({ change, undo: { payment } });
       }
@@ -986,8 +1097,8 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
         "different-payments-are-never-linked-without-the-owner",
       ).toEqual([]);
 
-      // Excluded by name, "a lock turned away the mail that told them apart", "the Owner put
-      // two of one sender's mails on one row" and "a locked row takes no source".
+      // Excluded by name, "a lock turned away the mail that told them apart" and "the Owner
+      // put two of one sender's mails on one row".
       const lookAlikes = (ids: ReadonlyArray<string>) =>
         ids.flatMap((id) => {
           const group = groupOf(byId.get(id)!, state.payments);
@@ -1002,12 +1113,10 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
       );
       // Until the Owner has merged rows by hand, one sender's mail never pairs two payments.
       if (!state.answered) expect(paired, "one-sender-never-pairs-two-payments").toEqual([]);
-      const disturbed = new Set([
-        ...refused,
-        ...lookAlikes(paired),
-        ...state.unjoined,
-        ...lookAlikes(state.unjoined),
-      ]);
+      const disturbed = new Set([...refused, ...lookAlikes(paired)]);
+
+      // A row in a locked year takes mail and keeps its figure, so either figure may stand.
+      const frozen = new Set([...state.frozen, ...paymentsOn(tookWhileShut(state, rows, locked))]);
 
       const owed = state.payments.filter(
         (payment) =>
@@ -1081,28 +1190,34 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
             .filter((row) => row.direction === direction)
             .reduce((value, row) => value + countedAmount(row)!, 0);
           const of = owed.filter((payment) => payment.direction === direction);
-          const sum = (payments: Payment[], figure: (payment: Payment) => number) =>
-            payments.reduce((value, payment) => value + figure(payment), 0);
-          const right = (payment: Payment) => truth(payment, onRows);
-          if (!disturbed.size) expect(total, "totals-equal-the-true-world").toEqual(sum(of, right));
+          const bound = (payments: Payment[], pick: (...figures: number[]) => number) =>
+            payments.reduce(
+              (value, payment) =>
+                value +
+                (frozen.has(payment.id)
+                  ? pick(payment.real, payment.estimate)
+                  : truth(payment, onRows)),
+              0,
+            );
+          if (!disturbed.size)
+            assert(
+              total >= bound(of, Math.min) && total <= bound(of, Math.max),
+              "totals-equal-the-true-world",
+              `${total} against ${bound(of, Math.min)} to ${bound(of, Math.max)}`,
+            );
           else {
             assert(
-              total <= sum(of, (payment) => Math.max(payment.real, payment.estimate)),
+              total <=
+                of.reduce((value, { real, estimate }) => value + Math.max(real, estimate), 0),
               "no-money-is-invented",
             );
-            assert(
-              total >=
-                sum(
-                  of.filter(({ id }) => !disturbed.has(id)),
-                  right,
-                ),
-              "no-money-outside-the-corner-is-lost",
-            );
+            const outside = of.filter(({ id }) => !disturbed.has(id));
+            assert(total >= bound(outside, Math.min), "no-money-outside-the-corner-is-lost");
           }
         }
         if (refused.length) w.collect("corner: a lock turned away a look-alike");
         if (paired.length) w.collect("corner: two of one sender's mails on one row");
-        if (state.unjoined.length) w.collect("corner: a locked row takes no source");
+        if (frozen.size) w.collect("a locked row took mail");
       }
 
       for (const row of live) {

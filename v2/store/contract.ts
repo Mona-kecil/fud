@@ -313,6 +313,23 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
         expect(await alice.commit([setTx("t", { note: "x" }), setZone("WIT")])).toBe(5);
       });
 
+      test("lets a row in the year take a source, and nothing with it, and undoes that", async () => {
+        await locked();
+        await alice.commit([addSource(gmail("later"))]);
+        const join = setTx("t", { alsoSourceIds: ["later"] });
+        expect(
+          await alice.rejected([setTx("t", { alsoSourceIds: ["later"], note: "x" })]),
+        ).toMatchObject({ _tag: "YearLocked" });
+        expect(await alice.rejected([setTx("t", { alsoSourceIds: ["nowhere"] })])).toMatchObject({
+          _tag: "NotFound",
+          entity: "source",
+        });
+        expect(await alice.commit([join])).toBe(4);
+        expect((await alice.transaction("t"))?.alsoSourceIds).toEqual(["later"]);
+        expect(await alice.undo(4)).toBe(5);
+        expect((await alice.transaction("t"))?.alsoSourceIds).toEqual([]);
+      });
+
       test("judges a commit by the lock before and after it, not by edit order", async () => {
         await locked();
         expect(
@@ -799,7 +816,7 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
         expect(basis.settings).toEqual(defaultSettings);
       });
 
-      test("nearby finds live rows in any window, and payees", async () => {
+      test("nearby finds rows in any window, deleted ones too, and payees", async () => {
         await alice.commit([
           addSource(gmail("s")),
           addCategory("c"),
@@ -820,7 +837,7 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
             payeeKeys: ["SHOP", "NOBODY"],
           }),
         );
-        expect(byId(found.rows)).toEqual(["t10", "t20", "t30", "t50"]);
+        expect(byId(found.rows)).toEqual(["gone", "t10", "t20", "t30", "t50"]);
         expect(found.payees).toEqual([{ key: "SHOP", categoryId: "c", suggestedCategoryId: null }]);
         expect(found.rows.find((row) => row.id === "t10")).toEqual(await alice.transaction("t10"));
       });

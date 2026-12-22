@@ -221,11 +221,12 @@ describe("a second source", () => {
   const newYear = wib("2026-01-01T00:10:00");
   const dated = (instant: number) => item({ ...written(instant), referenceText });
 
-  test("waits for the Owner when its row is in a locked year", () => {
+  test("joins a row in a locked year, which takes the mail alone", () => {
     const rows = held({ occurredAt: newYear - 1_200_000 });
-    const edits = plan(reading([dated(newYear)]), { rows, locked: [2025] });
-    expect(sets(edits, "transaction")).toEqual([]);
-    expect(made(edits)).toMatchObject([{ pendingReason: "duplicate" }]);
+    const noted = item({ ...written(newYear), referenceText, note: "Kopi" });
+    const edits = plan(reading([noted]), { rows, locked: [2025] });
+    expect(sets(edits, "transaction")).toEqual([{ alsoSourceIds: ["new"] }]);
+    expect(made(edits)).toEqual([]);
   });
 
   test("dated in a locked year, still joins a row outside it", () => {
