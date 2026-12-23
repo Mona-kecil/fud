@@ -83,15 +83,20 @@ export function makeMemory() {
 
   const idOf = ({ entity, key }: RowRef) => rowId(entity, key);
 
-  const mail = makeMemoryMailboxes(() =>
-    [...owners]
-      .filter(([, state]) =>
-        all(state, "transaction").some(
-          (row) => row.pendingReason === "fx" && row.deletedAt === null,
-        ),
-      )
-      .map(([id]) => id),
-  );
+  const mail = makeMemoryMailboxes({
+    awaitingRates: () =>
+      [...owners]
+        .filter(([, state]) =>
+          all(state, "transaction").some(
+            (row) => row.pendingReason === "fx" && row.deletedAt === null,
+          ),
+        )
+        .map(([id]) => id),
+    sourced: (ownerId, mailbox) =>
+      all(ownedBy(ownerId), "source").flatMap(({ source }) =>
+        source.kind === "gmail" && source.mailbox === mailbox ? [source.messageId] : [],
+      ),
+  });
 
   const rates = new Map<string, Rate>();
   const unserved = new Map<string, number>();
@@ -226,15 +231,6 @@ export function makeMemory() {
         accounts: all(state, "account"),
         taxYears: all(state, "taxYear"),
       })),
-    knownMessages: (mailbox, ids) =>
-      owned((state) =>
-        all(state, "source").flatMap(({ source }) =>
-          source.kind === "gmail" && source.mailbox === mailbox && ids.includes(source.messageId)
-            ? [source.messageId]
-            : [],
-        ),
-      ),
-
     nearby: ({ windows, payeeKeys }) =>
       owned((state) => {
         const transactions = all(state, "transaction");

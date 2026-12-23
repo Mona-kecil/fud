@@ -10,6 +10,7 @@ import { geminiAi } from "./ingest/gemini.ts";
 import { googleGmail } from "./ingest/gmail.ts";
 import { settleFx } from "./ingest/settle.ts";
 import { syncMailbox } from "./ingest/sync.ts";
+import { warm } from "./ingest/warm.ts";
 import { makeD1 } from "./store/d1/adapter.ts";
 import { makeD1Mailboxes } from "./store/d1/mailboxes.ts";
 import { makeD1Rates } from "./store/d1/rates.ts";
@@ -37,6 +38,8 @@ export const Job = Schema.Union([
 ]);
 export type Job = typeof Job.Type;
 const decodeJob = Schema.decodeUnknownOption(Job);
+
+warm();
 
 const services = (env: Env) =>
   Layer.mergeAll(

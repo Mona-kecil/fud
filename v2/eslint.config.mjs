@@ -16,6 +16,7 @@ const storeTestFiles = [
   "store/ingest-model.ts",
   "store/mailboxes-contract.ts",
   "store/sync-model.ts",
+  "store/sync-world.ts",
   "store/d1/harness.ts",
 ];
 

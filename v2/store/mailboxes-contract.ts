@@ -2,7 +2,7 @@
 import { Effect } from "effect";
 import { beforeEach, describe, expect, test } from "vitest";
 import { row } from "../core/fixtures.ts";
-import { dueAfterMs, leaseMs, passedCap, type Lease, type RunPlan } from "../core/mailboxes.ts";
+import { dueAfterMs, leaseMs, retryWaits, type Lease, type RunPlan } from "../core/mailboxes.ts";
 import type { CurrentOwner } from "../core/services.ts";
 import { addSource, client, gmail, run, setTx, type MailHarness } from "./testing.ts";
 
@@ -53,7 +53,6 @@ export function mailboxesContract(name: string, make: () => Promise<MailHarness>
         lastError: null,
         lookedBackAt: 0,
         readSenders: [],
-        refusals: {},
         run: null,
         current: null,
         retryAt: 0,
@@ -61,13 +60,27 @@ export function mailboxesContract(name: string, make: () => Promise<MailHarness>
       expect(await as("bob", box().find())).toBeNull();
     });
 
+    const inbox = connection("c1").emailAddress;
+    const dealt = async (lease: Lease, ids: ReadonlyArray<string>) =>
+      [...(await go(box().dealt(lease, inbox, ids)))].sort();
+    /** Everything a job can change. */
+    const kept = async () => [
+      await found(),
+      await go(box().setAsides()),
+      await go(box().refusals()),
+    ];
+
     /** Every write, against one lease. */
     const writes = (lease: Lease) => ({
       held: box().held(lease),
       begin: box().begin(lease, plan({ id: "other" })),
       renewTokens: box().renewTokens(lease, "stolen"),
       countTry: box().countTry(lease, "m", 3, 9),
+      pass: box().pass(lease, "m"),
       refuse: box().refuse(lease, "m", "bank.test"),
+      setAside: box().setAside(lease, "m", "model"),
+      reschedule: box().reschedule(lease, "kept", 5, null),
+      forget: box().forget(lease, "kept"),
       recorded: box().recorded(lease),
       turnPage: box().turnPage(lease, "p"),
       finish: box().finish(lease, true),
@@ -75,12 +88,12 @@ export function mailboxesContract(name: string, make: () => Promise<MailHarness>
     });
 
     const writesNothing = async (lease: Lease, owner = "alice") => {
-      const before = await found();
+      const before = await kept();
       for (const [method, write] of Object.entries(writes(lease)))
         expect([method, await as(owner, write as Effect.Effect<boolean, never, CurrentOwner>)]).toEqual(
           [method, false],
         );
-      expect(await found()).toEqual(before);
+      expect(await kept()).toEqual(before);
     };
 
     test("one job at a time, and the one that lost the lease writes nothing", async () => {
@@ -91,7 +104,8 @@ export function mailboxesContract(name: string, make: () => Promise<MailHarness>
       now += 1;
       const second = await claim();
       expect(second.token).not.toBe(first.token);
-      await go(box().begin(second, plan()));
+      await go(box().setAside(second, "kept", "body"));
+      await go(box().begin(await claim(), plan()));
       await writesNothing(first);
     });
 
@@ -121,7 +135,7 @@ export function mailboxesContract(name: string, make: () => Promise<MailHarness>
       await go(box().countTry(lease, "m1", 2, t0 + 5));
       expect(await found()).toMatchObject({
         tokens: "renewed",
-        run: { ...plan(), pageToken: null, pass: 1, found: false, passed: [] },
+        run: { ...plan(), pageToken: null, pass: 1, found: false },
         current: { id: "m1", tries: 2 },
         retryAt: t0 + 5,
       });
@@ -139,26 +153,40 @@ export function mailboxesContract(name: string, make: () => Promise<MailHarness>
       expect(await found()).toMatchObject({ run: { pageToken: null, pass: 2, found: false } });
     });
 
-    test("remembers a refused id and counts it by domain", async () => {
+    test("is done with what has a source, was refused, passed or set aside", async () => {
       await go(box().begin(await claim(), plan()));
       now += leaseMs;
       for (const [id, domain] of [
         ["m1", "bank.co.id"],
-        ["m2", null],
         ["m3", "bank.co.id"],
         ["m4", "shop.test"],
       ] as const)
         await go(box().refuse(await claim(), id, domain));
-      expect(await found()).toMatchObject({
-        refusals: { "bank.co.id": 2, "shop.test": 1 },
-        run: { passed: ["m1", "m2", "m3", "m4"] },
-      });
+      await go(box().pass(await claim(), "m2"));
+      await go(box().setAside(await claim(), "m5", "model"));
+      await client(harness.adapter, "alice").commit([
+        addSource(gmail("s6", "m6", inbox)),
+        addSource(gmail("s7", "m7", "other@example.test")),
+      ]);
+
+      const lease = await claim();
+      const all = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", '"q"', "$[0]"];
+      expect(await dealt(lease, all)).toEqual(["m1", "m2", "m3", "m4", "m5", "m6"]);
+      expect(await go(box().refusals())).toEqual({ "bank.co.id": 2, "shop.test": 1 });
+      expect(await go(box().setAsides())).toEqual([
+        { messageId: "m5", reason: "model", tries: 0, nextTryAt: now + retryWaits[0]!, at: now },
+      ]);
+
+      // A passed id is the one thing a run forgets when it ends.
+      await go(box().finish(lease, false));
+      now += dueAfterMs;
+      expect(await dealt(await claim(), all)).toEqual(["m1", "m3", "m4", "m5", "m6"]);
     });
 
     test("a run that starts over keeps nothing of the old one", async () => {
       await go(box().begin(await claim(), plan()));
       now += leaseMs;
-      await go(box().refuse(await claim(), "m1", null));
+      await go(box().pass(await claim(), "m1"));
       await go(box().recorded(await claim()));
       await go(box().turnPage(await claim(), "page-2", true));
       const lease = await claim();
@@ -168,18 +196,76 @@ export function mailboxesContract(name: string, make: () => Promise<MailHarness>
         pageToken: null,
         pass: 1,
         found: false,
-        passed: [],
       });
+      expect(await dealt(lease, ["m1"])).toEqual([]);
+      // What the old run passed gets the whole schedule.
+      await go(box().setAside(lease, "m1", "headers"));
+      expect(await go(box().setAsides())).toMatchObject([
+        { messageId: "m1", tries: 0, nextTryAt: now + retryWaits[0]! },
+      ]);
     });
 
-    test("forgets the oldest refused ids past the cap", async () => {
+    test("gives a set-aside email its turns, and a fresh schedule when asked", async () => {
+      await go(box().setAside(await claim(), "m2", "model"));
+      now += 1;
+      await go(box().setAside(await claim(), "m1", "body"));
+      const later = now + retryWaits[0]!;
+      const due = async (by: number) => go(box().dueRetry(await claimAgain(), by));
+      let lease: Lease | null = null;
+      const claimAgain = async () => (lease ??= await claim());
+
+      expect(await due(later - 2)).toBeNull();
+      expect(await due(later)).toEqual({ messageId: "m2", tries: 0, nextTryAt: later - 1 });
+
+      expect(await go(box().reschedule(await claimAgain(), "m2", 1, later + 10))).toBe(true);
+      expect(await go(box().reschedule(await claimAgain(), "m9", 1, later))).toBe(false);
+      expect(await due(later)).toEqual({ messageId: "m1", tries: 0, nextTryAt: later });
+      // Failing again keeps the schedule and takes the newer reason.
+      await go(box().setAside(await claimAgain(), "m2", "store"));
+      lease = null;
+      expect(await go(box().setAsides())).toMatchObject([
+        { messageId: "m2", reason: "store", tries: 1, nextTryAt: later + 10 },
+        { messageId: "m1", reason: "body", tries: 0, nextTryAt: later },
+      ]);
+
+      await go(box().reschedule(await claimAgain(), "m2", 5, null));
+      expect(await due(later + 100 * retryWaits.at(-1)!)).toMatchObject({ messageId: "m1" });
+      expect(await go(box().retry("m2"))).toBe(true);
+      expect(await go(box().setAsides())).toMatchObject([
+        { messageId: "m2", tries: 0, nextTryAt: now },
+        { messageId: "m1" },
+      ]);
+
+      expect(await go(box().forget(await claimAgain(), "m1"))).toBe(true);
+      lease = null;
+      expect(await go(box().setAsides())).toMatchObject([{ messageId: "m2" }]);
+      expect(await dealt(await claim(), ["m1", "m2"])).toEqual(["m2"]);
+    });
+
+    test("retries only what was set aside", async () => {
       await go(box().begin(await claim(), plan()));
       now += leaseMs;
-      for (let id = 0; id < passedCap + 3; id++) await go(box().refuse(await claim(), `m${id}`, null));
-      const passed = (await found())!.run!.passed;
-      expect(passed).toHaveLength(passedCap);
-      expect([passed[0], passed.at(-1)]).toEqual(["m3", `m${passedCap + 2}`]);
-    }, 60_000);
+      await go(box().refuse(await claim(), "m1", "bank.test"));
+      await go(box().pass(await claim(), "m2"));
+      for (const id of ["m1", "m2", "m3"]) expect(await go(box().retry(id))).toBe(false);
+      expect(await as("bob", box().retry("m1"))).toBe(false);
+    });
+
+    test("disconnect, and another connection in its place, delete the rows", async () => {
+      const rows = async () => [await go(box().setAsides()), await go(box().refusals())];
+      const fill = async (id: string) => {
+        await go(box().setAside(await claim(id), "m1", "model"));
+        await go(box().refuse(await claim(id), "m2", "bank.test"));
+      };
+      await fill("c1");
+      await harness.disconnectGmail("alice");
+      expect(await rows()).toEqual([[], {}]);
+      await harness.connectMailbox("alice", connection("c2"));
+      await fill("c2");
+      await harness.connectMailbox("alice", connection("c3"));
+      expect(await rows()).toEqual([[], {}]);
+      expect(await dealt(await claim("c3"), ["m1", "m2"])).toEqual([]);
+    });
 
     test("finish closes the window and never moves syncedThrough back", async () => {
       const first = await claim();

@@ -22,6 +22,7 @@ import type {
 } from "../core/model.ts";
 import { CurrentOwner, type Page, type PageQuery, type TxCursor } from "../core/services.ts";
 import { makeD1 } from "../store/d1/adapter.ts";
+import { makeD1Mailboxes } from "../store/d1/mailboxes.ts";
 import { v1Scale } from "./money.ts";
 import { ownerIds, ownerRows, type V1Owner } from "./plan.ts";
 import { categoryRows, tripLabel, type Row, type V1Dump } from "./v1.ts";
@@ -84,6 +85,8 @@ async function ownerReads(db: D1Database, ownerId: string) {
     settings: await run(store.settings()),
     sources,
     gmail: await sql("SELECT * FROM gmailConnections WHERE ownerId = ?1"),
+    // Null as well when the row does not decode, which the check below reports.
+    mailbox: await run(makeD1Mailboxes(db).find()).catch(() => null),
     grants: await sql("SELECT * FROM mcpGrants WHERE ownerId = ?1"),
     analytics: await sql("SELECT * FROM ownerAnalytics WHERE ownerId = ?1"),
   };
@@ -418,11 +421,11 @@ function settledRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
     leaseUntil: 0,
     pass: 0,
     found: 0,
-    passed: "[]",
     tries: 0,
     retryAt: 0,
-    refusals: "{}",
     lookedBackAt: v1.asOf,
+    lastError: row.lastError === null || row.lastError === "reconnect" ? row.lastError : "temporary",
+    migrated: 1,
   }));
   const read = v2.gmail.map((row) => JSON.parse(row["readSenders"] as string) as Sender[]);
   for (const senders of read)
@@ -433,6 +436,13 @@ function settledRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
     carried,
     v2.gmail.map(({ readSenders: _, ...row }) => row),
   );
+  // And V2's own reader takes it.
+  const [expected] = carried;
+  if (
+    !!expected !== !!v2.mailbox ||
+    (expected?.lastError ?? null) !== (v2.mailbox?.lastError ?? null)
+  )
+    note("gmail.unreadable", { v1: expected?.lastError, v2: v2.mailbox });
 }
 
 function history(v1: V1Owner, v2: V2, note: Note) {

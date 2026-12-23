@@ -2,11 +2,17 @@ import { gen, property, registerProfile, type Gen } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/vitest";
 import type { Effect } from "effect";
 import { afterAll, beforeAll, expect } from "vitest";
-import { dueAfterMs, leaseMs, type Lease, type MailboxesShape } from "../../core/mailboxes.ts";
+import {
+  dueAfterMs,
+  leaseMs,
+  type Failure,
+  type Lease,
+  type MailboxesShape,
+} from "../../core/mailboxes.ts";
 import type { CurrentOwner } from "../../core/services.ts";
 import { connection, mailboxesContract, plan } from "../mailboxes-contract.ts";
 import { makeMemory } from "../memory.ts";
-import { run, type MailHarness } from "../testing.ts";
+import { addSource, client, gmail, run, type MailHarness } from "../testing.ts";
 import { openD1 } from "./harness.ts";
 
 let d1: Awaited<ReturnType<typeof openD1>>;
@@ -20,20 +26,29 @@ mailboxesContract("d1", async () => {
   return d1.harness;
 });
 
-registerProfile("d1-mailboxes", { totalGenerationTimeoutMs: null }, "pr");
+// A case on D1 is slow by nature, and slower beside the other suites.
+registerProfile("d1-mailboxes", { totalGenerationTimeoutMs: null, slowCaseMs: null }, "pr");
 
 type Act =
   | { op: "claim" | "reconnect" | "disconnect" | "find" | "due" }
+  | { op: "source"; id: string }
+  | { op: "dealt"; stale: boolean; ids: ReadonlyArray<string> }
+  | { op: "pass" | "forget"; stale: boolean; id: string }
+  | { op: "setAside"; stale: boolean; id: string; reason: Failure }
+  | { op: "dueRetry"; stale: boolean; wait: number }
+  | { op: "reschedule"; stale: boolean; id: string; tries: number; wait: number | null }
+  | { op: "retry"; id: string }
   | { op: "wait"; ms: number }
   | { op: "held" | "recorded"; stale: boolean }
   | { op: "begin"; stale: boolean; through: number; senders: number }
   | { op: "renew"; stale: boolean; to: string }
   | { op: "count"; stale: boolean; id: string; tries: number; wait: number }
-  | { op: "refuse"; stale: boolean; id: string; domain: string | null }
+  | { op: "refuse"; stale: boolean; id: string; domain: string }
   | { op: "turn"; stale: boolean; page: string | null; again: boolean }
   | { op: "finish"; stale: boolean; back: boolean }
   | { op: "fail"; stale: boolean; error: "temporary" | "reconnect" | null; count: boolean };
 
+const hour = 60 * 60_000;
 const stale = gen.constantFrom(false, false, false, true);
 const id = gen.constantFrom("m1", "m2", "a.b", '"q"', "$[0]");
 
@@ -64,8 +79,34 @@ const act: Gen<Act> = gen.oneOf(
     op: gen.constant("refuse" as const),
     stale,
     id,
-    domain: gen.constantFrom(null, "bank.co.id", "shop.test"),
+    domain: gen.constantFrom("bank.co.id", "shop.test"),
   }),
+  gen.record({ op: gen.constant("source" as const), id }),
+  gen.record({
+    op: gen.constant("dealt" as const),
+    stale,
+    ids: gen.array(id, { maxLength: 5 }),
+  }),
+  gen.record({ op: gen.constantFrom("pass", "forget"), stale, id }) as Gen<Act>,
+  gen.record({
+    op: gen.constant("setAside" as const),
+    stale,
+    id,
+    reason: gen.constantFrom<Failure>("headers", "body", "model", "store", "killed"),
+  }),
+  gen.record({
+    op: gen.constant("dueRetry" as const),
+    stale,
+    wait: gen.constantFrom(0, hour, 200 * hour),
+  }),
+  gen.record({
+    op: gen.constant("reschedule" as const),
+    stale,
+    id,
+    tries: gen.int({ min: 0, max: 6 }),
+    wait: gen.constantFrom(null, 0, hour),
+  }),
+  gen.record({ op: gen.constant("retry" as const), id }),
   gen.record({
     op: gen.constant("turn" as const),
     stale,
@@ -95,6 +136,7 @@ async function trace(harness: MailHarness, owner: string, acts: ReadonlyArray<Ac
   const connect = () => harness.connectMailbox(owner, connection(`${owner}-${connections}`));
   await connect();
   const leases: Lease[] = [];
+  const sources = new Set<string>();
   const go = <A, E>(effect: Effect.Effect<A, E, CurrentOwner>) => run(owner, effect, now);
   const seen: unknown[] = [];
   for (const each of acts) {
@@ -132,6 +174,37 @@ async function trace(harness: MailHarness, owner: string, acts: ReadonlyArray<Ac
           return go(box.countTry(lease, each.id, each.tries, each.wait && now + each.wait));
         case "refuse":
           return go(box.refuse(lease, each.id, each.domain));
+        case "source": {
+          if (sources.has(each.id)) return null;
+          sources.add(each.id);
+          await client(harness.adapter, owner).commit([
+            addSource(gmail(`s-${sources.size}`, each.id, "kotak@contoh.test")),
+          ]);
+          return null;
+        }
+        case "dealt":
+          return [
+            ...(await go(box.dealt(lease, "kotak@contoh.test", each.ids))),
+          ].sort();
+        case "pass":
+          return go(box.pass(lease, each.id));
+        case "forget":
+          return go(box.forget(lease, each.id));
+        case "setAside":
+          return go(box.setAside(lease, each.id, each.reason));
+        case "dueRetry":
+          return go(box.dueRetry(lease, now + each.wait));
+        case "reschedule":
+          return go(
+            box.reschedule(
+              lease,
+              each.id,
+              each.tries,
+              each.wait === null ? null : now + each.wait,
+            ),
+          );
+        case "retry":
+          return go(box.retry(each.id));
         case "turn":
           return go(box.turnPage(lease, each.page, each.again));
         case "finish":
@@ -142,7 +215,13 @@ async function trace(harness: MailHarness, owner: string, acts: ReadonlyArray<Ac
           );
       }
     })();
-    seen.push([each.op, answer, await go(box.find())]);
+    seen.push([
+      each.op,
+      answer,
+      await go(box.find()),
+      await go(box.setAsides()),
+      await go(box.refusals()),
+    ]);
   }
   // Connection ids carry the Owner, so take it out before comparing.
   return JSON.parse(JSON.stringify(seen).replaceAll(owner, "o")) as unknown[];
@@ -152,8 +231,8 @@ let cases = 0;
 
 propTest(
   "mailboxes: D1 and memory answer alike",
-  { profile: "d1-mailboxes", maxRuns: 60, timeout: 120_000 },
-  property(gen.array(act, { maxLength: 25 }), async (acts) => {
+  { profile: "d1-mailboxes", maxRuns: 60, timeout: 300_000 },
+  property(gen.array(act, { maxLength: 30 }), async (acts) => {
     await d1.clear();
     const owner = `owner-${++cases}`;
     expect(await trace(d1.harness, owner, acts)).toEqual(await trace(makeMemory(), owner, acts));

@@ -165,14 +165,13 @@ function decoderFor(contentType: string) {
 
 /**
  * The first plain and the first HTML part of a message payload, attachments left out. Empty
- * when the text is past the cap. It never throws, whatever the payload holds.
+ * when one is past the cap. It never throws, whatever the payload holds.
  */
 export function readMime(payload: unknown): MailBody {
   const body: { text?: string; html?: string } = {};
   // A stack, not recursion: nesting is the sender's to choose.
   const waiting: unknown[] = [payload];
   let seen = 0;
-  let size = 0;
   while (waiting.length && seen < maxParts) {
     const next = waiting.pop();
     seen++;
@@ -199,8 +198,7 @@ export function readMime(payload: unknown): MailBody {
     } catch {
       continue;
     }
-    size += bytes.byteLength;
-    if (size > maxMailBytes) return {};
+    if (bytes.byteLength > maxMailBytes) return {};
     body[kind] = decoderFor(headerOf(part, "content-type")).decode(bytes);
   }
   return body;
@@ -305,7 +303,7 @@ export function googleGmail(options: {
     });
 
   return {
-    authorize: (sealed, connectionId) =>
+    authorize: (sealed, connectionId, stale) =>
       Effect.gen(function* () {
         const { id: ownerId } = yield* CurrentOwner;
         const context = tokensContext(ownerId, connectionId);
@@ -318,7 +316,8 @@ export function googleGmail(options: {
         if (tokens._tag === "None") return yield* new GmailReconnect();
         const now = yield* Clock.currentTimeMillis;
         const { accessToken, refreshToken, expiresAt } = tokens.value;
-        if (expiresAt > now + 60_000) return { token: accessToken, sealed: null };
+        if (expiresAt > now + 60_000 && accessToken !== stale)
+          return { token: accessToken, sealed: null };
         const next = yield* refresh(refreshToken);
         const kept = {
           accessToken: next.access_token,
@@ -341,8 +340,9 @@ export function googleGmail(options: {
         url.searchParams.set("fields", "messages(id),nextPageToken");
         if (pageToken !== null) url.searchParams.set("pageToken", pageToken);
         const reply = yield* get(token, url.toString(), 256 * 1024);
-        // Gmail sends no body for an empty search.
-        if (reply.status === 204) return { ids: [], next: null };
+        // Gmail can send no body for an empty search.
+        if (reply.status === 204 || (reply.status === 200 && reply.body === ""))
+          return { ids: [], next: null };
         if (reply.status === 400 && pageToken !== null) return yield* new GmailPageExpired();
         if (reply.status !== 200) return yield* failed(reply);
         const page = decodeList(reply.body);

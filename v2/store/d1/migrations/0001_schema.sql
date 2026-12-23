@@ -146,15 +146,46 @@ CREATE TABLE gmailConnections (
   runSenders TEXT CHECK (json_valid(runSenders)),
   pass INTEGER NOT NULL DEFAULT 0,
   found INTEGER NOT NULL DEFAULT 0 CHECK (found IN (0, 1)),
-  passed TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(passed)),
   currentId TEXT,
   tries INTEGER NOT NULL DEFAULT 0,
   retryAt INTEGER NOT NULL DEFAULT 0,
   readSenders TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readSenders)),
-  refusals TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(refusals)),
   lookedBackAt INTEGER NOT NULL DEFAULT 0,
+  -- 1 while the row is as the V1 migration left it. A rerun refuses once it is not.
+  migrated INTEGER NOT NULL DEFAULT 0 CHECK (migrated IN (0, 1)),
   PRIMARY KEY (ownerId)
 ) STRICT;
+
+-- Mail a run is done with that has no source. Ids and reasons only: no subject, address or
+-- content. `refused` failed the sender check. `passed` is gone or no sender's, for one run.
+-- The rest were set aside and are tried again at `nextTryAt`, or wait for the Owner.
+CREATE TABLE mailSkips (
+  ownerId TEXT NOT NULL,
+  connectionId TEXT NOT NULL,
+  messageId TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK
+    (reason IN ('refused', 'passed', 'headers', 'body', 'model', 'store', 'killed')),
+  domain TEXT,
+  tries INTEGER NOT NULL DEFAULT 0,
+  nextTryAt INTEGER,
+  at INTEGER NOT NULL,
+  runId TEXT,
+  PRIMARY KEY (ownerId, connectionId, messageId)
+) STRICT;
+
+CREATE INDEX mailSkips_due ON mailSkips (ownerId, connectionId, nextTryAt)
+  WHERE nextTryAt IS NOT NULL;
+
+-- A disconnect takes the rows with it, and so does a connection that replaces another.
+CREATE TRIGGER mailSkips_disconnected AFTER DELETE ON gmailConnections
+BEGIN
+  DELETE FROM mailSkips WHERE ownerId = OLD.ownerId;
+END;
+
+CREATE TRIGGER mailSkips_replaced AFTER UPDATE OF id ON gmailConnections WHEN NEW.id <> OLD.id
+BEGIN
+  DELETE FROM mailSkips WHERE ownerId = OLD.ownerId;
+END;
 
 CREATE TABLE mcpGrants (
   ownerId TEXT NOT NULL,

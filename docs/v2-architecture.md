@@ -305,7 +305,7 @@ Gmail search (Owner's sender list)
   - `forwarded` matches mail the Owner sent from the connected mailbox with that exact subject. V1 read forwarded Apple receipts this way.
 
   Gmail search covers only these, so fud never opens other mail. A domain is a lowercase hostname, a subject holds no quote or line break, and an Owner keeps at most 50. With no sender there is no search. A new sender starts a run over the whole consent window. Known message ids cost nothing.
-- **Authenticated senders only.** Before fetching a body, fud reads the topmost `Authentication-Results` header, which must be the one Gmail's own server wrote. DMARC must pass for the sender's domain. When the domain publishes no DMARC, a DKIM pass for that same domain counts. A forwarded message must carry Gmail's `SENT` label instead. The connection row counts refusals per domain, so the Owner can see that a sender's mail fails the check. A forged bank email from another server never reaches the record.
+- **Authenticated senders only.** Before fetching a body, fud reads the topmost `Authentication-Results` header, which must be the one Gmail's own server wrote. DMARC must pass for the sender's domain. When Gmail reports no DMARC verdict (`none`, `temperror` or `permerror`), a DKIM pass counts if its signer is the sender's domain or a parent of it, and is the listed domain or below it. A forwarded message must carry Gmail's `SENT` label instead. fud counts refusals per domain, so the Owner can see that a sender's mail fails the check. A forged bank email from another server never reaches the record.
 - Bank newsletters from a matched domain cost one extraction each and return zero items.
 - **Redaction** runs before any AI call. Each run of ten or more digits, however it is grouped, becomes a tag such as `[#1]`, and each email address `[@1]`. Figures that plainly read as money or a date stay. The digits stay in the Worker. The model copies the tag, and code puts the digits back in an amount, a date, a time or a reference. Anywhere else, such as an account or a party, only the last four return. So a number hidden by mistake costs nothing, and the rule can lean toward hiding.
 - **One call per email** returns the items and a category from the Owner's own list, with `categorySure`. V1's separate Payee AI call goes away. A sure answer becomes the Payee's category, an unsure one its suggestion. A Payee that has a category keeps it. A sure answer whose kind does not fit the direction, spending for money in or income for money out, is only a suggestion: a deposit filed as spending would count as a refund. The model never sees `internal` categories, since a wrong one would hide money from Spent.
@@ -314,7 +314,7 @@ Gmail search (Owner's sender list)
 - **Grounding** checks that every `*Text` field and the chosen party appear verbatim in the redacted text, the subject or the sender, as whole words and whole numbers: `Rp 1.500` is not found inside `Rp 1.500.000`. A time printed with AM or PM must keep it. A note that fails is dropped. A failure posts the row as `pending: grounding`, out of every total until fixed. Media has no text to check, so media items always start as `pending: draft`.
 - **Extract once.** The stored Extraction is the record. fud re-extracts a source only when the Owner asks, and that re-extraction is a `commit` with a trail.
 - **Dedupe** by Owner, mailbox and message id. Two messages about one payment go through matching.
-- **An email the model cannot read** (refused, cut short, unparseable, or no usable body) becomes a source with no Extraction. It shows as unread. Every other failure counts as temporary, and "Mailbox runs" says when to give up.
+- **An email the model cannot read** (refused, cut short, unparseable, or no usable body) becomes a source with no Extraction. It shows as unread. Every other failure counts as temporary, and "Mailbox runs" says when to set the email aside.
 - **An item that cannot become a row** keeps its source and Extraction and makes no transaction. This covers an amount nobody can parse and a payment dated in a locked year. Such a source shows as unrecorded, next to the unread ones, so no money goes missing in silence.
 - **Accounts.** An item takes an account when the last four digits it prints match exactly one live account. Ingestion never creates one.
 - **A transfer between the Owner's own accounts** can name only the Owner. The Owner's name is then the counterparty.
@@ -362,19 +362,24 @@ Each side carries the money its source printed: amount, total, amount plus fee, 
 
 ### Mailbox runs
 
-A run covers one mailbox from its last finished time to now. Its place lives on the connection row: run id, window, page token, and a lease that lets one job work at a time.
+A run covers one mailbox from its last finished time to the moment it began. Its place lives on the connection row: run id, window, senders, page token, the email in hand with its count, and a lease that lets one job work at a time. Mail that leaves no source lives in `mailSkips`.
 
-- **One email per job.** A job claims the lease, lists the page, drops ids it knows, reads the first one left, commits it, clears the lease, and only then queues the next job. The free plan allows 50 D1 statements per job, and one email needs about 20. `record` plans at most three times in one job.
-- **The database holds the progress.** A lost or repeated job lists the same page and drops the same known ids. Ids refused by the header check, or gone from Gmail, leave no source, so the connection row lists them until the page is done. The queue message holds only the Owner and the connection.
-- **The lease outlives the job.** It lasts ten minutes, and one job's calls time out long before. Every write to the connection row names the lease, so a job that lost it writes nothing.
-- **One bad email never blocks the rest.** The row names the current email and counts its tries. A job counts the try before it fetches the body, so a job Cloudflare kills still counts. A `Conflict` in the Store does not. Failed tries wait longer each time, about an hour in all. After the fifth, the next job sends Gemini a short made-up email. If Gemini reads that one, the fault is in the Owner's email: it becomes an unread source and the run goes on. If not, the service is down: the count starts over and the run waits.
-- **An email too large to read** becomes an unread source from its headers alone. Its body is never fetched.
-- **A run keeps its own copy of the senders and its window**, since a Gmail page token belongs to one search. It covers from the later of the consent date and ten minutes before `syncedThrough`, to the moment it began. Once a day it starts seven days earlier, for bank mail the Owner rescues from spam, and never before the consent date.
-- **The window closes last.** When the last page has no new ids, `syncedThrough` moves to the end of the window, never to the present and never back.
-- **A new sender needs no flag.** The row lists the senders whose whole window has been read. A run that begins with any other sender in `settings.senders` covers the whole consent window, and adds them to that list when it ends. So a sender added by the screen, an agent or an undo is always read.
-- **Cron** runs every five minutes. It only queues jobs: due runs, stalled runs, and once an hour one job per Owner with rows in `pending: fx`.
+- **One email per job.** A job claims the lease, lists the page, drops the ids the run is done with, reads the first one left, commits it, clears the lease, and only then queues the next job. The free plan allows 50 D1 statements per job. The costliest email spends 35, and 45 with its commit beaten twice. `record` plans at most three times in one job.
+- **The database holds the progress.** A lost or repeated job lists the same page and drops the same ids: those with a source from this mailbox, and those in `mailSkips`. The queue message holds only the Owner and the connection.
+- **The lease outlives the job.** It lasts ten minutes, and one job's calls time out long before. Every write names the lease, so a job that lost it writes nothing.
+- **A walk over pages repeats.** Gmail pages by offset, so mail that leaves the search slides the rest up past the token. A walk over more than one page runs again until a walk after the first records nothing. The daily look back finds what two removals in two walks slide past.
+- **Only the model calls an email unreadable.** An email becomes a source with no Extraction when Gemini says it cannot read it, or when it is too large to send. A large one is known from its headers, and its body is never fetched. A failed call or a dead job never marks an email unread.
+- **One bad email never blocks the rest.** The row names the email in hand and counts its tries. A job counts the try before it fetches anything, so a job Cloudflare kills still counts. The waits are 1, 3, 8, 16 and 32 minutes, an hour in all, and the whole mailbox waits with them. When the sixth try fails, the email is set aside and the run goes on. A `Conflict` in the Store or a refused sign-in does not count. A refused guard ends the job, since the mailbox is gone.
+- **A set-aside email comes back.** Its row holds why: `headers`, `body`, `model` or `store` for the part that failed last, and `killed` when the tries were counted and no failure was written. A later run tries it once when its turn is due, about 1 hour, 6 hours, 1 day, 3 days and 7 days after the one before. The turn moves before the read, so a job that dies has had it. After the last turn the email waits for the Owner. `Mailboxes.setAsides` lists these rows and `retry` starts one over. The screen and MCP use both.
+- **`mailSkips`** holds the Owner, connection, message id, reason, the domain of a failed check, tries, next turn and time. No address, subject or content. A disconnect deletes its rows, and so does a connection that replaces another. Mail that failed the sender check stays, so a look back does not count it twice, and the refusals for a domain are a count of rows. Mail that matched no sender or left Gmail stays for its run alone, since a sender added later may match it.
+- **A run keeps its own copy of the senders and its window**, since a Gmail page token belongs to one search. It starts over when one of its senders is removed. It covers from the later of the consent date and ten minutes before `syncedThrough`, to the moment it began. Once a day it starts seven days earlier, for bank mail the Owner rescues from spam, and never before the consent date.
+- **The window closes last.** When the walk is done and each due email has had its turn, `syncedThrough` moves to the end of the window, never to the present and never back. A set-aside email does not hold it.
+- **A new sender needs no flag.** The row lists the senders whose whole window has been read. A run that begins with any other sender in `settings.senders` covers the whole consent window. When it ends, the run's senders become that list. So a sender added back by the screen, an agent or an undo is read again.
+- **Cron** runs every five minutes. It only queues jobs: due runs, stalled runs, and once an hour one job per Owner with rows in `pending: fx`. A mailbox is due 15 minutes after its last run.
+- **A failed job queues nothing.** Cron finds the run. The same holds for a page token Gmail no longer knows: the job clears it and logs the tag.
 - **Disconnect** deletes the connection row. Every commit carries that connection as its guard, so a job in flight writes nothing after it. The job checks the connection again before it fetches a body and before it calls Gemini.
-- **A refused refresh token** marks the connection `reconnect` and stops its runs until the Owner signs in to Google again.
+- **A refused sign-in** marks the connection `reconnect` and stops its runs until the Owner signs in to Google again. A 401 on a stored access token buys a new token and one more try first. Stored tokens that will not open count as temporary, so a wrong key does not sign everyone out.
+- **A job's pure steps run once at startup** on a made-up email (`ingest/warm.ts`), so a fresh isolate compiles them outside a job. The first job still costs more CPU than the 10 ms the free plan names, and real Cloudflare numbers are due before cutover.
 
 The mailbox state is not part of the record. It has its own service, `Mailboxes`, with a memory and a D1 adapter and one contract.
 
@@ -469,7 +474,7 @@ Build and test the migration on a copy of production D1. Run it on production at
 | `ownerSpendingRules` | `settings.transferCheckMinIdr` from V1 `alertIdr` × 100 (rupiah to minor units), history into `changes`. Pace thresholds drop with pace |
 | `groupChangeBatches` (applied) | `changes`, in order. A closing `migration` change covers any Payee whose category moved outside a batch, so undo of an old batch refuses when it should. A batch that confirmed the category V1 already showed changed nothing, so it leaves no change |
 | `repeatingPaymentEnds` | dismissed series, with the amount taken from the series V2 finds up to that payment |
-| `gmailConnections` | kept. V1's senders count as read up to `syncedThrough`, so V2 starts where V1 stopped and does not read old mail again |
+| `gmailConnections` | kept. V1's senders count as read up to `syncedThrough`, so V2 starts where V1 stopped and does not read old mail again. V1's run is dropped. An error other than `reconnect` becomes `temporary` |
 | `mcpGrants`, `ownerAnalytics` | kept |
 | `ownerPreferences` | dropped. V1 already ignores the saved group list |
 | `gmailStates`, `mediaUploads` | dropped. They hold sign-ins and upload links that expire in minutes |
@@ -480,7 +485,7 @@ V1 rows keep their V1 extraction. They are not re-extracted.
 
 Convex stamped V1 rows with a fraction of a millisecond. V2 keeps the whole one. Every V2 time is a whole number of milliseconds.
 
-A run replaces an Owner's migrated rows as a whole, so it can repeat until cutover. It refuses once that Owner has a change made in V2.
+A run replaces an Owner's migrated rows as a whole, so it can repeat until cutover. It refuses once that Owner has a change made in V2, or once V2 has run, connected or removed their mailbox.
 
 **Migration check.** The script fails on any difference in:
 

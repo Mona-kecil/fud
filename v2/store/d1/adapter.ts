@@ -526,19 +526,6 @@ export function makeD1(db: D1Database): Adapter {
             JSON.stringify(ids),
           )
         : Effect.succeed([]),
-    knownMessages: (mailbox, ids) =>
-      attempt("knownMessages", async (ownerId) => {
-        if (!ids.length) return [];
-        const { results } = await statement(
-          `SELECT messageId FROM sources WHERE ownerId = ?1 AND mailbox = ?2
-             AND messageId IN (SELECT value FROM json_each(?3)) AND messageId IS NOT NULL`,
-          ownerId,
-          mailbox,
-          JSON.stringify(ids),
-        ).all<{ messageId: string }>();
-        return results.map(({ messageId }) => messageId);
-      }),
-
     basis: () =>
       attempt("basis", async (ownerId) => {
         const arms = [

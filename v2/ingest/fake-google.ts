@@ -69,6 +69,10 @@ export function parseQuery(query: string): Search {
   return { domains, sentBy, subjects, after, before };
 }
 
+/** As Gmail's search reads a subject: its words, whatever the case or what stands between. */
+const words = (text: string) =>
+  ` ${text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `;
+
 /** What Gmail would list: looser than fud admits, as real search is. */
 export function matches(search: Search, mail: FakeMail, mailbox: string): boolean {
   if (mail.labels.includes("SPAM") || mail.labels.includes("TRASH")) return false;
@@ -86,7 +90,7 @@ export function matches(search: Search, mail: FakeMail, mailbox: string): boolea
     address === mailbox &&
     mail.labels.includes("SENT") &&
     // Gmail's `subject:` finds a phrase inside a longer subject.
-    search.subjects.some((phrase) => mail.subject.includes(phrase))
+    search.subjects.some((phrase) => words(mail.subject).includes(words(phrase)))
   );
 }
 

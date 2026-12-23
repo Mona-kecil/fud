@@ -1,6 +1,6 @@
 import { gen, property, type Gen } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/vitest";
-import { expect } from "vitest";
+import { expect, test } from "vitest";
 import type { Sender } from "../core/model.ts";
 import { matches, parseQuery, passed, type FakeMail } from "./fake-google.ts";
 import { admit, authenticated, searchQuery } from "./senders.ts";
@@ -258,3 +258,61 @@ propTest(
     },
   ),
 );
+
+const gmail = (results: string) => [header(`mx.google.com; ${results}`)];
+const signed = "dkim=pass header.i=@bank.test header.s=a";
+
+test.each([
+  ["a DNS timeout", `${signed}; dmarc=temperror header.from=bank.test`],
+  ["a DMARC record that does not parse", `${signed}; dmarc=permerror header.from=bank.test`],
+  ["a comment with no space around it", "dmarc=pass(p=REJECT)header.from=bank.test"],
+])("senders: passes after %s", (_name, results) => {
+  expect(authenticated(gmail(results), "bank.test", "bank.test")).toBe(true);
+});
+
+const within = (name: string, domain: string) => name === domain || name.endsWith(`.${domain}`);
+
+propTest(
+  "senders: with no DMARC verdict, the signer stands between the address and the listed domain",
+  property(
+    gen.constantFrom("", "; dmarc=none", "; dmarc=temperror", "; dmarc=permerror"),
+    gen.constantFrom("bank.test", "mail.bank.test"),
+    gen.constantFrom("", "mail.", "a.mail."),
+    gen.constantFrom(
+      "test",
+      "bank.test",
+      "mail.bank.test",
+      "a.mail.bank.test",
+      "xbank.test",
+      "other.bank.test",
+      "evil.test",
+    ),
+    (dmarc, listedDomain, below, signer, cx) => {
+      const address = `${below}${listedDomain}`;
+      const expected = within(address, signer) && within(signer, listedDomain);
+      cx.collect(expected ? "passes" : "refused");
+      const results = `dkim=pass header.i=@${signer} header.s=a${dmarc}`;
+      expect(authenticated(gmail(results), address, listedDomain)).toBe(expected);
+    },
+  ).cover("passes", 15),
+);
+
+test.each([
+  ["alerts@evil.test, Bank <alerts@bank.test>", "refused"],
+  ['"Bank" <x@evil.test>, alerts@bank.test', "refused"],
+  ["Bank, Rekaan <alerts@bank.test>", "admitted"],
+  ["alerts@bank.test <alerts@bank.test>", "admitted"],
+  ['"a@evil.test, b" <alerts@bank.test>', "admitted"],
+])("senders: From %s is %s", (from, kind) => {
+  const verdict = admit(
+    [{ kind: "domain", domain: "bank.test" }],
+    {
+      receivedAt: received,
+      size: 1,
+      labels: ["INBOX"],
+      headers: [{ name: "from", value: from }, header(passed("bank.test"))],
+    },
+    { mailbox: own, ...window },
+  );
+  expect(verdict.kind).toBe(kind);
+});

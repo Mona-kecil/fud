@@ -1,186 +1,117 @@
-// Two rules of a mailbox run, each over every place a fault can start. The window closes over no
-// mail that stayed, though offset page tokens shift when one leaves. No outage, wherever it
-// starts in a job, leaves a healthy mail unread.
-import { gen, property, type Gen } from "@anomaly/tear/pbt";
+// Two rules of a mailbox run, each over every place a fault can start. No outage, wherever it
+// starts in a job, leaves a healthy mail unread or unread forever. The window closes over no
+// mail that stayed, though offset page tokens shift when one leaves.
+import { gen, property, registerProfile, type Gen } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/vitest";
-import { Effect, Layer } from "effect";
-import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import { makeStore } from "../core/commit.ts";
-import { dueAfterMs, Mailboxes } from "../core/mailboxes.ts";
+import { dueAfterMs } from "../core/mailboxes.ts";
 import type { Sender } from "../core/model.ts";
-import {
-  Ai,
-  AiUnavailable,
-  CurrentOwner,
-  Fx,
-  FxUnavailable,
-  Gmail,
-  Store,
-} from "../core/services.ts";
-import { fakeGoogle, passed } from "../ingest/fake-google.ts";
-import { googleGmail, seal, tokensContext } from "../ingest/gmail.ts";
-import { syncMailbox } from "../ingest/sync.ts";
-import { makeMemory } from "./memory.ts";
+import { passed } from "../ingest/fake-google.ts";
+import { bank, day, fromBank, minute, start, syncWorld, type Call, type Outcome } from "./sync-world.ts";
 
-const mailbox = "kotak@contoh.test";
-const key = Buffer.alloc(32, 7).toString("base64url");
-const now = Date.parse("2026-12-10T00:00:00Z");
-const day = 86_400_000;
-const bank: Sender = { kind: "domain", domain: "bank.test" };
 const shop: Sender = { kind: "domain", domain: "shop.test" };
 
-/** What is down for one job. It stays down to the job's end. */
-type Outage = "none" | "gemini" | "gmail" | "gmail from the body on";
+type World = Awaited<ReturnType<typeof syncWorld>>;
 
-async function world(domains: ReadonlyArray<"bank.test" | "shop.test">, pageSize: number) {
-  const harness = makeMemory();
-  const google = fakeGoogle(mailbox);
-  google.state.pageSize = pageSize;
-  domains.forEach((domain, at) =>
-    google.mails.set(`m${at}`, {
-      id: `m${at}`,
-      from: `alerts@${domain}`,
-      subject: "Bukti",
-      // The first is the newest, so the order here is the order a search lists.
-      receivedAt: now - (at + 1) * 60_000,
-      labels: ["INBOX"],
-      authentication: [passed(domain)],
-      size: 100,
-      text: "Halo",
-    }),
-  );
-  const tokens = { accessToken: "", refreshToken: "refresh", expiresAt: 0 };
-  harness.connectMailbox("alice", {
-    connectionId: "c",
-    emailAddress: mailbox,
-    consentFrom: now - day,
-    tokens: await seal(key, JSON.stringify(tokens), tokensContext("alice", "c")),
-  });
+// A case is many jobs, and slower beside the other suites.
+registerProfile("sync", { totalGenerationTimeoutMs: null, slowCaseMs: null }, "pr");
 
-  const outage = { now: "none" as Outage, gmailDown: false };
-  const services = Layer.mergeAll(
-    Layer.succeed(Store, makeStore(harness.adapter)),
-    Layer.succeed(Mailboxes, harness.mailboxes),
-    Layer.succeed(
-      Gmail,
-      googleGmail({
-        fetch: async (url, init) => {
-          const call = google.what(new URL(url));
-          if (outage.now === "gmail from the body on" && call.kind === "body")
-            outage.gmailDown = true;
-          return outage.now === "gmail" || outage.gmailDown
-            ? new Response("{}", { status: 500 })
-            : google.answer(new URL(url), init);
-        },
-        clientId: "client",
-        clientSecret: "secret",
-        encryptionKey: key,
-      }),
-    ),
-    Layer.succeed(Ai, {
-      extract: () =>
-        Effect.suspend(() =>
-          outage.now === "gemini"
-            ? Effect.fail(
-                new AiUnavailable({ reason: "http", httpStatus: 500, googleStatus: null }),
-              )
-            : Effect.succeed({
-                model: "gemini@fake" as const,
-                promptVersion: "p",
-                extractedAt: 0,
-                items: [],
-              }),
-        ),
-    }),
-    Layer.succeed(Fx, {
-      rate: () => Effect.fail(new FxUnavailable({ reason: "network", httpStatus: null })),
-    }),
-  );
-  let clock = now;
-  const go = <A, E>(
-    effect: Effect.Effect<A, E, CurrentOwner | Store | Mailboxes | Gmail | Ai | Fx>,
-  ) =>
-    Effect.runPromise(
-      TestClock.setTime(clock).pipe(
-        Effect.andThen(effect),
-        Effect.provide(services),
-        Effect.provideService(CurrentOwner, { id: "alice" }),
-        Effect.provide(TestClock.layer()),
-      ),
-    );
-  const listen = (senders: ReadonlyArray<Sender>) =>
-    go(
-      makeStore(harness.adapter).commit({ kind: "owner" }, [
-        { op: "set", entity: "settings", set: { senders } },
-      ]),
-    );
-  /** One run, job by job. `between` happens after each job that leaves the run going. */
-  const finishRun = async (between: (job: number) => void = () => {}) => {
-    clock += dueAfterMs;
-    for (let job = 0; job < 200; job++) {
-      await go(syncMailbox("c"));
-      if ((await go(harness.mailboxes.find()))!.run === null) return;
-      between(job);
+/** What goes wrong for one job. */
+type Down = "none" | "gemini" | "gmail" | "gmail from the body on" | "d1" | "kill" | "one call";
+
+function faultOf(down: Down, at: number): (call: Call) => Outcome {
+  let seen = 0;
+  let gone = false;
+  return (call) => {
+    const google = call.kind !== "gemini" && call.kind !== "commit";
+    switch (down) {
+      case "none":
+        return;
+      case "gemini":
+        return call.kind === "gemini" ? "fail" : undefined;
+      case "gmail":
+        return google ? "fail" : undefined;
+      case "gmail from the body on":
+        gone ||= call.kind === "body";
+        return gone && google ? "fail" : undefined;
+      case "d1":
+        return call.kind === "commit" ? "fail" : undefined;
+      case "kill":
+        return call.kind === "gemini" ? "kill" : undefined;
+      case "one call":
+        return seen++ === at ? "fail" : undefined;
     }
-    throw new Error("the run never finished");
   };
-  const read = async () =>
-    new Set(await go(harness.adapter.knownMessages(mailbox, [...google.mails.keys()])));
-  /** One job after every wait has ended, with this much down. */
-  const job = async (down: Outage) => {
-    clock += 40 * 60_000;
-    Object.assign(outage, { now: down, gmailDown: false });
-    await go(syncMailbox("c"));
-  };
-  /** The message ids whose source has no Extraction. */
-  const unread = async () => {
-    const { items } = await go(harness.adapter.changes({ limit: 500 }));
-    return items.flatMap((change) =>
-      change.entries.flatMap((entry) =>
-        entry.entity === "source" &&
-        entry.after.source.kind === "gmail" &&
-        entry.after.extraction === null
-          ? [entry.after.source.messageId]
-          : [],
-      ),
-    );
-  };
-  return { google, listen, finishRun, read, job, unread };
+}
+
+/** The window of the run in hand, or of a new one, job by job. */
+async function finishRun(world: World, between: (job: number) => void = () => {}) {
+  world.now += dueAfterMs;
+  for (let job = 0; job < 200; job++) {
+    // Past whatever wait the last try left.
+    world.now = Math.max(world.now, (await world.find())!.retryAt);
+    await world.job();
+    if ((await world.find())!.run === null) return;
+    between(job);
+  }
+  throw new Error("the run never finished");
 }
 
 propTest(
   "sync: no outage, wherever it starts in a job, leaves a healthy mail unread",
-  { maxRuns: 500, timeout: 120_000 },
+  { profile: "sync", maxRuns: 500, timeout: 300_000 },
   property(
     gen.array(
-      gen.constantFrom(
-        "gemini",
-        "gemini",
-        "gmail",
-        "gmail from the body on",
-        "none",
-      ) as Gen<Outage>,
-      { maxLength: 14 },
+      gen.record({
+        down: gen.constantFrom(
+          "gemini",
+          "gemini",
+          "gemini",
+          "gemini",
+          "gmail",
+          "gmail from the body on",
+          "d1",
+          "kill",
+          "one call",
+          "none",
+        ) as Gen<Down>,
+        at: gen.int({ min: 0, max: 5 }),
+      }),
+      { maxLength: 24 },
     ),
-    async (downs, cx) => {
-      const { google, listen, job, finishRun, read, unread } = await world(["bank.test"], 2);
-      await listen([bank]);
-      for (const down of downs) await job(down);
-      cx.collect(
-        downs.filter((down) => down !== "none").length > 5 ? "past five tries" : "fewer",
-      );
-      await job("none");
-      if (!(await read()).size) await finishRun();
-      expect([...(await read())]).toEqual([...google.mails.keys()]);
-      expect(await unread()).toEqual([]);
+    async (jobs, cx) => {
+      const world = await syncWorld([fromBank("m1")]);
+      for (const { down, at } of jobs) {
+        world.now += 40 * minute;
+        world.fault = faultOf(down, at);
+        await world.job();
+        expect(Object.values(await world.sources())).not.toContain("unread");
+      }
+      const rows = await world.go(world.harness.mailboxes.setAsides());
+      cx.collect(rows.length ? "set aside" : "never set aside");
+
+      world.fault = () => {};
+      // The first run can still set the mail aside. The next one is past the longest wait, so
+      // whatever still has a turn gets it.
+      await finishRun(world);
+      world.now += 8 * day;
+      await finishRun(world);
+      // What used up its turns waits for the Owner.
+      for (const row of await world.go(world.harness.mailboxes.setAsides())) {
+        expect(row.nextTryAt).toBeNull();
+        await world.go(world.harness.mailboxes.retry(row.messageId));
+      }
+      await finishRun(world);
+      expect(await world.sources()).toEqual({ m1: "read" });
+      expect(await world.go(world.harness.mailboxes.setAsides())).toEqual([]);
     },
-  ).cover("past five tries", 25),
+  ).cover("set aside", 10),
 );
 
 propTest(
   "sync: a run closes over no mail that stayed, whichever one mail left the search",
-  { maxRuns: 400, timeout: 120_000 },
+  { profile: "sync", maxRuns: 400, timeout: 300_000 },
   property(
     gen.record({
       // One sender is read first. The other joins, so its mail waits among mail already read.
@@ -193,19 +124,32 @@ propTest(
       victim: gen.int({ min: 0, max: 6 }),
     }),
     async ({ domains, pageSize, after, victim }, cx) => {
-      const { google, listen, finishRun, read } = await world(domains, pageSize);
-      await listen([bank]);
-      await finishRun();
+      const mails = domains.map((domain, at) =>
+        fromBank(`m${at}`, {
+          from: `alerts@${domain}`,
+          authentication: [passed(domain)],
+          // The first is the newest, so the order here is the order a search lists.
+          receivedAt: start - (at + 1) * minute,
+        }),
+      );
+      const world = await syncWorld(mails, pageSize);
+      const listen = (senders: ReadonlyArray<Sender>) =>
+        world.go(
+          makeStore(world.harness.adapter).commit({ kind: "owner" }, [
+            { op: "set", entity: "settings", set: { senders } },
+          ]),
+        );
+      await finishRun(world);
       await listen([bank, shop]);
       const gone = `m${victim % domains.length}`;
       let left = false;
-      await finishRun((job) => {
-        if (job === after) left = google.mails.delete(gone);
+      await finishRun(world, (job) => {
+        if (job === after) left = world.google.mails.delete(gone);
       });
       cx.collect(left ? "left during the run" : "stayed");
       cx.collect(domains.length > pageSize ? "pages" : "one page");
-      const sources = await read();
-      for (const id of google.mails.keys()) expect([id, sources.has(id)]).toEqual([id, true]);
+      const sources = await world.sources();
+      for (const id of world.google.mails.keys()) expect([id, sources[id]]).toEqual([id, "read"]);
     },
   )
     .cover("left during the run", 25)

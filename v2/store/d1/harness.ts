@@ -1,6 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { Miniflare } from "miniflare";
 import { readdirSync, readFileSync } from "node:fs";
+import { unstable_splitSqlQuery } from "wrangler";
 import type { MailHarness } from "../testing.ts";
 import { makeD1 } from "./adapter.ts";
 import { makeD1Mailboxes } from "./mailboxes.ts";
@@ -13,14 +14,9 @@ export async function applyMigrations(db: D1Database) {
   const sql = readdirSync(migrations)
     .sort()
     .map((file) => readFileSync(new URL(file, migrations), "utf8"))
-    .join("\n")
-    .replace(/^--.*$/gm, "");
-  await db.batch(
-    sql
-      .split(";")
-      .filter((statement) => statement.trim())
-      .map((statement) => db.prepare(statement)),
-  );
+    .join("\n");
+  // Wrangler's own split, which keeps a trigger whole.
+  await db.batch(unstable_splitSqlQuery(sql).map((statement) => db.prepare(statement)));
 }
 
 export async function clearTables(db: D1Database) {
@@ -59,8 +55,8 @@ export async function openD1() {
              syncedThrough = excluded.syncedThrough, lastImportedAt = excluded.lastImportedAt,
              readSenders = excluded.readSenders, lookedBackAt = excluded.lookedBackAt,
              lastError = NULL, runId = NULL, runFrom = NULL, runThrough = NULL, runSenders = NULL,
-             pageToken = NULL, pass = 0, found = 0, passed = '[]', currentId = NULL, tries = 0,
-             retryAt = 0, refusals = '{}', leaseToken = NULL, leaseUntil = 0`,
+             pageToken = NULL, pass = 0, found = 0, currentId = NULL, tries = 0, retryAt = 0,
+             leaseToken = NULL, leaseUntil = 0, migrated = 0`,
         )
         .bind(
           owner,

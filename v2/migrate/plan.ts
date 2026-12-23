@@ -506,6 +506,8 @@ function connectedSenders(owner: V1Owner): ReadonlyArray<Sender> | null {
 export type CarriedConnection = Rows["gmailConnections"][number] & {
   readonly readSenders: string;
   readonly lookedBackAt: number;
+  /** Cleared by V2's first job, after which no rerun writes over the Owner. */
+  readonly migrated: 1;
 };
 
 /**
@@ -525,6 +527,9 @@ function carried(owner: V1Owner): ReadonlyArray<CarriedConnection> {
     leaseUntil: 0,
     readSenders,
     lookedBackAt: owner.asOf,
+    // V2 knows two errors. Any other is one it can try again.
+    lastError: row.lastError === null || row.lastError === "reconnect" ? row.lastError : "temporary",
+    migrated: 1,
   }));
 }
 

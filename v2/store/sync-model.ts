@@ -1,10 +1,11 @@
 // Mailbox runs against a fake Gmail that holds a true mailbox. Mail arrives during runs, moves
-// out of spam and is deleted; jobs are killed or left hanging at any call, queue messages are
-// lost or repeated, services fail for a while, and the Owner edits senders and disconnects.
+// out of spam and is deleted; jobs are killed or left hanging at any call; one call or a whole
+// service fails; Google drops tokens; queue messages are lost or repeated; and the Owner edits
+// senders, asks for another read and disconnects.
 import { expect, g, generated, host, test, type Choice } from "@anomaly/tear/mbt";
 import { Clock, Duration, Effect, Layer } from "effect";
-import { makeStore } from "../core/commit.ts";
-import { Mailboxes, type MailboxesShape } from "../core/mailboxes.ts";
+import { makeStore, StoreError } from "../core/commit.ts";
+import { Mailboxes, type MailboxesShape, type SetAside } from "../core/mailboxes.ts";
 import type { ChangeId, Sender } from "../core/model.ts";
 import {
   Ai,
@@ -48,13 +49,16 @@ type Kind =
   | "poison"
   // Gmail answers 500 to its body, always.
   | "stuck"
+  // Gmail answers 500 to its headers, always.
+  | "deaf"
   // A job that reads it dies.
   | "killer"
   | "blank"
   | "large"
   | "forged"
   | "namedrop"
-  | "fakeForward";
+  | "fakeForward"
+  | "shoutedForward";
 
 type Truth = {
   readonly kind: Kind;
@@ -67,13 +71,22 @@ type Truth = {
 };
 
 type Outage = "429" | "503" | "500" | "network" | null;
-type Outages = { readonly gemini: Outage; readonly gmail: Outage };
+type Outages = {
+  readonly gemini: Outage;
+  readonly gmail: Outage;
+  /** D1 refuses the commit that writes a source. */
+  readonly commit: boolean;
+  /** Every page token has expired by the time it comes back. */
+  readonly pages: boolean;
+};
+
+const healthyServices: Outages = { gemini: null, gmail: null, commit: false, pages: false };
 
 type Fault = {
   /** The job's nth call, or its first of a kind: the places a race lives. */
   readonly at: number | GoogleCall["kind"] | "gemini";
-  /** `cut` takes Gmail down from that call on, for this job alone. */
-  readonly mode: "kill" | "pause" | "cut";
+  /** `once` fails that one call. `cut` takes Gmail down from it on, for this job alone. */
+  readonly mode: "kill" | "pause" | "cut" | "once";
   readonly after: boolean;
 };
 
@@ -84,6 +97,11 @@ type Job = {
   fault: Fault | null;
   calls: number;
   readonly pace: number;
+  /** Whether a database call failed it, and whether it set an email aside. */
+  dbFailed: boolean;
+  setAside: boolean;
+  /** When it began, to order it against what other jobs did. */
+  readonly began: number;
   /** The senders it read, and when Gmail last answered it about an email. */
   senders: ReadonlyArray<Sender> | null;
   answered: number;
@@ -126,8 +144,13 @@ type App = {
   /** The step the running run began in, and what it had synced, by connection. */
   readonly begun: Map<string, number>;
   readonly synced: Map<string, number>;
-  /** Mail has left a search during the run. A second one in a run is a known corner. */
-  removed: boolean;
+  /** How often mail left a search during the run. */
+  removals: number;
+  /** Refused mail by connection and id, with when it was refused. */
+  readonly refused: Map<string, number>;
+  /** The run of each connection, and how often each run tried each set-aside email. */
+  readonly runs: Map<string, string>;
+  readonly tried: Map<string, number>;
   /** A round can draw the end twice. */
   settling: boolean;
   turn: Promise<void>;
@@ -157,9 +180,15 @@ function arrive(app: App, kind: Kind, domain: string, age: number, spam: boolean
     text: text(id, kind),
   };
   let sender: Sender | null = listed;
-  if (kind === "forwarded" || kind === "fakeForward") {
+  if (kind === "forwarded" || kind === "fakeForward" || kind === "shoutedForward") {
     mail.from = `Saya <${box}>`;
-    mail.subject = kind === "forwarded" ? forwardedSubject : `Re: ${forwardedSubject}`;
+    // Gmail's search finds all three. Only the first has the subject the Owner listed.
+    mail.subject =
+      kind === "forwarded"
+        ? forwardedSubject
+        : kind === "fakeForward"
+          ? `Re: ${forwardedSubject}`
+          : "FWD - STRUK!";
     mail.labels = spam ? ["SENT", "SPAM"] : ["SENT"];
     mail.authentication = [];
     sender = kind === "forwarded" ? forwarded : null;
@@ -190,12 +219,21 @@ const hop = async (hops: number) => {
   for (let each = 0; each < hops; each++) await null;
 };
 
-async function gate(job: Job, side: "before" | "after", kind?: Fault["at"]) {
+/** "fail" when the call is the one to fail. */
+async function gate(
+  job: Job,
+  side: "before" | "after",
+  kind?: Fault["at"],
+): Promise<"fail" | undefined> {
   if (side === "before") job.calls++;
   await hop(job.pace);
   const { fault } = job;
   if (!fault || (fault.at !== job.calls && fault.at !== kind)) return;
   if (fault.after !== (side === "after")) return;
+  if (fault.mode === "once") {
+    job.fault = null;
+    return "fail";
+  }
   if (fault.mode === "cut") {
     job.outages = { ...job.outages, gmail: "500" };
     return;
@@ -223,8 +261,18 @@ function lock(app: App) {
   return held.then(() => release);
 }
 
-const point = <A, E, R>(app: App, job: Job, call: Effect.Effect<A, E, R>) =>
-  Effect.promise(() => gate(job, "before")).pipe(
+/** A database call: a place to die or wait, and one that can fail before or after it lands. */
+const point = <A, E, R>(app: App, job: Job, call: Effect.Effect<A, E, R>) => {
+  const passes = (side: "before" | "after") =>
+    Effect.promise(() => gate(job, side)).pipe(
+      Effect.flatMap((verdict) => {
+        if (verdict !== "fail") return Effect.void;
+        job.dbFailed = true;
+        app.labels.add("a single failed database call");
+        return Effect.fail(new StoreError({ operation: "call", detail: "lost" }));
+      }),
+    );
+  return passes("before").pipe(
     Effect.andThen(
       Effect.acquireUseRelease(
         Effect.promise(() => lock(app)),
@@ -232,8 +280,9 @@ const point = <A, E, R>(app: App, job: Job, call: Effect.Effect<A, E, R>) =>
         (release) => Effect.sync(release),
       ),
     ),
-    Effect.tap(() => Effect.promise(() => gate(job, "after"))),
+    Effect.tap(() => passes("after")),
   );
+};
 
 /** A write that lands for a connection that is gone breaks "nothing after disconnect". */
 function wrote(app: App, connectionId: string, method: string) {
@@ -278,23 +327,46 @@ function mailboxesFor(app: App, job: Job): MailboxesShape {
       written("begin", real.begin(lease, plan), (landed) => {
         if (!landed) return;
         app.begun.set(lease.connectionId, app.step);
-        app.removed = false;
+        app.runs.set(lease.connectionId, plan.id);
+        app.removals = 0;
         if (plan.from === app.consentFrom) app.labels.add("a run over the whole window");
       }),
     renewTokens: (lease, sealed) => written("renewTokens", real.renewTokens(lease, sealed)),
     countTry: (lease, id, tries, retryAt) =>
       written("countTry", real.countTry(lease, id, tries, retryAt), (landed) => {
-        if (!landed) return;
-        // A job that dies on the last try, or hangs past its lease, marks a healthy mail
-        // unread by design: "a job Cloudflare kills still counts".
-        if (tries > maxTries) job.fault = null;
-        if (tries > maxTries) app.labels.add("a last try");
+        if (landed && tries > maxTries) app.labels.add("a last try");
       }),
-    refuse: (lease, id, domain) => {
-      app.labels.add(domain === null ? "passed over" : "refused by the check");
-      return written("refuse", real.refuse(lease, id, domain));
+    dealt: (lease, mailbox, ids) => at(real.dealt(lease, mailbox, ids)),
+    dueRetry: (lease, by) => at(real.dueRetry(lease, by)),
+    reschedule: (lease, id, tries, nextTryAt) =>
+      written("reschedule", real.reschedule(lease, id, tries, nextTryAt), (landed) => {
+        if (!landed) return;
+        // Forward is a try. A time already past puts a turn back.
+        const forward = nextTryAt === null || nextTryAt > app.now;
+        const key = `${app.runs.get(lease.connectionId)} ${id}`;
+        const tried = (app.tried.get(key) ?? 0) + (forward ? 1 : -1);
+        app.tried.set(key, tried);
+        if (tried > 1) violate(app, "one-try-per-run", id);
+        app.labels.add("a later try");
+      }),
+    pass: (lease, id) => {
+      app.labels.add("passed over");
+      return written("pass", real.pass(lease, id));
+    },
+    refuse: (lease, id, domain) =>
+      written("refuse", real.refuse(lease, id, domain), (landed) => {
+        if (!landed) return;
+        app.labels.add("refused by the check");
+        app.refused.set(`${lease.connectionId} ${id}`, ++app.seq);
+      }),
+    setAside: (lease, id, reason) => {
+      job.setAside = true;
+      return written("setAside", real.setAside(lease, id, reason), (landed) => {
+        if (landed) app.labels.add(`set aside: ${reason}`);
+      });
     },
     recorded: (lease) => written("recorded", real.recorded(lease)),
+    forget: (lease, id) => written("forget", real.forget(lease, id)),
     turnPage: (lease, token, again) => {
       if (again) app.labels.add("a walk again");
       return written("turnPage", real.turnPage(lease, token, again));
@@ -306,10 +378,15 @@ function mailboxesFor(app: App, job: Job): MailboxesShape {
           landed ? finished(app, lease.connectionId) : Effect.void,
         ),
       ),
-    fail: (lease, error, count) => {
-      if (count?.tries === 0) app.labels.add("the service is down");
-      return written("fail", real.fail(lease, error, count));
-    },
+    fail: (lease, error, count) =>
+      written("fail", real.fail(lease, error, count), (landed) => {
+        const asked = landed && error === "reconnect";
+        if (asked && !app.google.state.revoked.has(`refresh-${lease.connectionId}`))
+          violate(app, "sign-in-asked-only-when-refused", lease.connectionId);
+      }),
+    setAsides: () => at(real.setAsides()),
+    refusals: () => at(real.refusals()),
+    retry: (id) => at(real.retry(id)),
     due: () => at(real.due()),
     awaitingRates: () => at(real.awaitingRates()),
   };
@@ -317,8 +394,8 @@ function mailboxesFor(app: App, job: Job): MailboxesShape {
 
 /** A window that closed passes no mail that was there all along and was not dealt with. */
 const finished = (app: App, connectionId: string) =>
-  app.harness.mailboxes.find().pipe(
-    Effect.flatMap((mailbox) =>
+  Effect.all([app.harness.mailboxes.find(), app.harness.mailboxes.setAsides()]).pipe(
+    Effect.flatMap(([mailbox, aside]) =>
       Effect.sync(() => {
         if (!mailbox || mailbox.connectionId !== connectionId) return;
         const before = app.synced.get(connectionId) ?? mailbox.consentFrom;
@@ -326,9 +403,15 @@ const finished = (app: App, connectionId: string) =>
           violate(app, "synced-never-goes-back", `${before} to ${mailbox.syncedThrough}`);
         app.synced.set(connectionId, mailbox.syncedThrough);
         const began = app.begun.get(connectionId) ?? -1;
+        const kept = new Set(aside.map(({ messageId }) => messageId));
+        // Two mails that leave in two walks can slide a third past both. The daily look back
+        // finds it, and the end of the trial checks that it did.
+        const slid = app.removals > 1;
+        if (slid) app.labels.add("two removals in a run");
         for (const [id, truth] of app.truth) {
           const mail = app.google.mails.get(id);
           if (
+            !slid &&
             mail &&
             truth.steady &&
             truth.arrived < began &&
@@ -336,11 +419,12 @@ const finished = (app: App, connectionId: string) =>
             listedBy(truth, mailbox.readSenders) &&
             mail.receivedAt >= mailbox.consentFrom &&
             mail.receivedAt < mailbox.syncedThrough &&
-            !app.sources.has(id)
+            !app.sources.has(id) &&
+            !kept.has(id)
           )
             violate(app, "synced-passes-nothing-undealt", `${id} ${truth.kind}`);
         }
-        app.removed = false;
+        app.removals = 0;
       }),
     ),
   );
@@ -358,13 +442,15 @@ function adapterFor(app: App, job: Job): Adapter {
           }),
         ),
       ),
-    knownMessages: (mailbox, ids) => at(real.knownMessages(mailbox, ids)),
     nearby: (query) => at(real.nearby(query)),
     sourcesById: (ids) => at(real.sourcesById(ids)),
     load: (request) => at(real.load(request)),
     append: (write) =>
       at(
-        real.append(write).pipe(
+        (job.outages.commit && write.entries.some((entry) => entry.entity === "source")
+          ? Effect.fail(new StoreError({ operation: "append", detail: "D1 is down" }))
+          : real.append(write)
+        ).pipe(
           Effect.tap((outcome) =>
             Effect.sync(() => {
               if (outcome !== "written") return;
@@ -397,11 +483,15 @@ const down = (outage: Exclude<Outage, null>): Response => {
 const gone = (app: App, job: Job) =>
   (app.disconnectedAt.get(job.connectionId) ?? Infinity) < job.answered;
 
+const failsAlways = { body: "stuck", headers: "deaf" } as const;
+
 function googleFor(app: App, job: Job) {
   return async (url: string, init: RequestInit) => {
     const parsed = new URL(url);
     const call = app.google.what(parsed);
-    await gate(job, "before", call.kind);
+    let failed = (await gate(job, "before", call.kind)) === "fail";
+    if (call.kind === "headers" && (app.refused.get(`${job.connectionId} ${call.id}`) ?? job.began) < job.began)
+      violate(app, "refused-mail-read-once", call.id);
     if (call.kind === "body") {
       const mail = app.google.mails.get(call.id);
       const truth = app.truth.get(call.id)!;
@@ -413,22 +503,22 @@ function googleFor(app: App, job: Job) {
       if (refused) violate(app, "no-body-of-refused-mail", `${call.id} ${truth.kind}`);
       if (gone(app, job)) violate(app, "no-body-fetched-after-disconnect", call.id);
     }
-    const stuck = call.kind === "body" && app.truth.get(call.id)!.kind === "stuck";
-    const response = job.outages.gmail
-      ? down(job.outages.gmail)
-      : stuck
-        ? down("500")
-        : app.google.answer(parsed, init);
-    await gate(job, "after", call.kind);
+    if (call.kind === "list" && job.outages.pages) app.google.state.tokenEpoch++;
+    const broken =
+      (call.kind === "body" || call.kind === "headers") &&
+      app.truth.get(call.id)!.kind === failsAlways[call.kind];
+    const outage = job.outages.gmail ?? (failed || broken ? "500" : null);
+    const response = outage ? down(outage) : app.google.answer(parsed, init);
+    failed = (await gate(job, "after", call.kind)) === "fail";
     // The job goes on from here, so it could know of anything that happened before.
     if (call.kind === "headers" || call.kind === "body") job.answered = ++app.seq;
-    return response;
+    return failed ? down("500") : response;
   };
 }
 
 function geminiFor(app: App, job: Job) {
   return async (_url: string, init: RequestInit) => {
-    await gate(job, "before", "gemini");
+    let failed = (await gate(job, "before", "gemini")) === "fail";
     const request = JSON.parse(String(init.body)) as {
       contents: [{ parts: [{ text: string }] }];
     };
@@ -450,7 +540,7 @@ function geminiFor(app: App, job: Job) {
     };
     const response = job.outages.gemini
       ? down(job.outages.gemini)
-      : prompt.includes("RACUN")
+      : failed || prompt.includes("RACUN")
         ? down("500")
         : new Response(
             JSON.stringify({
@@ -462,8 +552,8 @@ function geminiFor(app: App, job: Job) {
               ],
             }),
           );
-    await gate(job, "after", "gemini");
-    return response;
+    failed = (await gate(job, "after", "gemini")) === "fail";
+    return failed ? down("500") : response;
   };
 }
 
@@ -532,6 +622,9 @@ async function deliver(app: App, connectionId: string, fault: Fault | null, pace
     fault,
     calls: 0,
     pace,
+    dbFailed: false,
+    setAside: false,
+    began: ++app.seq,
     senders: null,
     answered: -1,
     paused: false,
@@ -545,9 +638,17 @@ async function deliver(app: App, connectionId: string, fault: Fault | null, pace
       syncMailbox(connectionId).pipe(Effect.provide(servicesFor(app, job))),
     ).then(
       (step: Step) => {
+        // A failure queues nothing, or the queue would spin on it. Setting an email aside
+        // moves past it.
+        if (step.again && step.failed !== null && !job.setAside)
+          violate(app, "no-loop-on-failure", step.failed);
+        if (step.failed === "GmailPageExpired") app.labels.add("an expired page token");
         if (step.again) app.queue.push(connectionId);
       },
-      (error: unknown) => violate(app, "a-job-ends-clean", String(error)),
+      (error: unknown) => {
+        // The claim, or the write that would note the failure, had no one to tell.
+        if (!job.dbFailed) violate(app, "a-job-ends-clean", String(error));
+      },
     );
   });
 }
@@ -601,49 +702,76 @@ async function connect(app: App) {
   );
 }
 
+const healthy = (truth: Truth) => truth.kind === "bank" || truth.kind === "forwarded";
+
 /**
- * The outages end and nothing dies any more. After enough cron ticks every admitted mail in the
- * window has its one source and the run is finished.
+ * The outages end and nothing dies any more. The set-aside mail comes back by itself, or waits
+ * for the Owner once its turns are used up. After enough cron ticks every admitted healthy mail
+ * in the window is read and the run is finished.
  */
 async function settle(app: App) {
-  app.outages = { gemini: null, gmail: null };
+  app.outages = healthyServices;
   for (const job of app.paused.splice(0)) await resume(app, job);
   const began = app.now;
   const find = () => as(app, app.harness.mailboxes.find());
+  const aside = () => as(app, app.harness.mailboxes.setAsides());
   // A run that reads the same mail forever is caught here, not by a timeout.
-  let budget = 600;
-  for (let passedDay = 0; passedDay < 3; passedDay++) {
-    app.now += day;
+  let budget = 1_200;
+  /** Ticks until the run is finished. False when it is stuck, or the sign-in is refused. */
+  const pass = async (wait: number) => {
+    app.now += wait;
     for (let tick = 0; ; tick++) {
       await cron(app);
       for (; app.queue.length && budget > 0; budget--)
         await deliver(app, app.queue.shift()!, null, 0);
       const mailbox = await find();
-      if (!mailbox || mailbox.lastError === "reconnect") break;
-      if (mailbox.run === null && budget > 0) break;
+      if (!mailbox || mailbox.lastError === "reconnect") return false;
+      if (mailbox.run === null && budget > 0) return true;
       if (tick === 150 || budget === 0) {
         violate(app, "the-run-finishes", `stuck on ${mailbox.current?.id ?? "a page"}`);
-        return;
+        return false;
       }
       app.now += 35 * minute;
     }
-  }
-  const mailbox = await find();
-  if (!mailbox || mailbox.lastError === "reconnect") return;
+  };
+
+  /** The healthy mail fud still owes a read, and its turn if it was set aside. */
+  const owed = async (
+    check: (id: string, row: SetAside | undefined) => void,
+  ): Promise<void> => {
+    const mailbox = (await find())!;
+    const rows = new Map((await aside()).map((row) => [row.messageId, row]));
+    for (const [id, truth] of app.truth) {
+      const mail = app.google.mails.get(id);
+      if (
+        mail &&
+        visible(mail) &&
+        healthy(truth) &&
+        listedBy(truth, app.senders) &&
+        mail.receivedAt >= mailbox.consentFrom &&
+        mail.receivedAt < mailbox.syncedThrough &&
+        !app.sources.has(id)
+      )
+        check(id, rows.get(id));
+    }
+  };
+
+  for (let passedDay = 0; passedDay < 3; passedDay++) if (!(await pass(day))) return;
+  // Past the longest wait, so whatever still has a turn gets one.
+  if (!(await pass(8 * day))) return;
+  await owed((id, row) => {
+    if (!row) violate(app, "admitted-mail-has-one-source", `${id} has none`);
+    else if (row.nextTryAt !== null) violate(app, "set-aside-mail-comes-back", id);
+    else app.labels.add("healthy mail that waits for the Owner");
+  });
+  app.tried.clear();
+  for (const row of await aside()) await as(app, app.harness.mailboxes.retry(row.messageId));
+  if (!(await pass(day))) return;
+  await owed((id) => violate(app, "healthy-mail-ends-read", id));
   app.labels.add("settled connected");
-  if (mailbox.syncedThrough < began + 2 * day)
+  const mailbox = (await find())!;
+  if (mailbox.syncedThrough < began + 11 * day)
     violate(app, "the-run-finishes", `synced ${mailbox.syncedThrough - began} after the outages`);
-  for (const [id, truth] of app.truth) {
-    const mail = app.google.mails.get(id);
-    const owed =
-      mail &&
-      visible(mail) &&
-      listedBy(truth, app.senders) &&
-      mail.receivedAt >= mailbox.consentFrom &&
-      mail.receivedAt < mailbox.syncedThrough;
-    if (owed && !app.sources.has(id))
-      violate(app, "admitted-mail-has-one-source", `${id} ${truth.kind} has none`);
-  }
 }
 
 /** True of the sources at any time. */
@@ -658,25 +786,40 @@ function judge(app: App) {
       (mail && mail.receivedAt < app.firstConsent)
     )
       violate(app, "no-source-of-refused-mail", `${id} ${truth.kind}`);
-    const healthy = truth.kind === "bank" || truth.kind === "forwarded";
-    if (healthy && reads.includes(false)) violate(app, "healthy-mail-is-read", id);
+    // Only the model, or the size cap, makes an unread source: never a failure or a dead job.
+    if (reads.includes(false) && truth.kind !== "blank" && truth.kind !== "large")
+      violate(app, "unread-only-when-unreadable", `${id} ${truth.kind}`);
   }
 }
 
 // --- Actions
+
+/** What happens to every job of some hours. */
+type Storm = "none" | "d1" | "cut" | "kill at body" | "kill at gemini";
+
+const storms: Record<Storm, Fault | null> = {
+  none: null,
+  // Not a fault of one call: D1 refuses commits until the hours are over.
+  d1: null,
+  cut: { at: "body", mode: "cut", after: false },
+  "kill at body": { at: "body", mode: "kill", after: false },
+  "kill at gemini": { at: "gemini", mode: "kill", after: false },
+};
 
 type Act =
   | { op: "deliver"; pick: number; fault: Fault | null; pace: number }
   | { op: "resume"; pick: number }
   | { op: "cron" }
   /** Ticks far enough apart that every wait ends, with each queued job run. */
-  | { op: "hours"; ticks: number; cut: boolean }
+  | { op: "hours"; ticks: number; storm: Storm }
   | { op: "drop" | "repeat"; pick: number }
   | { op: "wait"; minutes: number }
   | { op: "arrive"; kind: Kind; domain: string; age: number; spam: boolean }
   | { op: "rescue" | "remove"; pick: number; how: "TRASH" | "delete" }
   | { op: "pages"; size: number; expire: boolean }
-  | { op: "outage"; gemini: Outage; gmail: Outage }
+  | { op: "outage"; gemini: Outage; gmail: Outage; commit: boolean; pages: boolean }
+  | { op: "expire" }
+  | { op: "ask"; pick: number }
   | { op: "senders"; senders: number }
   | { op: "undo" | "revoke" | "disconnect" | "reconnect" }
   | { op: "settle" };
@@ -730,15 +873,19 @@ async function perform(app: App, action: Act) {
     }
     case "cron":
       return cron(app);
-    case "hours":
+    case "hours": {
+      const outages = app.outages;
+      if (action.storm === "d1") app.outages = { ...outages, commit: true };
       for (let tick = 0; tick < action.ticks; tick++) {
         app.now += 35 * minute;
         await cron(app);
-        const fault: Fault | null = action.cut ? { at: "body", mode: "cut", after: false } : null;
+        const fault = storms[action.storm];
         for (let jobs = 0; app.queue.length && jobs < 20; jobs++)
           await deliver(app, app.queue.shift()!, fault && { ...fault }, 0);
       }
+      app.outages = outages;
       return;
+    }
     case "drop":
       if (app.queue.length) app.queue.splice(action.pick % app.queue.length, 1);
       return;
@@ -760,8 +907,8 @@ async function perform(app: App, action: Act) {
     }
     case "remove": {
       const ids = removable(app);
-      if (!ids.length || app.removed) return;
-      app.removed = true;
+      if (!ids.length) return;
+      app.removals++;
       const id = ids[action.pick % ids.length]!;
       app.truth.get(id)!.steady = false;
       if (action.how === "delete") app.google.mails.delete(id);
@@ -773,9 +920,34 @@ async function perform(app: App, action: Act) {
       app.google.state.pageSize = action.size;
       if (action.expire) app.google.state.tokenEpoch++;
       return;
-    case "outage":
-      app.outages = { gemini: action.gemini, gmail: action.gmail };
+    case "outage": {
+      const { op: _, ...outages } = action;
+      app.outages = outages;
       return;
+    }
+    case "expire":
+      // Google drops the access tokens and keeps the sign-in. A job held up since it asked
+      // for one would take that for a refusal.
+      if (app.paused.length) return;
+      app.google.state.accessTokens.clear();
+      app.labels.add("an access token dropped early");
+      return;
+    case "ask": {
+      if (app.connection === null) return;
+      const rows = await as(app, app.harness.mailboxes.setAsides());
+      if (!rows.length) return;
+      const { messageId } = rows[action.pick % rows.length]!;
+      await between(
+        app,
+        () => as(app, app.harness.mailboxes.retry(messageId)).then(() => {}),
+        () => {
+          for (const key of app.tried.keys())
+            if (key.endsWith(` ${messageId}`)) app.tried.delete(key);
+          app.labels.add("asked for another read");
+        },
+      );
+      return;
+    }
     case "senders": {
       const senders = senderLists[action.senders]!;
       for (const each of senders) app.everListed.add(senderKey(each));
@@ -827,11 +999,17 @@ type Snapshot = {
 
 const invariants = [
   "a-job-ends-clean",
+  "no-loop-on-failure",
+  "one-try-per-run",
+  "refused-mail-read-once",
+  "sign-in-asked-only-when-refused",
   "admitted-mail-has-one-source",
   "no-source-of-refused-mail",
   "no-body-of-refused-mail",
   "no-body-fetched-after-disconnect",
-  "healthy-mail-is-read",
+  "unread-only-when-unreadable",
+  "set-aside-mail-comes-back",
+  "healthy-mail-ends-read",
   "nothing-written-after-disconnect",
   "no-mail-to-gemini-after-disconnect",
   "synced-passes-nothing-undealt",
@@ -867,13 +1045,16 @@ export function syncModel(name: string, open: () => Promise<MailHarness>) {
         disconnectedAt: new Map(),
         queue: [],
         paused: [],
-        outages: { gemini: null, gmail: null },
+        outages: healthyServices,
         senders: senderLists[0]!,
         everListed: new Set(senderLists[0]!.map(senderKey)),
         lastSettingsChange: null,
         begun: new Map(),
         synced: new Map(),
-        removed: false,
+        removals: 0,
+        refused: new Map(),
+        runs: new Map(),
+        tried: new Map(),
         settling: false,
         turn: Promise.resolve(),
       };
@@ -906,7 +1087,7 @@ export function syncModel(name: string, open: () => Promise<MailHarness>) {
         queued: app.queue.length,
         paused: app.paused.length,
         rescuable: rescuable(app).length,
-        removable: app.removed ? 0 : removable(app).length,
+        removable: removable(app).length,
         connected: app.connection !== null,
       };
     },
@@ -925,8 +1106,16 @@ export function syncModel(name: string, open: () => Promise<MailHarness>) {
       "a paused job": 20,
       "a write by a job that lost the mailbox": 3,
       "a last try": 3,
-      "the service is down": 2,
-      "unread poison": 1,
+      "set aside: headers": 1,
+      "set aside: body": 2,
+      "set aside: model": 2,
+      "set aside: store": 1,
+      "set aside: killed": 1,
+      "a later try": 3,
+      "a single failed database call": 5,
+      "an access token dropped early": 5,
+      "an expired page token": 3,
+      "two removals in a run": 2,
       "unread large": 5,
       "unread blank": 5,
       "refused by the check": 30,
@@ -955,6 +1144,12 @@ export function syncModel(name: string, open: () => Promise<MailHarness>) {
           { at, mode: "pause", after: true },
         ]),
         ...Array<Fault>(4).fill({ at: "body", mode: "cut", after: false }),
+        ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(
+          (at): Fault => ({ at, mode: "once", after: at % 2 === 0 }),
+        ),
+        ...(["token", "headers", "body", "gemini"] as const).map(
+          (at): Fault => ({ at, mode: "once", after: false }),
+        ),
       ]);
       const choices: Choice<Act>[] = [
         settleNow,
@@ -964,7 +1159,15 @@ export function syncModel(name: string, open: () => Promise<MailHarness>) {
           g.object({
             op: g.constant("hours" as const),
             ticks: g.int(2, 8),
-            cut: g.element([false, false, false, true]),
+            storm: g.element<Storm>([
+              "none",
+              "none",
+              "none",
+              "d1",
+              "cut",
+              "kill at body",
+              "kill at gemini",
+            ]),
           }),
           5,
         ),
@@ -987,12 +1190,14 @@ export function syncModel(name: string, open: () => Promise<MailHarness>) {
               "forwarded",
               "poison",
               "stuck",
+              "deaf",
               "killer",
               "blank",
               "large",
               "forged",
               "namedrop",
               "fakeForward",
+              "shoutedForward",
             ]),
             domain: g.element(["bank.test", "bank.test", "bank.test", "shop.test"]),
             age: g.element([0, 0, minute, 9 * minute]),
@@ -1015,9 +1220,13 @@ export function syncModel(name: string, open: () => Promise<MailHarness>) {
             op: g.constant("outage" as const),
             gemini: g.element<Outage>([null, null, "429", "503", "500", "network"]),
             gmail: g.element<Outage>([null, null, null, "429", "500", "network"]),
+            commit: g.element([false, false, true]),
+            pages: g.element([false, false, true]),
           }),
           9,
         ),
+        generated<Act>("expire", g.object({ op: g.constant("expire" as const) }), 4),
+        generated<Act>("ask", g.object({ op: g.constant("ask" as const), pick }), 4),
         generated<Act>(
           "senders",
           g.object({ op: g.constant("senders" as const), senders: g.int(0, 4) }),

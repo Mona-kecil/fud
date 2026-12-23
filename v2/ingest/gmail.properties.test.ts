@@ -162,11 +162,9 @@ test("gmail: a body past the cap counts as unreadable", () => {
   });
   expect(readMime(part(maxMailBytes)).text).toHaveLength(maxMailBytes);
   expect(readMime(part(maxMailBytes + 1))).toEqual({});
-  const half = maxMailBytes / 2;
-  const two = {
-    parts: [part(half + 1), { ...part(half), mimeType: "text/html" }],
-  };
-  expect(readMime(two)).toEqual({});
+  // The cap is each part's: a mail that says itself twice is not twice as long.
+  const two = readMime({ parts: [part(maxMailBytes), { ...part(maxMailBytes), mimeType: "text/html" }] });
+  expect([two.text?.length, two.html?.length]).toEqual([maxMailBytes, maxMailBytes]);
 });
 
 const key = Buffer.alloc(32, 7).toString("base64url");

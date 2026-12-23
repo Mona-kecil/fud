@@ -63,7 +63,8 @@ function clauses(value: string): string[] | null {
     else if (quoted) quoted = char !== '"';
     else if (char === "(") comment++;
     else if (comment > 0) {
-      if (char === ")") comment--;
+      // A comment parts what stands on either side of it.
+      if (char === ")" && --comment === 0) parts[parts.length - 1] += " ";
     } else if (char === '"') {
       quoted = true;
       parts[parts.length - 1] += "q";
@@ -76,25 +77,40 @@ function clauses(value: string): string[] | null {
 }
 
 const gmailServer = /^mx\.google\.com(?: 1)?$/;
+const methodResult = /^([a-z0-9-]+) ?= ?([a-z]+)(?= |$)/;
+const properties = {
+  from: / header\.from=([^ ]+)/,
+  d: / header\.d=([^ ]+)/,
+  i: / header\.i=([^ ]+)/,
+};
+/** The DMARC results that say nothing about the sender. */
+const noVerdict = new Set(["none", "temperror", "permerror"]);
+
+const within = (name: string, parent: string) => name === parent || name.endsWith(`.${parent}`);
 
 /**
  * Only the topmost header counts: Gmail's server writes its own above what the message came
- * with. DMARC must pass for the address's domain. A domain that publishes none needs a DKIM
- * pass for that same domain.
+ * with. DMARC decides when it has a verdict, and it must pass for the address's domain.
+ * Without one, a DKIM pass counts when its signer is the address's domain or a parent of it,
+ * and no higher than the listed domain.
  */
-export function authenticated(headers: MailHeaders["headers"], domain: string): boolean {
+export function authenticated(
+  headers: MailHeaders["headers"],
+  domain: string,
+  listed = domain,
+): boolean {
   const top = headers.find((header) => header.name === "authentication-results");
   const [server, ...results] = (top && clauses(top.value)) || [];
   if (server === undefined || !gmailServer.test(server)) return false;
   const of = (method: string) =>
     results.flatMap((clause) => {
-      const found = /^([a-z0-9-]+) ?= ?([a-z]+)(?= |$)/.exec(clause);
+      const found = methodResult.exec(clause);
       if (found?.[1] !== method) return [];
-      const property = (name: string) =>
-        new RegExp(` header\\.${name}=([^ ]+)`).exec(clause)?.[1] ?? null;
+      const property = (name: keyof typeof properties) =>
+        properties[name].exec(clause)?.[1] ?? null;
       return [{ result: found[2]!, property }];
     });
-  const dmarc = of("dmarc").filter(({ result }) => result !== "none");
+  const dmarc = of("dmarc").filter(({ result }) => !noVerdict.has(result));
   if (dmarc.length) {
     const [only] = dmarc;
     const aligned = only!.property("from");
@@ -103,13 +119,15 @@ export function authenticated(headers: MailHeaders["headers"], domain: string): 
       only!.result === "pass" &&
       aligned !== null &&
       hostname.test(aligned) &&
-      (domain === aligned || domain.endsWith(`.${aligned}`))
+      within(domain, aligned)
     );
   }
   return of("dkim").some(({ result, property }) => {
     if (result !== "pass") return false;
-    const signer = property("i");
-    return property("d") === domain || signer?.slice(signer.lastIndexOf("@") + 1) === domain;
+    const identity = property("i");
+    return [property("d"), identity?.slice(identity.lastIndexOf("@") + 1)].some(
+      (signer) => !!signer && within(domain, signer) && within(signer, listed),
+    );
   });
 }
 
@@ -120,15 +138,21 @@ export type Admission =
 
 const refused = (failed: string | null = null): Admission => ({ kind: "refused", failed });
 
+// A display name in quotes may hold angle brackets. Each turn takes one character or one
+// quoted run, so a long name cannot make the match backtrack.
+const bracketed = /^((?:"(?:[^"\\]|\\.)*"|[^"<>])*)<\s*([^<>\s"]+)\s*>$/;
+const quotedRun = /"(?:[^"\\]|\\.)*"/g;
+
 /** The one address of a `From` header, after any display name. */
 function sentBy(value: string) {
   if (/[\r\n]/.test(value)) return null;
   const text = value.trim();
-  // A display name in quotes may hold angle brackets. Each turn takes one character or one
-  // quoted run, so a long name cannot make the match backtrack.
-  const bracketed = /^(?:"(?:[^"\\]|\\.)*"|[^"<>])*<\s*([^<>\s"]+)\s*>$/;
-  const found = text.includes("<") ? bracketed.exec(text)?.[1] : text;
-  return found === undefined ? null : addressOf(found);
+  if (!text.includes("<")) return addressOf(text);
+  const [, name = "", address] = bracketed.exec(text) ?? [];
+  // An "@" and a "," outside quotes are two addresses, not a name.
+  const bare = name.replace(quotedRun, "");
+  if (address === undefined || (bare.includes("@") && bare.includes(","))) return null;
+  return addressOf(address);
 }
 
 export function admit(
@@ -163,5 +187,7 @@ export function admit(
       (address.domain === entry.domain || address.domain.endsWith(`.${entry.domain}`)),
   );
   if (listed?.kind !== "domain") return refused();
-  return authenticated(mail.headers, address.domain) ? admitted : refused(listed.domain);
+  return authenticated(mail.headers, address.domain, listed.domain)
+    ? admitted
+    : refused(listed.domain);
 }

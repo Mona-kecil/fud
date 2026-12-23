@@ -80,13 +80,6 @@ export type Reads = {
   readonly taxYears: () => Read<ReadonlyArray<TaxYear>>;
   readonly source: (id: string) => Read<SourceRecord | null>;
   readonly sourcesById: (ids: ReadonlyArray<string>) => Read<ReadonlyArray<SourceRecord>>;
-
-  /** Which of these Gmail message ids of one mailbox already have a source. */
-  readonly knownMessages: (
-    mailbox: string,
-    ids: ReadonlyArray<string>,
-  ) => Read<ReadonlyArray<string>>;
-
   // Each of the next two is one D1 statement: a Worker invocation gets 50.
   readonly basis: () => Read<Basis>;
   readonly nearby: (query: NearbyQuery) => Read<Nearby>;
@@ -200,9 +193,11 @@ export type GmailAccess = { readonly token: string; readonly sealed: string | nu
 export class Gmail extends Context.Service<
   Gmail,
   {
+    /** `stale` is an access token Gmail refused: a new one is asked even before it expires. */
     readonly authorize: (
       sealed: string,
       connectionId: string,
+      stale?: string,
     ) => Effect.Effect<GmailAccess, GmailReconnect | GmailUnavailable, CurrentOwner>;
     readonly list: (
       token: string,

@@ -8,5 +8,7 @@ CREATE TABLE ownerAnalytics (
 CREATE TABLE migratedOwners (
   ownerId TEXT NOT NULL,
   head INTEGER NOT NULL,
+  -- The mailbox it wrote, so one that V2 disconnected stays gone.
+  connectionId TEXT,
   PRIMARY KEY (ownerId)
 ) STRICT;

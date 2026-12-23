@@ -11,8 +11,23 @@ export const leaseMs = 10 * 60_000;
 /** How long after a run a mailbox is due again. */
 export const dueAfterMs = 15 * 60_000;
 
-/** Ids a run remembers that leave no source. A forgotten one costs a header read. */
-export const passedCap = 500;
+const hour = 60 * 60_000;
+
+/** The waits before each later try at a set-aside email. Then it waits for the Owner. */
+export const retryWaits = [hour, 6 * hour, 24 * hour, 72 * hour, 168 * hour];
+
+/** What stopped every try at an email. `killed`: the job died and could not say. */
+export type Failure = "headers" | "body" | "model" | "store" | "killed";
+
+export type SetAside = {
+  readonly messageId: string;
+  readonly reason: Failure;
+  /** How often a later run has tried it again. */
+  readonly tries: number;
+  /** Null once the waits are used up: it waits for the Owner. */
+  readonly nextTryAt: number | null;
+  readonly at: number;
+};
 
 /** Every write names it, so a job that lost the mailbox writes nothing. */
 export type Lease = { readonly connectionId: string; readonly token: string };
@@ -31,8 +46,6 @@ export type Run = RunPlan & {
   readonly pass: number;
   /** Whether this walk has made a source. */
   readonly found: boolean;
-  /** Ids this run has dealt with that leave no source: refused, or gone from Gmail. */
-  readonly passed: ReadonlyArray<string>;
 };
 
 export type MailboxError = "temporary" | "reconnect";
@@ -49,8 +62,6 @@ export type Mailbox = {
   readonly lookedBackAt: number;
   /** The senders whose whole window has been read. */
   readonly readSenders: ReadonlyArray<Sender>;
-  /** Mail that failed the sender check, counted by domain. */
-  readonly refusals: Readonly<Record<string, number>>;
   readonly run: Run | null;
   /** The email being read, and how often a job has set out to read it. */
   readonly current: { readonly id: string; readonly tries: number } | null;
@@ -76,12 +87,39 @@ export type MailboxesShape = {
   readonly begin: (lease: Lease, plan: RunPlan) => Written;
   readonly renewTokens: (lease: Lease, sealed: string) => Written;
   readonly countTry: (lease: Lease, messageId: string, tries: number, retryAt: number) => Written;
+  /**
+   * The ids the run is done with: they have a source from this mailbox, were refused or set
+   * aside, or the run has passed them.
+   */
+  readonly dealt: (
+    lease: Lease,
+    mailbox: string,
+    ids: ReadonlyArray<string>,
+  ) => Owned<ReadonlyArray<string>>;
+  /** The set-aside email longest due by `by`. */
+  readonly dueRetry: (
+    lease: Lease,
+    by: number,
+  ) => Owned<Pick<SetAside, "messageId" | "tries" | "nextTryAt"> | null>;
+  /** Moves a set-aside email's schedule, before it is read: a job that dies has still tried. */
+  readonly reschedule: (
+    lease: Lease,
+    messageId: string,
+    tries: number,
+    nextTryAt: number | null,
+  ) => Written;
 
   // These give it back.
-  /** The id leaves no source. `refusedDomain` counts a failed sender check. */
-  readonly refuse: (lease: Lease, messageId: string, refusedDomain: string | null) => Written;
+  /** Gone from Gmail, or no sender's. This run forgets it when it ends. */
+  readonly pass: (lease: Lease, messageId: string) => Written;
+  /** The sender's check failed. Kept, so no later run counts it again. */
+  readonly refuse: (lease: Lease, messageId: string, domain: string) => Written;
+  /** Every try failed. A new row is due after the first wait; an old one keeps its schedule. */
+  readonly setAside: (lease: Lease, messageId: string, reason: Failure) => Written;
   /** The current email has its source. */
   readonly recorded: (lease: Lease) => Written;
+  /** A set-aside email needs no further try. */
+  readonly forget: (lease: Lease, messageId: string) => Written;
   /** To the next page, or with `again` to the first page of a new walk. */
   readonly turnPage: (lease: Lease, pageToken: string | null, again?: boolean) => Written;
   /**
@@ -94,6 +132,13 @@ export type MailboxesShape = {
     error: MailboxError | null,
     count?: { readonly tries: number; readonly retryAt: number },
   ) => Written;
+
+  // For the Owner.
+  readonly setAsides: () => Owned<ReadonlyArray<SetAside>>;
+  /** Mail that failed the sender check, counted by domain. */
+  readonly refusals: () => Owned<Readonly<Record<string, number>>>;
+  /** Starts a set-aside email's schedule over, for the next run. False when there is none. */
+  readonly retry: (messageId: string) => Owned<boolean>;
 
   // Cron reads across Owners, and only ids.
   readonly due: () => Effect.Effect<ReadonlyArray<Due>, StoreError>;

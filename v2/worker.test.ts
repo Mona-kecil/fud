@@ -344,29 +344,48 @@ describe("what one job costs", () => {
     expect(await all(db, "SELECT 1 FROM sources")).toHaveLength(2);
   });
 
-  test("the sixth try: Gemini fails, the probe fails, and the run waits", async () => {
+  const skips = () => all(db, "SELECT messageId, reason, tries FROM mailSkips");
+  const sixTries = async () => {
+    for (let tried = 0; tried < 6; tried++) {
+      await job(mail, `try ${tried + 1}`);
+      await idle();
+    }
+  };
+
+  test("the sixth try sets the email aside, and a later run reads it", async () => {
     deliver("m1", ["Total: IDR 1.000"]);
     geminiDown = true;
-    for (let tried = 0; tried < 5; tried++) {
-      await job(mail, `try ${tried + 1}`);
-      await idle();
-    }
-    expect(await connectionRow(db)).toMatchObject({ currentId: "m1", tries: 5 });
-    await job(mail, "sixth try, service down");
-    expect(await connectionRow(db)).toMatchObject({ tries: 0 });
+    await sixTries();
+    expect(await skips()).toEqual([{ messageId: "m1", reason: "model", tries: 0 }]);
     expect(await all(db, "SELECT 1 FROM sources")).toHaveLength(0);
+
+    geminiDown = false;
+    await db.prepare("UPDATE mailSkips SET nextTryAt = 0").run();
+    await job(mail, "a later try, read");
+    expect(await all(db, "SELECT 1 FROM sources")).toHaveLength(1);
+    expect(await skips()).toEqual([]);
   });
 
-  test("the sixth try: the probe passes and the email stays unread", async () => {
-    deliver("m1", ["Total: IDR 1.000", "Catatan: RUSAK"]);
-    geminiDown = true;
-    for (let tried = 0; tried < 5; tried++) {
-      await job(mail, `try ${tried + 1}`);
-      await idle();
-    }
-    geminiDown = false;
-    await job(mail, "sixth try, unread");
-    expect(await all(db, "SELECT extraction FROM sources")).toEqual([{ extraction: null }]);
+  test("a job after six that died sets the email aside untried", async () => {
+    deliver("m1", ["Total: IDR 1.000"]);
+    await db.prepare("UPDATE gmailConnections SET currentId = 'm1', tries = 6").run();
+    await job(mail, "after a killed sixth try");
+    expect(await skips()).toEqual([{ messageId: "m1", reason: "killed", tries: 0 }]);
+  });
+
+  /** The costliest email again, as a later try: the walk passes it and finds its turn. */
+  test("the costliest email on a later try, with one commit beaten", async () => {
+    await worst();
+    await db
+      .prepare(
+        `INSERT INTO mailSkips (ownerId, connectionId, messageId, reason, nextTryAt, at)
+         VALUES (?1, ?2, 'm1', 'model', 0, 0)`,
+      )
+      .bind(owner, connection)
+      .run();
+    await job(mail, "costliest email on a later try, one conflict", 1);
+    expect(await all(db, "SELECT 1 FROM sources")).toHaveLength(2);
+    expect(await skips()).toEqual([]);
   });
 
   test("turning a page, refusing a mail, an all-known page and finishing", async () => {
