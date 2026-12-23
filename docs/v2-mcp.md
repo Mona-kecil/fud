@@ -15,7 +15,8 @@ An AI client works on one Owner's record through MCP. The client's model reads m
 
 - The tool list is the same for every grant and in a fixed order, so it may be cached as `public`. A read grant that calls a write tool gets a plain refusal.
 - A bad header or malformed request is a protocol error. A bad argument or a broken rule is `isError` text that says what to do, with no `structuredContent`.
-- Calls are rate limited with Cloudflare's binding, which costs no D1 statement. To check: that the free plan has it.
+- Calls are rate limited with Cloudflare's binding, by Owner and client, over 60 seconds. It costs no D1 statement and counts per location, so it is a brake and not a quota. The docs name no plan for it, and a forum answer says the free plan has it. The first deploy settles that.
+- **Connecting takes under a second*.** OpenCode waits two seconds for a server, then starts without it, and a model without tools guesses. So `server/discover` and `tools/list` read nothing from D1 past the token check, and load no code they do not use.
 
 ## Rules in `planCommit`
 
@@ -35,7 +36,7 @@ For an agent, checked from the actor, so no tool can forget:
 - One commit deletes at most 10 rows.
 - It undoes only its own changes.
 
-A broken rule fails with `NotAllowed`, which names the rule and says to do it in fud.
+A broken rule fails with `NotAllowed`, which names the rule, says to do it in fud, and says to write nothing in its place. In the eval's first runs, a model that could not mark a transfer as an own-account move wrote a note on the row instead, 3 times in 14.
 
 **Locked years.** A payee or category edit moves the totals of a locked year today. Locking must store the filed summary, as the spec says, before any tool exports a locked year. That lands in part (d).
 
@@ -46,7 +47,7 @@ Money goes in and out as plain decimal text in whole units, `"197000"` or `"12.9
 | Tool | Does |
 | --- | --- |
 | `get_overview` | today and zone; in, out, refunds, net, own-account moves and uncategorized for a period, with top categories; counts that need the Owner |
-| `get_totals` | the same figures by day, month, category or payee |
+| `get_totals` | the same figures by day, month, category or payee, with uncategorized rows in the sum and named, and one grand total, so the model adds nothing itself |
 | `list_transactions` | filter by range, category, payee, status, text; a pending row says why and names the row it may repeat |
 | `list_payees` | payees with category and suggestion; filter to those without one |
 | `list_categories` | categories and accounts, with ids |
@@ -79,7 +80,7 @@ One tool does one thing, so its schema has no variants that small models and Gem
 
 **Reread.** Needs a new edit, `set source.extraction`. It checks that the connected mailbox is the source's own. A source none of whose rows ever existed is recorded as if new. One that has or had rows, also through `alsoSourceIds`, changes nothing: the tool returns what differs.
 
-**Output.** No subject, sender, reference or email text. Account numbers show four digits. Report links last 15 minutes, since `list_changes` or a merchant name can make a model pass one on; the client asks again for a new one. A result over 64 KiB is refused with a hint to narrow it.
+**Output.** No subject, sender, reference or email text. Account numbers show four digits. Report links last 15 minutes, since `list_changes` or a merchant name can make a model pass one on; the client asks again for a new one. A result over 40 KiB is refused with a hint to narrow it, since OpenCode cuts the middle out of anything past about 50 KB and the model does not see the hole.
 
 ## Code mode (trial, asked for by the Owner)
 
@@ -129,4 +130,4 @@ Ideas to test, one at a time: fewer tools; shorter descriptions; list rows as co
 
 ## Parts
 
-(0) Spike: transport and upload CPU done; the rate limit on the free plan is open. (a) Rules in `planCommit`, door, reads, `flows`, indexes. (b) Writes. (c) Uploads, CSV, reread. (d) Filed totals on lock, reports. (e) The code mode trial, once (a) gives it tools to call.
+(0) Spike: transport and upload CPU done; the first deploy settles the rate limit. (a) Rules in `planCommit`; then `flows` and indexes; then door and reads. (b) Writes. (c) Uploads, CSV, reread. (d) Filed totals on lock, reports. (e) The code mode trial, once (a) gives it tools to call.
