@@ -39,17 +39,14 @@ export function parseNumber(token: string, decimals: number): Minor | null {
     const head = token.slice(0, at);
     const tail = token.slice(at + 1);
     const repeated = dots + commas > 1;
+    // A dinar has a thousand parts, so `1.500` is one and a half. `1,500` may be that or
+    // fifteen hundred, and a guess would post a wrong sum.
+    const short = tail.length === 3 && head !== "0" && head.length >= 1 && head.length <= 3;
+    if (short && !repeated && decimals === 3 && mark === ",") return null;
     if (repeated) {
       if (!grouped(token, mark)) return null;
       whole = token.replaceAll(mark, "");
-    } else if (
-      tail.length === 3 &&
-      head !== "0" &&
-      head.length >= 1 &&
-      head.length <= 3 &&
-      // A dinar has a thousand parts, so `1.500` is one and a half.
-      !(decimals === 3 && mark === ".")
-    ) {
+    } else if (short && decimals !== 3) {
       whole = head + tail;
     } else {
       whole = head;

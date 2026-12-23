@@ -176,6 +176,41 @@ describe("anything less asks", () => {
     expect(outcome(sighting({ occurredAt: noon + day, sender: "bank.test" }), rows)).toBe("new");
   });
 
+  // V1 holds 82 pairs of one sum within an hour and 360 within a day: most are two payments.
+  describe("equal money hours apart", () => {
+    const later = (over: Partial<Sighting> = {}) => sighting({ occurredAt: noon + 9 * hour, ...over });
+
+    test.each([
+      ["no codes", later(), candidate()],
+      ["a code on one side", later({ reference: "A-22222222" }), candidate()],
+      ["two references, but one name", later({ reference: "999988887777" }), candidate({ reference: "A-11111111" })],
+    ])("%s asks", (_, item, row) => {
+      expect(outcome(item, [row])).toBe("duplicate t");
+    });
+
+    test.each([
+      ["two references", later({ reference: "999988887777", counterparty: "Lain" }), candidate({ reference: "A-11111111" })],
+      ["a code in the name", later({ counterparty: "GRAB* A-22222222" }), candidate({ reference: "A-11111111" })],
+    ])("%s that differ are two payments", (_, item, row) => {
+      expect(outcome(item, [row])).toBe("new");
+      expect(outcome({ ...item, occurredAt: noon + hour }, [row])).toBe("duplicate t");
+    });
+  });
+
+  describe("a side with no time, and a word shared", () => {
+    const untimed = (over: Partial<Sighting>) =>
+      sighting({ dayOnly: true, occurredAt: noon + 6 * hour, ...over });
+
+    test.each([
+      ["a foreign receipt", untimed({ money: usd(5) })],
+      ["that receipt with California's date", untimed({ money: usd(5), occurredAt: noon - day })],
+      ["a receipt without the folded fee", untimed({ money: rupiah(1_000_100) })],
+    ])("%s asks about that day's charge", (_, item) => {
+      expect(outcome(item, [candidate()])).toBe("duplicate t");
+      expect(outcome({ ...item, counterparty: "Lain" }, [candidate()])).toBe("new");
+    });
+  });
+
   test("related money asks within an hour only", () => {
     const item = sighting({ money: rupiah(101), figures: [rupiah(100)], counterparty: "Lain" });
     expect(outcome({ ...item, occurredAt: noon + hour }, [candidate()])).toBe("duplicate t");
@@ -262,26 +297,31 @@ describe("who is a candidate", () => {
   });
 });
 
-describe("a deleted row answers to proof alone", () => {
+describe("a deleted row answers for its own mail", () => {
   const deleted = (over: Partial<Transaction> = {}, report: Partial<Report> = {}) =>
     candidate({ deletedAt: 1, ...over }, report);
 
   test.each([
     ["the same mail again", sighting({ sender: "bank.test", copy: "row" }), deleted()],
     ["a reference and equal money", sighting({ reference: ref }), deleted({ reference: ref })],
+    ["a copy without seconds, hours on", sighting({ sender: "bank.test", copy: "row", toTheSecond: false, occurredAt: noon + 2 * hour }), deleted()],
+    ["its sender's reference and sum, hours on", sighting({ sender: "bank.test", reference: ref, occurredAt: noon + 2 * hour }), deleted({ reference: ref })],
+    ["equal money that day, with no time", sighting({ dayOnly: true, occurredAt: noon + 6 * hour }), deleted()],
   ])("%s asks", (_, item, only) => {
     expect(outcome(item, [only])).toBe("duplicate t");
   });
 
   test("equal money within an hour asks", () => {
     expect(outcome(sighting({ occurredAt: noon + hour }), [deleted()])).toBe("duplicate t");
+    const reworded = sighting({ sender: "bank.test", copy: "row", wording: "other" });
+    expect(outcome(reworded, [deleted()])).toBe("duplicate t");
   });
 
   test.each([
     ["equal money after an hour", sighting({ occurredAt: noon + hour + 1 }), deleted()],
     ["related money", sighting({ money: rupiah(101), figures: [rupiah(100)] }), deleted()],
-    ["a copy without seconds, hours on", sighting({ sender: "bank.test", copy: "row", toTheSecond: false, occurredAt: noon + 2 * hour }), deleted()],
     ["a reference with other money", sighting({ reference: ref, money: rupiah(101) }), deleted({ reference: ref })],
+    ["another payment by the same sender", sighting({ sender: "bank.test" }), deleted()],
   ])("%s does nothing", (_, item, only) => {
     expect(outcome(item, [only])).toBe("new");
   });
@@ -343,7 +383,7 @@ describe("a side that prints no time asks a day each way", () => {
 
   test.each([
     ["two printed times", sighting({ occurredAt: noon + day + hour })],
-    ["other money", sighting({ dayOnly: true, occurredAt: end, money: rupiah(101) })],
+    ["money past a fee apart", sighting({ dayOnly: true, occurredAt: end, money: rupiah(1_000_101) })],
     ["the same sender", sighting({ dayOnly: true, occurredAt: end, sender: "bank.test" })],
   ])("%s ask nothing", (_, item) => {
     expect(outcome(item, [candidate()])).toBe("new");

@@ -69,6 +69,11 @@ propTest(
   ),
 );
 
+test("no rate comes from a sum below zero, or from no rupiah", () => {
+  expect(impliedRate({ amount: minor(-1_000), currency: "USD" }, minor(16_000))).toBeNull();
+  expect(impliedRate({ amount: minor(1_000), currency: "USD" }, minor(0))).toBeNull();
+});
+
 test("no rate comes from a zero amount", () => {
   expect(impliedRate({ amount: minor(0), currency: "USD" }, minor(100))).toBeNull();
 });

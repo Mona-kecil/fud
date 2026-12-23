@@ -239,6 +239,12 @@ function appearsIn(reference: string | null, name: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escaped(reference)}(?![\\p{L}\\p{N}])`, "iu").test(name);
 }
 
+const codeInName = /(?<![\p{L}\p{N}])[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?![\p{L}\p{N}])/gu;
+
+/** A booking code a bank prints in a counterparty, as in `GRAB* A-7X00001`. */
+const printsCode = (name: string) =>
+  [...name.matchAll(codeInName)].some(([word]) => word.length >= insideAtLeast && /\d/.test(word));
+
 const wordsOf = (name: string) => normalizeName(name).split(/[^\p{L}\p{N}]+/u);
 
 /** Three letters or more, no digit, not a word unrelated payees share, and not the Owner. */
@@ -257,6 +263,8 @@ export function distinctiveWords(
 type Facts = {
   readonly row: Transaction;
   readonly apart: number;
+  /** Within an hour. Where one side prints no time, their local days are at most one apart. */
+  readonly close: boolean;
   readonly sameSender: boolean;
   /** The same sender sent these very fields before. */
   readonly copied: boolean;
@@ -265,6 +273,8 @@ type Facts = {
   readonly sameReference: boolean;
   /** The references are equal, or one side's is a word in the other's counterparty. */
   readonly referenceFits: boolean;
+  /** Both sides print a code, and the codes speak of two payments. */
+  readonly codesDiffer: boolean;
   readonly equal: boolean;
   /** A figure one side prints is a figure the other prints. */
   readonly related: boolean;
@@ -272,8 +282,6 @@ type Facts = {
   readonly sharedWord: boolean;
   /** Two rupiah sums at most a folded fee apart. */
   readonly nearRupiah: boolean;
-  /** One side prints no time, and their local days are at most one apart. */
-  readonly nearUntimedDay: boolean;
 };
 
 type Context = { readonly ownerNames: ReadonlyArray<string>; readonly zone: TimeZone };
@@ -293,45 +301,64 @@ function factsOf(
   const stated = [chargedIdr(row), ...reports.map((report) => report.statedIdr)].filter(
     (amount) => amount !== null,
   );
+  const apart = Math.abs(item.occurredAt - row.occurredAt);
+  const days = daysBetween(localDate(item.occurredAt, zone), localDate(row.occurredAt, zone));
+  const referenceFits =
+    sameReference ||
+    appearsIn(item.reference, row.counterparty) ||
+    references.some((other) => appearsIn(other, item.counterparty));
+  const sharedWord = [...distinctiveWords(row.counterparty, ownerNames)].some((word) =>
+    words.has(word),
+  );
+  const [myCode, theirCode] = [printsCode(item.counterparty), printsCode(row.counterparty)];
   return {
     row,
-    apart: Math.abs(item.occurredAt - row.occurredAt),
+    apart,
+    close: apart <= hourMs || ((item.dayOnly || dayOnly) && Math.abs(days) <= 1),
     sameSender: theirs.length > 0,
     copied: theirs.some((report) => report.copy === item.copy),
     resent: theirs.some((report) => report.copy === item.copy && report.wording === item.wording),
     sameReference,
-    referenceFits:
-      sameReference ||
-      appearsIn(item.reference, row.counterparty) ||
-      references.some((other) => appearsIn(other, item.counterparty)),
+    referenceFits,
+    // A bank numbers its own transfers, so two references that differ say little when the
+    // names agree. A code in a name is the merchant's.
+    codesDiffer:
+      !referenceFits &&
+      (item.reference !== null || myCode) &&
+      (references.some((other) => other !== null) || theirCode) &&
+      (myCode || theirCode || !sharedWord),
     equal: equalMoney(item, row.money, stated),
     related: overlap(
       [item.money, ...item.figures],
       [...rowFigures(row), ...reports.flatMap((report) => report.figures)],
     ),
     sameCurrency: item.money.currency === row.money.currency,
-    sharedWord: [...distinctiveWords(row.counterparty, ownerNames)].some((word) => words.has(word)),
+    sharedWord,
     nearRupiah:
       item.money.currency === "IDR" &&
       row.money.currency === "IDR" &&
       Math.abs(item.money.amount - row.money.amount) <= foldedFee,
-    nearUntimedDay:
-      (item.dayOnly || dayOnly) &&
-      Math.abs(daysBetween(localDate(item.occurredAt, zone), localDate(row.occurredAt, zone))) <= 1,
   };
 }
 
+type Doubt = (facts: Facts) => boolean;
+
+/** One sender may have sent the mail twice. This asks at a live row and at a deleted one. */
+const maybeResent: Doubt = (f) =>
+  f.copied || (f.sameSender && f.sameReference && f.equal && f.apart <= daysMs);
+
 /** What is not proof but may be the same payment. Each line is a row of the table. */
-const doubts: ReadonlyArray<(facts: Facts) => boolean> = [
-  (f) => f.copied,
-  (f) => f.sameSender && f.sameReference && f.equal && f.apart <= daysMs,
+const doubts: ReadonlyArray<Doubt> = [
+  maybeResent,
   (f) => !f.sameSender && f.referenceFits && f.apart <= daysMs,
-  (f) => !f.sameSender && f.equal && f.apart <= dayMs,
-  (f) => !f.sameSender && f.related && f.apart <= hourMs,
-  (f) => !f.sameSender && f.nearRupiah && f.sharedWord && f.apart <= hourMs,
-  (f) => !f.sameSender && !f.sameCurrency && !f.related && f.sharedWord && f.apart <= hourMs,
-  (f) => !f.sameSender && (f.equal || f.related) && f.nearUntimedDay,
+  (f) => !f.sameSender && f.equal && f.apart <= dayMs && !f.codesDiffer,
+  (f) => !f.sameSender && (f.equal || f.related) && f.close,
+  (f) => !f.sameSender && f.nearRupiah && f.sharedWord && f.close,
+  (f) => !f.sameSender && !f.sameCurrency && f.sharedWord && f.close,
 ];
+
+/** The Owner struck that payment, or one copy of it. Only its own mail should ask. */
+const asksDeleted: Doubt = (f) => maybeResent(f) || (!f.sameSender && f.equal && f.close);
 
 const isLive = (row: Transaction) => row.deletedAt === null;
 
@@ -370,11 +397,8 @@ export function match(
       : undefined;
   if (proof && takesLink(proof.row)) return { kind: "link", row: proof.row };
 
-  // A deleted row answers to proof, and to equal money within the hour.
   const rows = facts.filter(
-    (f) =>
-      f === proof ||
-      (isLive(f.row) ? doubts.some((doubt) => doubt(f)) : f.equal && f.apart <= hourMs),
+    (f) => f === proof || (isLive(f.row) ? doubts.some((doubt) => doubt(f)) : asksDeleted(f)),
   );
   return rows.length ? { kind: "duplicate", rows: rows.map(({ row }) => row) } : { kind: "new" };
 }

@@ -419,6 +419,22 @@ export function ingestContract(name: string, make: () => Promise<Harness>) {
         expect(await asked(400)).toBe(2);
       });
 
+      test("a rate the Owner typed survives settling while the row still waits", async () => {
+        await ingestion(harness, rates({})).record({ from: merchant, items: [paid(dollars)] });
+        const [waiting] = await app.rows();
+        const typed = {
+          amount: 15_000_000,
+          rate: "15000",
+          rateDate: "2026-06-10" as LocalDate,
+          rateSource: "owner" as const,
+        };
+        await app.alice.commit([setTx(waiting!.id, { idr: typed as never })]);
+        const market = rates();
+        expect(await ingestion(harness, market).settle()).toEqual({ settled: 1, waiting: 0 });
+        expect(await app.rows()).toMatchObject([{ status: "posted", idr: typed }]);
+        expect(market.asked).toHaveLength(0);
+      });
+
       // A recent 404 speaks of the currency. An old one speaks of the date.
       test("passes over an old date it does not find", async () => {
         const down = ingestion(harness, rates({}));
@@ -429,7 +445,8 @@ export function ingestContract(name: string, make: () => Promise<Harness>) {
         }
         const market = rates(undefined, [], { "2026-04-08": 404, "2026-04-07": 404 });
         await ingestion(harness, market).settle();
-        expect(market.asked).toHaveLength(2);
+        // Yesterday is asked once, to tell the dates from the currency.
+        expect(market.asked).toHaveLength(3);
       });
 
       test("a date it refuses holds back no other date of the currency", async () => {
@@ -660,10 +677,12 @@ export function ingestContract(name: string, make: () => Promise<Harness>) {
       const all = await app.alice.transactions({ includeDeleted: true });
       await app.answer(waiting!, { sameAs: all.find((row) => row.id === first!.id)! });
       expect(await app.rows()).toEqual([]);
-      // The deleted row now holds the receipt too. An hour on, a second one from the shop
-      // is another.
-      await app.record({ from: merchant, items: [proven({}, minutes(61))] });
-      expect(statuses(await app.rows())).toEqual(["posted"]);
+      // The deleted row now holds the receipt too. An hour on, the shop's next receipt is
+      // another payment, unless it prints the same code and sum.
+      const next = proven({ referenceText: "INV-NEXT-1" }, minutes(61));
+      await app.record({ from: merchant, items: [next] });
+      await app.record({ from: merchant, items: [proven({}, minutes(62))] });
+      expect(statuses(await app.rows())).toEqual(["posted", "pending duplicate"]);
     });
 
     test("equal money within the hour of a row the Owner deleted asks", async () => {
@@ -728,6 +747,17 @@ export function ingestContract(name: string, make: () => Promise<Harness>) {
       await app.record({ from: bca, items: [paid({ note: "Kopi" })] });
       await app.record({ from: bca, items: [paid({ itemText: "Kopi susu" })] });
       expect(statuses(await app.rows()).sort()).toEqual(["pending duplicate", "posted"]);
+    });
+
+    test.each([
+      ["a foreign receipt", { name: "Rekaan", amountText: "USD 10.00" }],
+      ["a receipt without the bank's fee", { name: "PT Rekaan", amountText: "IDR 157,000.00" }],
+    ])("%s with no time asks about that day's charge", async (_, receipt) => {
+      const charge = paid({ name: "REKAAN JAKARTA", amountText: "IDR 162,000.00" });
+      await app.record({ from: bca, items: [charge] });
+      const untimed = [item({ dateText: "2026-06-10", ...receipt })];
+      await app.record({ from: merchant, items: untimed, at: minutes(360) });
+      expect(statuses(await app.rows())).toEqual(["posted", "pending duplicate"]);
     });
 
     test("a fee folded into the bank's one figure asks", async () => {

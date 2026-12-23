@@ -49,7 +49,7 @@ export function frankfurterFx(options: {
       );
       if (!response.ok) {
         // A recent day that is over and not found is a currency the service does not quote.
-        // Today may only be early, and an old day may be older than the currency.
+        // Today may only be early, and an old day may be older than the currency's rates.
         const day = yield* today;
         if (response.status === 404 && date < day && date >= addDays(day, -recentDays))
           yield* options.cache
@@ -64,7 +64,10 @@ export function frankfurterFx(options: {
       return { rate: figure, date: quote.value.date } satisfies Rate;
     });
 
-  const rate = (currency: string, date: LocalDate) =>
+  const rate = (
+    currency: string,
+    date: LocalDate,
+  ): Effect.Effect<Rate, FxUnavailable> =>
     Effect.gen(function* () {
       // A broken cache costs a call. It never blocks a rate.
       const cached = yield* options.cache
@@ -76,7 +79,17 @@ export function frankfurterFx(options: {
         .pipe(Effect.catchTag("StoreError", () => Effect.succeed(null)));
       if (unserved !== null && (yield* Clock.currentTimeMillis) - unserved < weekMs)
         return yield* Effect.fail(unavailable("unserved"));
-      const quoted = yield* ask(currency, date);
+      const quoted = yield* ask(currency, date).pipe(
+        Effect.tapError(({ httpStatus }) =>
+          Effect.gen(function* () {
+            // Yesterday tells a date the service lacks from a currency it lacks. Without that,
+            // every old row of the currency would cost a call an hour, for good.
+            const day = yield* today;
+            if (httpStatus === 404 && date < addDays(day, -recentDays))
+              yield* Effect.ignore(rate(currency, addDays(day, -1)));
+          }),
+        ),
+      );
       // Before a day's rate is out, the service answers with an older one. Do not keep that.
       if (quoted.date === date || date < (yield* today))
         yield* options.cache

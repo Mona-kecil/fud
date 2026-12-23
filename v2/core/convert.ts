@@ -28,9 +28,9 @@ export function toIdr(money: Money, rate: string): Minor | null {
 
 const ratePlaces = 10;
 
-/** The rate a stated rupiah amount implies, to ten places. None comes from a zero amount. */
+/** The rate a stated rupiah amount implies, to ten places. None comes from nothing, or less. */
 export function impliedRate(money: Money, idr: Minor): string | null {
-  if (money.amount === 0) return null;
+  if (money.amount <= 0 || idr <= 0) return null;
   const digits = String(
     roundHalfUp(
       BigInt(idr) * tens(decimalsOf(money.currency)) * tens(ratePlaces),

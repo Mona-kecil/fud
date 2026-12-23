@@ -94,8 +94,8 @@ type Spec = {
   reference: "own" | "digits" | "none";
   /** Which mail of a foreign charge states the rupiah, or prints only rupiah. */
   shown: "rupiahAlert" | "alertStates" | "receiptStates" | "bothStates" | "noneStates";
-  /** The bank adds a fee the shop does not print. */
-  fee: boolean;
+  /** The bank adds a fee the shop does not print, on its own line or folded into the sum. */
+  fee: "line" | "folded" | null;
   /** A mail that writes its time without seconds. */
   coarse: "alert" | "receipt" | null;
   /** The receipt prints a day and no time, and is read this many minutes later. */
@@ -223,7 +223,10 @@ function paymentOf(n: number, drawn: Spec, earlier: ReadonlyArray<Payment>): Pay
     if (spec.fee) {
       real = sen(amount + fee);
       receiptShows = false;
-      alert = { ...alert, feeText: rupiah(fee) };
+      alert =
+        spec.fee === "line"
+          ? { ...alert, feeText: rupiah(fee) }
+          : { ...alert, amountText: rupiah(amount + fee) };
     }
   }
 
@@ -281,7 +284,7 @@ function paymentsFrom(drawn: Spec, earlier: ReadonlyArray<Payment>): Payment[] {
     ...drawn,
     kind: "shop",
     alert: "bca",
-    fee: false,
+    fee: null,
     resend: drawn.resend === "alert" ? null : drawn.resend,
   };
   const first = paymentOf(n, both, earlier);
@@ -309,9 +312,16 @@ const toldByName = (a: MailSpec, b: MailSpec) => {
 const again = (later: MailSpec, held: ReadonlyArray<MailSpec>) =>
   later.item.timeText?.length === 8 && held.some((each) => fieldsOf(each) === fieldsOf(later));
 
+/** Two printed times within an hour, or days at most one apart where a mail prints no time. */
+function closeInTime({ item: a }: MailSpec, { item: b }: MailSpec): boolean {
+  if (a.timeText && b.timeText)
+    return Math.abs(wib(`${a.dateText}T${a.timeText}`) - wib(`${b.dateText}T${b.timeText}`)) <= hour;
+  return Math.abs(Date.parse(a.dateText!) - Date.parse(b.dateText!)) <= day;
+}
+
 /**
  * Whether a later mail must ask or join at a deleted row that holds `held`, the first of which
- * made it: by proof, or by equal money within the hour.
+ * made it: by proof, as the same sender's mail again, or by equal money close in time.
  */
 function asksAgainst(
   later: MailSpec,
@@ -319,7 +329,7 @@ function asksAgainst(
   codes: ReadonlyArray<string>,
 ): boolean {
   if (later.garbled) return false;
-  if (again(later, held)) return true;
+  if (held.some((each) => fieldsOf(each) === fieldsOf(later))) return true;
   // Two stated rupiah that differ are not the same money.
   const sameFigure = (each: MailSpec) =>
     !later.item.feeText &&
@@ -328,14 +338,10 @@ function asksAgainst(
     (!later.item.statedIdrText ||
       !each.item.statedIdrText ||
       each.item.statedIdrText === later.item.statedIdrText);
-  const instant = ({ item: said }: MailSpec) =>
-    said.timeText ? wib(`${said.dateText}T${said.timeText}`) : null;
-  const [mine, rows] = [instant(later), held[0] && instant(held[0])];
-  if (mine !== null && rows != null && Math.abs(mine - rows) <= hour && sameFigure(held[0]!))
-    return true;
+  if (held.some((each) => each.sender === later.sender)) return false;
+  if (held[0] && closeInTime(later, held[0]) && sameFigure(held[0])) return true;
   // Another sender's mail with the same code and the same figure.
   return (
-    held.every((each) => each.sender !== later.sender) &&
     held.some(
       (each) =>
         sameFigure(each) &&
@@ -402,10 +408,6 @@ function corner(payment: Payment, others: ReadonlyArray<Payment>): string | null
   const dates = payment.mails.map((each) => Date.parse(each.item.dateText!));
   if (untimed && Math.max(...dates) - Math.min(...dates) > day)
     return "a receipt with California's date, and its alert past midnight";
-  const foreign = payment.mails.map((each) => each.item.amountText!.startsWith("USD"));
-  const stated = payment.mails.some((each) => each.item.statedIdrText);
-  if (untimed && !payment.codes.length && new Set(foreign).size > 1 && !stated)
-    return "a foreign receipt with no time, and no figure or code its alert prints";
   return null;
 }
 
@@ -448,6 +450,8 @@ type Change = {
   what: "money" | "day" | "rate";
   /** Sen for money and rate, an instant for a day. */
   value: number;
+  /** The Owner typed the rate and left the row waiting. */
+  waits?: boolean;
 };
 /** The true world, as far as the Owner knows it. */
 type World = { payments: Payment[] };
@@ -941,8 +945,7 @@ async function act(app: App, action: Act): Promise<Reply> {
           : what === "day"
             ? { occurredAt: value }
             : {
-                status: "posted" as const,
-                pendingReason: null,
+                ...(action.change.waits ? {} : { status: "posted" as const, pendingReason: null }),
                 idr: {
                   amount: value as never,
                   rate: impliedRate(row.money, value as never)!,
@@ -1134,6 +1137,8 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
       "paid abroad": 10,
       "paid two stated figures": 1,
       "paid untimed": 10,
+      "paid folded fee": 3,
+      "a typed rate left waiting": 0.2,
       "paid twin": 5,
       "paid forwarded": 10,
       "edit written": 5,
@@ -1193,7 +1198,7 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
               "noneStates",
               "bothStates",
             ]),
-            fee: g.element([false, false, false, true]),
+            fee: g.element<Spec["fee"]>([null, null, null, null, "line", "folded"]),
             coarse: g.element<Spec["coarse"]>([null, null, null, "alert", "receipt"]),
             untimed: g.element([null, null, null, 0, 600]),
             west: g.element([false, false, true]),
@@ -1320,7 +1325,12 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
           const base = { id: row.id, messages, payment: payment.id };
           if (row.money.currency !== "IDR")
             return row.status === "posted" || row.pendingReason === "fx"
-              ? [{ ...base, what: "rate" as const, value: payment.real }]
+              ? [false, true].map((waits) => ({
+                  ...base,
+                  what: "rate" as const,
+                  value: payment.real,
+                  waits,
+                }))
               : [];
           if (row.status !== "posted" || !alone || holders !== 1) return [];
           if (row.mails.some((id) => carried.has(id))) return [];
@@ -1340,6 +1350,19 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
             "edit",
             g.object({ op: g.constant("edit" as const), change: g.element(changes), pace }),
             3,
+          ),
+        );
+      // Rare among the rest, so it gets a choice of its own.
+      const unpriced = new Set(
+        snapshot.rows.filter((row) => row.pendingReason === "fx").map((row) => row.id),
+      );
+      const typing = changes.filter((each) => each.waits && unpriced.has(each.id));
+      if (typing.length)
+        choices.push(
+          generated<Act>(
+            "type a rate",
+            g.object({ op: g.constant("edit" as const), change: g.element(typing), pace }),
+            12,
           ),
         );
 
@@ -1395,6 +1418,8 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
             state.labels.push(`paid ${payment.kind}`);
             if (payment.mails.some((each) => each.lag !== undefined))
               state.labels.push("paid untimed");
+            if (payment.kind === "shop" && !action.spec.twin && action.spec.fee === "folded")
+              state.labels.push("paid folded fee");
             if (payment.mails.some((each) => each.sender === "apple"))
               state.labels.push("paid forwarded");
           }
@@ -1449,7 +1474,10 @@ export function ingestModel(name: string, open: () => Promise<Harness>) {
       if (change === undefined) return;
       if (action.op === "lock") state.edits.push({ change, undo: null });
       if (action.op === "edit") {
-        state.changed.push({ ...action.change, change });
+        const { change: asked } = action;
+        if (asked.waits && w.snapshots.store.rows.find(({ id }) => id === asked.id)?.pendingReason)
+          state.labels.push("a typed rate left waiting");
+        state.changed.push({ ...asked, change });
         state.edits.push({ change, undo: { row: action.change.id } });
       }
       if (action.op === "answer") {

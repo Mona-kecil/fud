@@ -56,6 +56,7 @@ describe("ground", () => {
     ["Rp 10.000", "Diskon = - Rp 10.000"],
     ["10.50 USD", "Discount -10.50 USD"],
     ["5000 IDR", "Diskon -5000 IDR"],
+    ["1234.500", "Diskon -1234.500"],
     ["05:01:00", "Paid 2026-10-18T05:01:00Z"],
     ["08:09:10", "Waktu 08:09:10 WIB"],
     ["08:09", "Waktu 08:09 wita"],
@@ -189,6 +190,14 @@ describe("ground", () => {
     "Biaya Rp 2.500",
   ])("a fee added with no total against it passes: %s", (printed) => {
     expect(failing(printed)).toEqual([]);
+  });
+
+  test("a dinar total is read to its thousandth", () => {
+    const dinars = { ...blank, amountText: "KWD 1234.500", feeText: "KWD 1.067" };
+    const at = (total: string) =>
+      ground(dinars, null, { text: `KWD 1234.500 biaya KWD 1.067 Total ${total}` }).failed;
+    expect(at("1235.567")).toEqual([]);
+    expect(at("1235.560")).toEqual(["totalText"]);
   });
 
   test("every failing field is named", () => {

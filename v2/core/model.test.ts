@@ -21,14 +21,14 @@ describe("senders", () => {
     },
   );
 
-  test.each(["Fwd: Your receipt from Apple.", "Fwd: Here's your e-receipt", "Fwd: Struk Rp 5.000"])(
+  test.each(["Fwd: Your receipt from Apple.", "Fwd: Here's your e-receipt", "Fwd: Struk Rp 5.000", "a".repeat(200)])(
     "%j is a subject",
     (subject) => {
       expect(sender({ kind: "forwarded", subject })).toBe(true);
     },
   );
 
-  test.each(["", 'Fwd: "receipt"', "Fwd: \u201creceipt\u201d", "Fwd:\nreceipt", "Fwd:\treceipt", "a\u0000b"])(
+  test.each(["", 'Fwd: "receipt"', "Fwd: \u201creceipt\u201d", "Fwd:\nreceipt", "Fwd:\treceipt", "a\u0000b", "Fwd: receipt\\", "   ", "a".repeat(201)])(
     "%j is no subject",
     (subject) => {
       expect(sender({ kind: "forwarded", subject })).toBe(false);

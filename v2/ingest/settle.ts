@@ -41,6 +41,9 @@ function inTurn<A>(list: ReadonlyArray<A>, now: number, step: number): ReadonlyA
   return [...list.slice(start), ...list.slice(0, start)];
 }
 
+/** The Owner's rate and the bank's own figure stand. The market prices the rest. */
+const priced = ({ idr }: Transaction) => idr !== null && idr.rateSource !== "frankfurter";
+
 /** Retries the rows in `pending: fx` and asks for at most `lookups` rates. */
 export const settleFx = (lookups = 5) =>
   Effect.gen(function* () {
@@ -56,8 +59,12 @@ export const settleFx = (lookups = 5) =>
       const { head, settings } = yield* store.basis();
       const today = localDate(now, settings.zone);
       const waiting = (yield* pendingRows).filter((row) => row.pendingReason === "fx");
-      const edits: Edit[] = [];
-      for (const row of inTurn(waiting, now, lookups)) {
+      const post = { status: "posted", pendingReason: null } as const;
+      const edits: Edit[] = waiting
+        .filter(priced)
+        .map(({ id }) => ({ op: "set", entity: "transaction", id, set: post }));
+      const unpriced = waiting.filter((row) => !priced(row));
+      for (const row of inTurn(unpriced, now, lookups)) {
         const { currency } = row.money;
         const date = localDate(row.occurredAt, settings.zone);
         const key = rateKey(currency, date);
@@ -81,8 +88,7 @@ export const settleFx = (lookups = 5) =>
           entity: "transaction",
           id: row.id,
           set: {
-            status: "posted",
-            pendingReason: null,
+            ...post,
             idr: { amount, rate: quoted.rate, rateDate: quoted.date, rateSource: "frankfurter" },
           },
         });

@@ -184,7 +184,7 @@ export type Payee = typeof Payee.Type;
 // Both go into a Gmail search, so neither may hold anything that changes what it asks.
 const hostname =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
-const unquoted = /^[^"\u201c\u201d\u2028\u2029\p{Cc}]+$/u;
+const searchable = /^(?=.*\S)[^"\\\u201c\u201d\u2028\u2029\p{Cc}]{1,200}$/u;
 
 /** Mail fud may open. */
 export const Sender = Schema.Union([
@@ -194,7 +194,7 @@ export const Sender = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("forwarded"),
-    subject: Schema.String.check(Schema.isPattern(unquoted)),
+    subject: Schema.String.check(Schema.isPattern(searchable)),
   }),
 ]);
 export type Sender = typeof Sender.Type;

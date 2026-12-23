@@ -83,7 +83,7 @@ describe("read", () => {
     const dump = JSON.parse(readFileSync(out, "utf8"));
     expect(dump.hasTokens).toBe(false);
     expect(JSON.stringify(dump)).not.toContain("sealed");
-    expect(result.out).toMatch(/^transactions 19$/m);
+    expect(result.out).toMatch(/^transactions 20$/m);
     expectNoSecrets(result.out);
   });
 

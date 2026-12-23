@@ -288,3 +288,8 @@ test.each([
 ])("parseMoney(%s) is %i thousandths", (text, amount, currency) => {
   expect(parseMoney(text)).toEqual({ amount, currency });
 });
+
+test("a comma before three digits of a dinar can mean two amounts, so it means none", () => {
+  expect(parseMoney("TND 1,500")).toBeNull();
+  expect(parseMoney("KWD 1,500,000")).toEqual({ amount: 1_500_000_000, currency: "KWD" });
+});

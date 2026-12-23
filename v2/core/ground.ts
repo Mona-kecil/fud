@@ -27,7 +27,7 @@ const minusBefore = new RegExp(
   "iu",
 );
 const money = new RegExp(
-  `^(?:(?:rp\\.?|${codes}) ?\\d|\\d[\\d.,]* ?(?:${codes})(?![a-z])|\\d{1,3}(?:[.,]\\d{3})+|\\d+[.,]\\d\\d?(?!\\d))`,
+  `^(?:(?:rp\\.?|${codes}) ?\\d|\\d[\\d.,]* ?(?:${codes})(?![a-z])|\\d{1,3}(?:[.,]\\d{3})+|\\d+[.,]\\d{1,3}(?!\\d))`,
   "i",
 );
 const marker = new RegExp(`(?<![a-z])(?:rp|${codes})(?![a-z])`, "i");
@@ -46,7 +46,7 @@ const totalLabel =
   "jumlah (?:pembayaran|dibayar(?:kan)?|yang dibayar|total)|amount (?:paid|charged))";
 const printedTotal = new RegExp(
   `(?<!\\p{L})${totalLabel}(?: ?\\([^)]{0,20}\\))?[ :|=]{0,12}` +
-    `((?:rp\\.?|${codes}) ?\\d[\\d.,]*|\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d\\d?)?|\\d+[.,]\\d\\d|\\d+ ?(?:${codes})(?![a-z]))`,
+    `((?:rp\\.?|${codes}) ?\\d[\\d.,]*|\\d{1,3}(?:[.,]\\d{3})+(?:[.,]\\d\\d?)?|\\d+[.,]\\d{2,3}(?!\\d)|\\d+ ?(?:${codes})(?![a-z]))`,
   "giu",
 );
 

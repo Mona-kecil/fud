@@ -12,6 +12,7 @@ import { jakartaDate, spentMinor } from "../../domain/spendingRules";
 import { categoryBook } from "../../worker/category-book";
 import { defaultSettings, keyOf, rowId, type StoreError } from "../core/commit.ts";
 import { totalsByDate } from "../core/flow.ts";
+import { parseMoney } from "../core/money.ts";
 import type {
   Change,
   ChangeEntry,
@@ -238,14 +239,10 @@ function transactionRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
   for (const id of actual.keys()) if (!expected.has(id)) note("transaction.extra", { id });
 }
 
-/** Reads "IDR 1.234,56" back into V1's hundredths. */
+/** Reads a written amount as V2 does, in V1's hundredths. */
 function textMoney(text: string) {
-  const [currency, figure = ""] = text.split(" ");
-  const [whole = "", fraction = ""] = figure.split(",");
-  return {
-    amountMinor: Number(whole.replaceAll(".", "")) * 100 + Number(fraction.padEnd(2, "0")),
-    currency,
-  };
+  const money = parseMoney(text);
+  return money && { amountMinor: toV1(money.amount, money.currency), currency: money.currency };
 }
 
 function sourceRows(v1: V1Owner, v2: V2, note: Note) {

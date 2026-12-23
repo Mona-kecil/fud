@@ -92,13 +92,23 @@ describe("Frankfurter", () => {
   test.each([
     ["the day before today", "2026-06-09", "unserved"],
     ["30 days back", "2026-05-11", "unserved"],
-    ["31 days back", "2026-05-10", "http"],
-    ["a day in 1998", "1998-06-10", "http"],
     ["a day to come", "2026-06-11", "http"],
   ])("a 404 for %s, then the next ask fails as %s", async (_, date, reason) => {
     const fx = setup(() => new Response("{}", { status: 404 }));
     await fx.failure(date as LocalDate);
     expect(await fx.failure(saturday)).toMatchObject({ reason });
+  });
+
+  test("a 404 for an old day asks about yesterday, which tells the date from the currency", async () => {
+    const old = "2026-01-08" as LocalDate;
+    const lacking = setup(() => new Response("{}", { status: 404 }));
+    expect(await lacking.failure(old)).toMatchObject({ reason: "http", httpStatus: 404 });
+    expect(lacking.asked.map((url) => /v1\/([\d-]+)/.exec(url)![1])).toEqual([old, "2026-06-09"]);
+    expect(await lacking.failure(old)).toMatchObject({ reason: "unserved" });
+    const replies = [new Response("{}", { status: 404 }), new Response(body("2026-06-09", "18000"))];
+    const served = setup(() => replies.shift()!);
+    expect(await served.failure(old)).toMatchObject({ reason: "http" });
+    expect(served.unserved.size).toBe(0);
   });
 
   test("asks again about an unserved currency only after a week", async () => {

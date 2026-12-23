@@ -36,6 +36,7 @@ export const world = merge(
   payment("own-in", { direction: "credit", receivedMoney: 1, counterparty: "Tabungan Rekaan" }),
   payment("own-out", { counterparty: "Tabungan Rekaan", bankTransfer: 1 }),
   payment("dollar", { currency: "USD", amountMinor: 1_250, counterparty: "Awan Rekaan" }),
+  payment("dinar", { currency: "KWD", amountMinor: 123_450, counterparty: "Awan Rekaan" }),
   payment("yen", { currency: "JPY", amountMinor: 150_000, counterparty: "Awan Rekaan" }),
   payment("gone-owner", { deletedAt: wib("2026-09-01T00:00:00"), deletedBy: "owner" }),
   payment("gone-agent", {
@@ -49,6 +50,7 @@ export const world = merge(
   {
     inboundEmails: [
       email({ _id: "copy", parse: parsedTo("warung") }),
+      email({ _id: "dinar-mail", parse: parsedTo("dinar") }),
       email({ _id: "junk" }),
       email({ _id: "broken", parse: JSON.stringify({ status: "failed", reason: "Rusak." }) }),
       email({ _id: "ride", parse: parsedTo("grab-ride") }),
