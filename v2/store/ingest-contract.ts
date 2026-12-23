@@ -385,6 +385,21 @@ export function ingestContract(name: string, make: () => Promise<Harness>) {
           );
       };
 
+      test("one mail asks for two rates at most, and cron prices the rest", async () => {
+        const market = rates();
+        const up = ingestion(harness, market);
+        const items = [10, 9, 8, 7].map((date) => paid({ amountText: "USD 1.00" }, day(date)));
+        await up.record({ from: merchant, items });
+        expect(market.asked).toHaveLength(2);
+        expect(statuses(await up.rows()).sort()).toEqual([
+          "pending fx",
+          "pending fx",
+          "posted",
+          "posted",
+        ]);
+        expect(await up.settle()).toEqual({ settled: 2, waiting: 0 });
+      });
+
       test("asks for a bounded number of rates, and one dead currency blocks none", async () => {
         await waiting(ingestion(harness, rates({})), [
           ["TWD", 9],

@@ -20,6 +20,9 @@ const ingest: Actor = { kind: "system", job: "ingest" };
 /** How often a moved head sends the plan back to be read again. The queue handles the rest. */
 export const attempts = 3;
 
+/** A rate can cost six D1 statements, and a job has fifty. The rows past this wait for cron. */
+const ratesPerMail = 2;
+
 /** `already` when the Store holds this email, which is success. */
 export const record = (mail: Mail, gmailConnectionId: string) =>
   Effect.gen(function* () {
@@ -37,7 +40,7 @@ export const record = (mail: Mail, gmailConnectionId: string) =>
       const sources = yield* store.sourcesById(sourceIdsOf(nearby.rows));
       for (const { currency, date } of lookups.rates) {
         const key = rateKey(currency, date);
-        if (rates.has(key)) continue;
+        if (rates.has(key) || rates.size >= ratesPerMail) continue;
         rates.set(
           key,
           yield* fx
