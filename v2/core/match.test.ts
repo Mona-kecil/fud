@@ -188,10 +188,29 @@ describe("anything less asks", () => {
       expect(outcome(item, [row])).toBe("duplicate t");
     });
 
+    // One payment each. The marks that differ are a bank's own number, a terminal, a date, a
+    // card, a shop's name or an invoice, and none says which purchase it was.
     test.each([
-      ["two references", later({ reference: "999988887777", counterparty: "Lain" }), candidate({ reference: "A-11111111" })],
+      ["GRAB* A-7X00001", null, "GRAB* A-7X00001", null],
+      ["7-ELEVEN", null, "7-ELEVEN JAKARTA", null],
+      ["Microsoft Office365", null, "OFFICE365", null],
+      ["Indomaret", "INV-2026-8899", "INDOMARET T4K892", "20260610120000123456"],
+      ["PLN Pascabayar", "512345678901", "PLN 2026-06-10", null],
+      ["Tokopedia", "INV-554433", "TOKOPEDIA 411111****1234", null],
+      ["iCloud+ 500 GB", "FICT23A006", "APPLE.COM/BILL", "20260610120005123456"],
+      ["Kopi Kenangan", "ORD-987654", "MIDTRANS", "20260610120005123456"],
+      ["Warung", "12345", "MIDTRANS 12345", "BCA-999999"],
+      ["Gojek", "GK-998877", "GOJEK A-7X00001", null],
+    ])("%s (%s) asks about %s (%s)", (counterparty, reference, name, theirs) => {
+      const row = candidate({ counterparty: name, reference: theirs });
+      expect(outcome(later({ counterparty, reference }), [row])).toBe("duplicate t");
+    });
+
+    test.each([
+      ["two references", later({ reference: "A-22222222", counterparty: "Lain" }), candidate({ reference: "A-11111111" })],
       ["a code in the name", later({ counterparty: "GRAB* A-22222222" }), candidate({ reference: "A-11111111" })],
-    ])("%s that differ are two payments", (_, item, row) => {
+      ["codes in both names", later({ counterparty: "GRAB* A-22222222" }), candidate({ counterparty: "GRAB* A-11111111" })],
+    ])("%s of one series that differ are two payments", (_, item, row) => {
       expect(outcome(item, [row])).toBe("new");
       expect(outcome({ ...item, occurredAt: noon + hour }, [row])).toBe("duplicate t");
     });
@@ -326,12 +345,12 @@ describe("a deleted row answers for its own mail", () => {
     expect(outcome(item, [only])).toBe("new");
   });
 
-  test("a second row that fits the reference leaves no proof, and only the live one asks", () => {
+  test("a second row that fits the reference leaves no proof, and both ask", () => {
     const rows = [
       deleted({ id: "a", reference: ref, occurredAt: noon - 2 * hour }),
       candidate({ id: "b", reference: ref }),
     ];
-    expect(outcome(sighting({ reference: ref }), rows)).toBe("duplicate b");
+    expect(outcome(sighting({ reference: ref }), rows)).toBe("duplicate b,a");
   });
 
   test("a row merged into another counts for nothing", () => {

@@ -343,12 +343,12 @@ Two sides are **close** when their printed times are within 1 hour. Where one si
 | Same sender, same reference and equal money, within 3 days, anything else differs | ask |
 | Other sender, a reference fits as above, but the money is not equal or two rows fit | ask |
 | Other sender, equal or related money, close, no reference that fits | ask |
-| Other sender, equal money, within 24 hours, no reference that fits, and the codes do not differ | ask |
+| Other sender, equal money, within 24 hours, no reference that fits, and no two booking codes of one series | ask |
 | Other sender, both rupiah, amounts at most Rp 10.000 apart, close, counterparties share a distinctive word | ask: the bank may have folded its fee in |
 | Other sender, different currencies, close, counterparties share a distinctive word | ask |
 | Anything else | a new row |
 
-**Codes differ** when both sides print one, none fits, and one of them sits in a counterparty, as in `GRAB* A-7X00001`. A bank also numbers its own transfers, so two references that differ count only when the counterparties share no distinctive word. V1 holds 82 pairs of one sum within an hour and 360 within a day, so most pairs hours apart are two payments.
+**Booking codes of one series** share a prefix and a length, as Grab's `A-7X00001` and `A-7X00002` do. When each side prints one and none is the same, they are two purchases. No other pair of marks says so. A bank numbers its own transfers and prints terminals, dates and cards beside a shop's name, and one payment can carry `INV-2026-8899` in the receipt and `T4K892` in the alert. V1 holds 82 pairs of one sum within an hour and 360 within a day, so this question is often needless. It costs a tap, and a missed one counts money twice.
 
 - To ask is to post the item as `pending: duplicate`. It stays out of every total until the Owner answers. The screen finds the candidates again with the same function, so the row stores no pointer.
 - To link is to add the source to the row's `alsoSourceIds`, and to fill an empty note. The row keeps its money, counterparty and time. A stated rupiah amount replaces a market rate.
@@ -358,7 +358,7 @@ Two sides are **close** when their printed times are within 1 hour. Where one si
 - **The answers.** "Another payment" posts the row. "Same payment" keeps one of the two rows, deletes the other and moves its sources over. By default it keeps the row whose rupiah a source printed over one priced at a market rate, then the larger amount, since that one includes the fee. The edits hold whole source lists, so whoever commits an answer pins `head`.
 - **A row in a locked year still takes a source.** `commit` lets `alsoSourceIds` change there and nothing else, since no money moves. Without that, the row looks as if its receipt never came, and another payment's receipt can take the place.
 - **"Same payment" onto a row that waits as a duplicate** leaves the kept row waiting, since its own question is still open.
-- **A deleted row still answers for its mail.** Proof that points at one asks. So do the same-sender rules above, and equal money from another sender when the two are close. The Owner may have deleted that payment, or only one copy of it.
+- **A deleted row still answers for its mail.** Proof that points at one asks. So do the same-sender rules above, and equal money from another sender when the two are close or a reference fits. The Owner may have deleted that payment, or only one copy of it.
 
 **A reference proves less than it seems.** A bill can print the customer's number as its reference, the same one each month, often for the same amount. A Grab tip reuses its ride's booking code and pickup time. So a reference counts only within 3 days and only with equal money.
 
@@ -393,7 +393,7 @@ V1 fixtures become an eval set. Each fixture keeps the V1 Parser output as the e
 1. If the email states the IDR amount charged, use it. `rateSource: "statement"`. This is what the bank took, so it beats any market rate.
 2. Otherwise call Frankfurter once for that currency and the transaction's date: `GET https://api.frankfurter.dev/v1/<date>?base=<currency>&symbols=IDR`. It is free, needs no key and serves historical rates. Store the rate and the date it is for on the row; a weekend gets Friday's. `rateSource: "frankfurter"`.
 3. Cache rates by currency and date, so a backfill makes one call per currency per day.
-4. If Frankfurter lacks the currency or fails, the row stays `pending: fx`. Cron tries an outage again. A currency Frankfurter does not serve is remembered and not asked again for a week. Only a refusal for a recent date says that. An old or future date says nothing about the currency, and never holds back other rows. After a refusal for an old date, fud asks once for yesterday's rate, which tells the two apart. The Owner can type the rate at any time. A row that waits with the Owner's rate, or a figure the bank stated, posts with it and asks for none. The cron commit pins `head`, so it never writes over the Owner's rate or a deleted row. `rateSource: "owner"`.
+4. If Frankfurter lacks the currency or fails, the row stays `pending: fx`. Cron tries an outage again. A currency Frankfurter does not serve is remembered and not asked again for a week. Only a refusal for a recent date says that. An old or future date says nothing about the currency, and never holds back other rows. After a refusal for an old date, fud asks once for yesterday's rate, which tells the two apart. The Owner can type the rate at any time. A row that waits with the Owner's rate, or a figure the bank stated, posts with it and asks for none. One mail asks for one rate, and its other dates wait for cron, since a job has 50 D1 statements. The cron commit pins `head`, so it never writes over the Owner's rate or a deleted row. `rateSource: "owner"`.
 
 The call sends only a currency code and a date. Rates are stored, never fetched again, so a filed year never changes.
 

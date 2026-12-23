@@ -385,19 +385,30 @@ export function ingestContract(name: string, make: () => Promise<Harness>) {
           );
       };
 
-      test("one mail asks for two rates at most, and cron prices the rest", async () => {
+      test("one mail asks for one rate at most, and cron prices the rest", async () => {
         const market = rates();
         const up = ingestion(harness, market);
         const items = [10, 9, 8, 7].map((date) => paid({ amountText: "USD 1.00" }, day(date)));
         await up.record({ from: merchant, items });
-        expect(market.asked).toHaveLength(2);
+        expect(market.asked).toHaveLength(1);
         expect(statuses(await up.rows()).sort()).toEqual([
           "pending fx",
           "pending fx",
-          "posted",
+          "pending fx",
           "posted",
         ]);
-        expect(await up.settle()).toEqual({ settled: 2, waiting: 0 });
+        expect(await up.settle()).toEqual({ settled: 3, waiting: 0 });
+      });
+
+      test("a row the Owner turned into rupiah posts without a rate", async () => {
+        await ingestion(harness, rates({})).record({ from: merchant, items: [paid(dollars)] });
+        const [waiting] = await app.rows();
+        const money = { amount: 15_000_000, currency: "IDR" };
+        await app.alice.commit([setTx(waiting!.id, { money: money as never })]);
+        const market = rates();
+        expect(await ingestion(harness, market).settle()).toEqual({ settled: 1, waiting: 0 });
+        expect(await app.rows()).toMatchObject([{ status: "posted", money, idr: null }]);
+        expect(market.asked).toHaveLength(0);
       });
 
       test("asks for a bounded number of rates, and one dead currency blocks none", async () => {

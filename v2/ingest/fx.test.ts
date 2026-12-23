@@ -100,7 +100,8 @@ describe("Frankfurter", () => {
   });
 
   test("a 404 for an old day asks about yesterday, which tells the date from the currency", async () => {
-    const old = "2026-01-08" as LocalDate;
+    // The first day past the thirty that speak for the currency.
+    const old = "2026-05-10" as LocalDate;
     const lacking = setup(() => new Response("{}", { status: 404 }));
     expect(await lacking.failure(old)).toMatchObject({ reason: "http", httpStatus: 404 });
     expect(lacking.asked.map((url) => /v1\/([\d-]+)/.exec(url)![1])).toEqual([old, "2026-06-09"]);

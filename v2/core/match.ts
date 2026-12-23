@@ -239,11 +239,31 @@ function appearsIn(reference: string | null, name: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escaped(reference)}(?![\\p{L}\\p{N}])`, "iu").test(name);
 }
 
-const codeInName = /(?<![\p{L}\p{N}])[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?![\p{L}\p{N}])/gu;
+const booking = /(?<![\p{L}\p{N}-])([a-z]{1,5}-)(?=[a-z]*\d)([a-z\d]{5,})(?![\p{L}\p{N}-])/giu;
 
-/** A booking code a bank prints in a counterparty, as in `GRAB* A-7X00001`. */
-const printsCode = (name: string) =>
-  [...name.matchAll(codeInName)].some(([word]) => word.length >= insideAtLeast && /\d/.test(word));
+/** Booking codes, as `A-7X00001` in `GRAB* A-7X00001`, each with the series it belongs to. */
+const bookingsIn = (texts: ReadonlyArray<string | null>) =>
+  texts.flatMap((text) =>
+    [...(text ?? "").toUpperCase().matchAll(booking)].map(([code, prefix, rest]) => ({
+      code,
+      series: `${prefix}${rest!.length}`,
+    })),
+  );
+
+/**
+ * Two codes of one series name two purchases. Any other pair of marks may sit on one: a bank
+ * numbers its transfers, and prints terminals, dates and cards beside a shop's name.
+ */
+function bookingsDiffer(
+  a: ReadonlyArray<string | null>,
+  b: ReadonlyArray<string | null>,
+): boolean {
+  const [mine, theirs] = [bookingsIn(a), bookingsIn(b)];
+  return (
+    mine.some(({ series }) => theirs.some((other) => other.series === series)) &&
+    !mine.some(({ code }) => theirs.some((other) => other.code === code))
+  );
+}
 
 const wordsOf = (name: string) => normalizeName(name).split(/[^\p{L}\p{N}]+/u);
 
@@ -273,8 +293,7 @@ type Facts = {
   readonly sameReference: boolean;
   /** The references are equal, or one side's is a word in the other's counterparty. */
   readonly referenceFits: boolean;
-  /** Both sides print a code, and the codes speak of two payments. */
-  readonly codesDiffer: boolean;
+  readonly bookingsDiffer: boolean;
   readonly equal: boolean;
   /** A figure one side prints is a figure the other prints. */
   readonly related: boolean;
@@ -303,14 +322,6 @@ function factsOf(
   );
   const apart = Math.abs(item.occurredAt - row.occurredAt);
   const days = daysBetween(localDate(item.occurredAt, zone), localDate(row.occurredAt, zone));
-  const referenceFits =
-    sameReference ||
-    appearsIn(item.reference, row.counterparty) ||
-    references.some((other) => appearsIn(other, item.counterparty));
-  const sharedWord = [...distinctiveWords(row.counterparty, ownerNames)].some((word) =>
-    words.has(word),
-  );
-  const [myCode, theirCode] = [printsCode(item.counterparty), printsCode(row.counterparty)];
   return {
     row,
     apart,
@@ -319,21 +330,21 @@ function factsOf(
     copied: theirs.some((report) => report.copy === item.copy),
     resent: theirs.some((report) => report.copy === item.copy && report.wording === item.wording),
     sameReference,
-    referenceFits,
-    // A bank numbers its own transfers, so two references that differ say little when the
-    // names agree. A code in a name is the merchant's.
-    codesDiffer:
-      !referenceFits &&
-      (item.reference !== null || myCode) &&
-      (references.some((other) => other !== null) || theirCode) &&
-      (myCode || theirCode || !sharedWord),
+    referenceFits:
+      sameReference ||
+      appearsIn(item.reference, row.counterparty) ||
+      references.some((other) => appearsIn(other, item.counterparty)),
+    bookingsDiffer: bookingsDiffer(
+      [item.reference, item.counterparty],
+      [...references, row.counterparty],
+    ),
     equal: equalMoney(item, row.money, stated),
     related: overlap(
       [item.money, ...item.figures],
       [...rowFigures(row), ...reports.flatMap((report) => report.figures)],
     ),
     sameCurrency: item.money.currency === row.money.currency,
-    sharedWord,
+    sharedWord: [...distinctiveWords(row.counterparty, ownerNames)].some((word) => words.has(word)),
     nearRupiah:
       item.money.currency === "IDR" &&
       row.money.currency === "IDR" &&
@@ -351,14 +362,16 @@ const maybeResent: Doubt = (f) =>
 const doubts: ReadonlyArray<Doubt> = [
   maybeResent,
   (f) => !f.sameSender && f.referenceFits && f.apart <= daysMs,
-  (f) => !f.sameSender && f.equal && f.apart <= dayMs && !f.codesDiffer,
+  (f) => !f.sameSender && f.equal && f.apart <= dayMs && !f.bookingsDiffer,
   (f) => !f.sameSender && (f.equal || f.related) && f.close,
   (f) => !f.sameSender && f.nearRupiah && f.sharedWord && f.close,
   (f) => !f.sameSender && !f.sameCurrency && f.sharedWord && f.close,
 ];
 
 /** The Owner struck that payment, or one copy of it. Only its own mail should ask. */
-const asksDeleted: Doubt = (f) => maybeResent(f) || (!f.sameSender && f.equal && f.close);
+const asksDeleted: Doubt = (f) =>
+  maybeResent(f) ||
+  (!f.sameSender && f.equal && (f.close || (f.referenceFits && f.apart <= daysMs)));
 
 const isLive = (row: Transaction) => row.deletedAt === null;
 

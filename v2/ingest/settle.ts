@@ -41,8 +41,9 @@ function inTurn<A>(list: ReadonlyArray<A>, now: number, step: number): ReadonlyA
   return [...list.slice(start), ...list.slice(0, start)];
 }
 
-/** The Owner's rate and the bank's own figure stand. The market prices the rest. */
-const priced = ({ idr }: Transaction) => idr !== null && idr.rateSource !== "frankfurter";
+/** Rupiah needs no rate. The Owner's rate and the bank's own figure stand. */
+const priced = ({ money, idr }: Transaction) =>
+  money.currency === "IDR" || (idr !== null && idr.rateSource !== "frankfurter");
 
 /** Retries the rows in `pending: fx` and asks for at most `lookups` rates. */
 export const settleFx = (lookups = 5) =>
@@ -62,7 +63,12 @@ export const settleFx = (lookups = 5) =>
       const post = { status: "posted", pendingReason: null } as const;
       const edits: Edit[] = waiting
         .filter(priced)
-        .map(({ id }) => ({ op: "set", entity: "transaction", id, set: post }));
+        .map(({ id, money }) => ({
+          op: "set",
+          entity: "transaction",
+          id,
+          set: money.currency === "IDR" ? { ...post, idr: null } : post,
+        }));
       const unpriced = waiting.filter((row) => !priced(row));
       for (const row of inTurn(unpriced, now, lookups)) {
         const { currency } = row.money;

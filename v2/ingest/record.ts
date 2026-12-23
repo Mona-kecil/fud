@@ -20,8 +20,8 @@ const ingest: Actor = { kind: "system", job: "ingest" };
 /** How often a moved head sends the plan back to be read again. The queue handles the rest. */
 export const attempts = 3;
 
-/** A rate can cost six D1 statements, and a job has fifty. The rows past this wait for cron. */
-const ratesPerMail = 2;
+/** A rate can cost five D1 statements, and a job has fifty. The rows past this wait for cron. */
+const ratesPerMail = 1;
 
 /** `already` when the Store holds this email, which is success. */
 export const record = (mail: Mail, gmailConnectionId: string) =>
