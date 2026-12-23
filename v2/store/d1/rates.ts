@@ -5,6 +5,7 @@ import { LocalDate } from "../../core/model.ts";
 import type { RateCache } from "../../core/services.ts";
 
 const Stored = Schema.Struct({ rate: Schema.String, date: LocalDate });
+const decodeStored = Schema.decodeUnknownSync(Stored);
 
 export function makeD1Rates(db: D1Database): RateCache {
   const attempt = <A>(operation: string, use: () => Promise<A>) =>
@@ -19,7 +20,7 @@ export function makeD1Rates(db: D1Database): RateCache {
           .prepare("SELECT rate, rateDate AS date FROM rates WHERE currency = ?1 AND date = ?2")
           .bind(currency, date)
           .first();
-        return found === null ? null : Schema.decodeUnknownSync(Stored)(found);
+        return found === null ? null : decodeStored(found);
       }),
     // The first rate stored for a day stays: a filed year never changes.
     put: (currency, date, rate) =>

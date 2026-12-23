@@ -155,3 +155,72 @@ export type RateCache = {
   readonly unservedAt: (currency: string) => Effect.Effect<number | null, StoreError>;
   readonly markUnserved: (currency: string, at: number) => Effect.Effect<void, StoreError>;
 };
+
+// --- Gmail. `ingest/gmail.ts` implements it. No error carries a token, an address, a subject
+// or a body.
+
+/** Google refused the refresh token or the scope. The Owner signs in again. */
+export class GmailReconnect extends Schema.TaggedError<GmailReconnect>()("GmailReconnect", {}) {}
+
+/** Google dropped the access token. The refresh token may still be good, so ask for a new one. */
+export class GmailTokenRefused extends Schema.TaggedError<GmailTokenRefused>()(
+  "GmailTokenRefused",
+  {},
+) {}
+
+/** The page token belongs to no search Gmail still holds. */
+export class GmailPageExpired extends Schema.TaggedError<GmailPageExpired>()(
+  "GmailPageExpired",
+  {},
+) {}
+
+export class MailGone extends Schema.TaggedError<MailGone>()("MailGone", {}) {}
+
+/** Ask again later. `tokens` means the stored tokens would not open with this key. */
+export class GmailUnavailable extends Schema.TaggedError<GmailUnavailable>()("GmailUnavailable", {
+  reason: Schema.Literals(["network", "timeout", "http", "badResponse", "tokens"]),
+  httpStatus: Schema.NullOr(Schema.Int),
+}) {}
+
+export type MailHeaders = {
+  readonly receivedAt: number;
+  /** Gmail's estimate of the whole message, attachments too. */
+  readonly size: number;
+  readonly labels: ReadonlyArray<string>;
+  /** As the message holds them, first first. Names are in lower case. */
+  readonly headers: ReadonlyArray<{ readonly name: string; readonly value: string }>;
+};
+
+export type MailBody = { readonly html?: string; readonly text?: string };
+
+/** `sealed` holds new tokens to keep, or null when the old ones stand. */
+export type GmailAccess = { readonly token: string; readonly sealed: string | null };
+
+export class Gmail extends Context.Service<
+  Gmail,
+  {
+    /** `stale` is an access token Gmail refused: a new one is asked even before it expires. */
+    readonly authorize: (
+      sealed: string,
+      connectionId: string,
+      stale?: string,
+    ) => Effect.Effect<GmailAccess, GmailReconnect | GmailUnavailable, CurrentOwner>;
+    readonly list: (
+      token: string,
+      query: string,
+      pageToken: string | null,
+    ) => Effect.Effect<
+      { readonly ids: ReadonlyArray<string>; readonly next: string | null },
+      GmailReconnect | GmailTokenRefused | GmailPageExpired | GmailUnavailable
+    >;
+    readonly headers: (
+      token: string,
+      id: string,
+    ) => Effect.Effect<MailHeaders, GmailReconnect | GmailTokenRefused | MailGone | GmailUnavailable>;
+    /** Both fields are missing when the message holds no text that can be read. */
+    readonly body: (
+      token: string,
+      id: string,
+    ) => Effect.Effect<MailBody, GmailReconnect | GmailTokenRefused | MailGone | GmailUnavailable>;
+  }
+>()("fud/Gmail") {}

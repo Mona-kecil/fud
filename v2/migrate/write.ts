@@ -27,8 +27,16 @@ const owned = [
   "migratedOwners",
 ];
 
-const changedSince = `EXISTS (SELECT 1 FROM changes WHERE ownerId = ?1
-  AND seq > COALESCE((SELECT head FROM migratedOwners WHERE ownerId = ?1), 0))`;
+/**
+ * Whether V2 has written for this Owner: a change past the migration's own, a mailbox it ran
+ * or connected, or the migration's mailbox gone.
+ */
+const changedSince = `(EXISTS (SELECT 1 FROM changes WHERE ownerId = ?1
+    AND seq > COALESCE((SELECT head FROM migratedOwners WHERE ownerId = ?1), 0))
+  OR EXISTS (SELECT 1 FROM gmailConnections WHERE ownerId = ?1 AND migrated = 0)
+  OR EXISTS (SELECT 1 FROM migratedOwners AS wrote WHERE wrote.ownerId = ?1
+    AND wrote.connectionId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gmailConnections
+      WHERE ownerId = ?1 AND id = wrote.connectionId)))`;
 
 type Column = { readonly name: string; readonly path: string };
 
@@ -53,6 +61,9 @@ const extra = {
     "pageToken",
     "leaseToken",
     "leaseUntil",
+    "readSenders",
+    "lookedBackAt",
+    "migrated",
   ),
   mcpGrants: plain("consentId", "clientId", "access", "generation", "createdAt", "allowRules"),
   ownerAnalytics: plain("enabled"),
@@ -143,7 +154,11 @@ function statementsFor(
     ...insert("gmailConnections", extra.gmailConnections, plan.gmailConnections ?? []),
     ...insert("mcpGrants", extra.mcpGrants, plan.mcpGrants),
     ...insert("ownerAnalytics", extra.ownerAnalytics, plan.ownerAnalytics),
-    bind("INSERT INTO migratedOwners (ownerId, head) VALUES (?1, ?2)", plan.changes.length),
+    bind(
+      `INSERT INTO migratedOwners (ownerId, head, connectionId)
+       VALUES (?1, ?2, (SELECT id FROM gmailConnections WHERE ownerId = ?1 AND migrated = 1))`,
+      plan.changes.length,
+    ),
   ];
 }
 

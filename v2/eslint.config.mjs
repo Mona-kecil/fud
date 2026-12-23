@@ -14,6 +14,9 @@ const storeTestFiles = [
   "store/store-model.ts",
   "store/ingest-contract.ts",
   "store/ingest-model.ts",
+  "store/mailboxes-contract.ts",
+  "store/sync-model.ts",
+  "store/sync-world.ts",
   "store/d1/harness.ts",
 ];
 
@@ -48,6 +51,14 @@ export default defineConfig([
   {
     files: ["ingest/**/*.test.ts", "ingest/eval/**/*.ts"],
     rules: allowImports("^(\\.\\./)+(store|migrate)(/|$)", "ingest never imports store or migrate."),
+  },
+  // The one place that picks an adapter. No test support reaches it.
+  {
+    files: ["worker.ts"],
+    rules: allowImports(
+      "^(?!effect(/|$)|@cloudflare/workers-types$|\\./(core|ingest)/|\\./store/d1/(adapter|mailboxes|rates)\\.ts$)",
+      "worker.ts imports effect, core, ingest and the D1 adapters.",
+    ),
   },
   {
     files: ["store/*.ts"],

@@ -48,7 +48,7 @@ export type OwnerPlan = {
   readonly settings: Settings | null;
   readonly changes: ReadonlyArray<Change>;
   /** Null when the dump holds no tokens, so the writer leaves V2's connections alone. */
-  readonly gmailConnections: Rows["gmailConnections"] | null;
+  readonly gmailConnections: ReadonlyArray<CarriedConnection> | null;
   readonly mcpGrants: Rows["mcpGrants"];
   readonly ownerAnalytics: Rows["ownerAnalytics"];
 };
@@ -503,6 +503,36 @@ function connectedSenders(owner: V1Owner): ReadonlyArray<Sender> | null {
   );
 }
 
+export type CarriedConnection = Rows["gmailConnections"][number] & {
+  readonly readSenders: string;
+  readonly lookedBackAt: number;
+  /** Cleared by V2's first job, after which no rerun writes over the Owner. */
+  readonly migrated: 1;
+};
+
+/**
+ * V1's connections as V2 keeps them. A run of V1's holds a page token for V1's search, so it
+ * is dropped. Its senders count as read up to `syncedThrough`, and the daily look back
+ * starts its day now, so V2's first run starts where V1 stopped.
+ */
+function carried(owner: V1Owner): ReadonlyArray<CarriedConnection> {
+  const readSenders = JSON.stringify(connectedSenders(owner) ?? []);
+  return owner.gmailConnections.map((row) => ({
+    ...row,
+    runId: null,
+    runFrom: null,
+    runThrough: null,
+    pageToken: null,
+    leaseToken: null,
+    leaseUntil: 0,
+    readSenders,
+    lookedBackAt: owner.asOf,
+    // V2 knows two errors. Any other is one it can try again.
+    lastError: row.lastError === null || row.lastError === "reconnect" ? row.lastError : "temporary",
+    migrated: 1,
+  }));
+}
+
 const settingsOf = (alertIdr: number, senders: ReadonlyArray<Sender>): Settings => ({
   ...defaultSettings,
   transferCheckMinIdr: Minor.make(alertIdr * 100),
@@ -639,7 +669,7 @@ export function planOwner(owner: V1Owner): OwnerPlan {
     dismissals: dismissalsOf(owner, made, payees),
     settings: rules.settings,
     changes,
-    gmailConnections: owner.hasTokens ? owner.gmailConnections : null,
+    gmailConnections: owner.hasTokens ? carried(owner) : null,
     mcpGrants: owner.mcpGrants,
     ownerAnalytics: owner.ownerAnalytics,
   };

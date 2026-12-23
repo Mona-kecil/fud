@@ -24,6 +24,7 @@ import type {
 import { CurrentOwner, type Page, type PageQuery, type TxCursor } from "../core/services.ts";
 import { makeD1 } from "../store/d1/adapter.ts";
 import { fromV1, toV1 } from "./money.ts";
+import { makeD1Mailboxes } from "../store/d1/mailboxes.ts";
 import { ownerIds, ownerRows, type V1Owner } from "./plan.ts";
 import { categoryRows, tripLabel, type Row, type V1Dump } from "./v1.ts";
 
@@ -85,6 +86,8 @@ async function ownerReads(db: D1Database, ownerId: string) {
     settings: await run(store.settings()),
     sources,
     gmail: await sql("SELECT * FROM gmailConnections WHERE ownerId = ?1"),
+    // Null as well when the row does not decode, which the check below reports.
+    mailbox: await run(makeD1Mailboxes(db).find()).catch(() => null),
     grants: await sql("SELECT * FROM mcpGrants WHERE ownerId = ?1"),
     analytics: await sql("SELECT * FROM ownerAnalytics WHERE ownerId = ?1"),
   };
@@ -403,7 +406,40 @@ function settledRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
   };
   same("grant", v1.mcpGrants, v2.grants);
   same("analytics", v1.ownerAnalytics, v2.analytics);
-  if (v1.hasTokens) same("gmail.connection", v1.gmailConnections, v2.gmail);
+  if (!v1.hasTokens) return;
+  // V1's run is dropped, and the columns V1 never had start empty.
+  const carried = v1.gmailConnections.map((row) => ({
+    ...row,
+    runId: null,
+    runFrom: null,
+    runThrough: null,
+    pageToken: null,
+    leaseToken: null,
+    leaseUntil: 0,
+    pass: 0,
+    found: 0,
+    tries: 0,
+    retryAt: 0,
+    lookedBackAt: v1.asOf,
+    lastError: row.lastError === null || row.lastError === "reconnect" ? row.lastError : "temporary",
+    migrated: 1,
+  }));
+  const read = v2.gmail.map((row) => JSON.parse(row["readSenders"] as string) as Sender[]);
+  for (const senders of read)
+    if (!Equal.equals(inOrder(allowed), inOrder(senders)))
+      note("gmail.readSenders", { v1: allowed, v2: senders });
+  same(
+    "gmail.connection",
+    carried,
+    v2.gmail.map(({ readSenders: _, ...row }) => row),
+  );
+  // And V2's own reader takes it.
+  const [expected] = carried;
+  if (
+    !!expected !== !!v2.mailbox ||
+    (expected?.lastError ?? null) !== (v2.mailbox?.lastError ?? null)
+  )
+    note("gmail.unreadable", { v1: expected?.lastError, v2: v2.mailbox });
 }
 
 function history(v1: V1Owner, v2: V2, note: Note) {

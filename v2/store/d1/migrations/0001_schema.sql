@@ -60,6 +60,8 @@ CREATE INDEX transactions_occurred ON transactions (ownerId, occurredAt, id);
 CREATE INDEX transactions_payee ON transactions (ownerId, payeeKey, occurredAt);
 CREATE INDEX transactions_status ON transactions (ownerId, status, occurredAt, id);
 CREATE INDEX transactions_reference ON transactions (ownerId, reference) WHERE reference IS NOT NULL;
+-- Cron asks which Owners wait for a rate.
+CREATE INDEX transactions_fx ON transactions (ownerId) WHERE pendingReason = 'fx' AND deletedAt IS NULL;
 
 CREATE TABLE categories (
   ownerId TEXT NOT NULL,
@@ -140,8 +142,50 @@ CREATE TABLE gmailConnections (
   pageToken TEXT,
   leaseToken TEXT,
   leaseUntil INTEGER NOT NULL DEFAULT 0,
+  -- Mailbox runs. See core/mailboxes.ts.
+  runSenders TEXT CHECK (json_valid(runSenders)),
+  pass INTEGER NOT NULL DEFAULT 0,
+  found INTEGER NOT NULL DEFAULT 0 CHECK (found IN (0, 1)),
+  currentId TEXT,
+  tries INTEGER NOT NULL DEFAULT 0,
+  retryAt INTEGER NOT NULL DEFAULT 0,
+  readSenders TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readSenders)),
+  lookedBackAt INTEGER NOT NULL DEFAULT 0,
+  -- 1 while the row is as the V1 migration left it. A rerun refuses once it is not.
+  migrated INTEGER NOT NULL DEFAULT 0 CHECK (migrated IN (0, 1)),
   PRIMARY KEY (ownerId)
 ) STRICT;
+
+-- Mail a run is done with that has no source. Ids and reasons only: no subject, address or
+-- content. `refused` failed the sender check. `passed` is gone or no sender's, for one run.
+-- The rest were set aside and are tried again at `nextTryAt`, or wait for the Owner.
+CREATE TABLE mailSkips (
+  ownerId TEXT NOT NULL,
+  connectionId TEXT NOT NULL,
+  messageId TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK
+    (reason IN ('refused', 'passed', 'headers', 'body', 'model', 'store', 'killed')),
+  domain TEXT,
+  tries INTEGER NOT NULL DEFAULT 0,
+  nextTryAt INTEGER,
+  at INTEGER NOT NULL,
+  runId TEXT,
+  PRIMARY KEY (ownerId, connectionId, messageId)
+) STRICT;
+
+CREATE INDEX mailSkips_due ON mailSkips (ownerId, connectionId, nextTryAt)
+  WHERE nextTryAt IS NOT NULL;
+
+-- A disconnect takes the rows with it, and so does a connection that replaces another.
+CREATE TRIGGER mailSkips_disconnected AFTER DELETE ON gmailConnections
+BEGIN
+  DELETE FROM mailSkips WHERE ownerId = OLD.ownerId;
+END;
+
+CREATE TRIGGER mailSkips_replaced AFTER UPDATE OF id ON gmailConnections WHEN NEW.id <> OLD.id
+BEGIN
+  DELETE FROM mailSkips WHERE ownerId = OLD.ownerId;
+END;
 
 CREATE TABLE mcpGrants (
   ownerId TEXT NOT NULL,
