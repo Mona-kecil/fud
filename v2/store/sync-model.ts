@@ -100,6 +100,8 @@ type Job = {
   /** Whether a database call failed it, and whether it set an email aside. */
   dbFailed: boolean;
   setAside: boolean;
+  /** The job gave a set-aside email its turn. */
+  retried: boolean;
   /** When it began, to order it against what other jobs did. */
   readonly began: number;
   /** The senders it read, and when Gmail last answered it about an email. */
@@ -343,6 +345,7 @@ function mailboxesFor(app: App, job: Job): MailboxesShape {
         if (!landed) return;
         // Forward is a try. A time already past puts a turn back.
         const forward = nextTryAt === null || nextTryAt > app.now;
+        job.retried ||= forward;
         const key = `${app.runs.get(lease.connectionId)} ${id}`;
         const tried = (app.tried.get(key) ?? 0) + (forward ? 1 : -1);
         app.tried.set(key, tried);
@@ -631,6 +634,7 @@ async function deliver(
     pace,
     dbFailed: false,
     setAside: false,
+    retried: false,
     began: ++app.seq,
     senders: null,
     answered: -1,
@@ -646,8 +650,8 @@ async function deliver(
     ).then(
       (step: Step) => {
         // A failure queues nothing, or the queue would spin on it. Setting an email aside
-        // moves past it.
-        if (step.again && step.failed !== null && !job.setAside)
+        // moves past it, but not when that email only had its turn.
+        if (step.again && step.failed !== null && (!job.setAside || job.retried))
           violate(app, "no-loop-on-failure", step.failed);
         if (step.failed === "GmailPageExpired") app.labels.add("an expired page token");
         if (step.again) app.queue.push(connectionId);
@@ -881,7 +885,7 @@ async function perform(app: App, action: Act) {
     case "cron":
       return cron(app);
     case "hours": {
-      for (let tick = 0; tick < action.ticks; tick++) {
+      for (let tick = 0; tick < action.ticks && !app.settling; tick++) {
         app.now += 35 * minute;
         await cron(app);
         const fault = storms[action.storm];
@@ -1245,7 +1249,8 @@ export function syncModel(name: string, open: () => Promise<MailHarness>) {
       ];
       const only = (op: "revoke" | "disconnect" | "reconnect", weight: number) =>
         generated<Act>(op, g.object({ op: g.constant(op) }), weight);
-      if (seen.connected) choices.push(only("disconnect", 1), only("revoke", 1));
+      // More often while a job is held up, for the writes and calls it still has in it.
+      if (seen.connected) choices.push(only("disconnect", seen.paused ? 6 : 1), only("revoke", 1));
       choices.push(only("reconnect", seen.connected ? 1 : 9));
       if (seen.queued) {
         const run = generated<Act>(

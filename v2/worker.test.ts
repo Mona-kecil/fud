@@ -424,6 +424,26 @@ describe("what one job costs", () => {
     expect(await all(db, "SELECT 1 FROM transactions WHERE status = 'posted'")).toHaveLength(5);
   });
 
+  test("the job that prices waiting rows, past many currencies nobody quotes", async () => {
+    const unserved = ["VND", "TWD", "SAR", "QAR", "AED", "EGP", "PKR", "LKR", "NPR", "BDT", "KES", "NGN", "MAD", "UGX", "UAH", "RUB", "COP", "CLP", "PEN", "LAK"];
+    await commit(db, [
+      { op: "create", entity: "source", row: { id: "s0", source: { kind: "manual", actor: { kind: "owner" } }, extraction: null, createdAt: 0 } },
+      ...[...unserved, "USD", "EUR", "SGD", "JPY", "AUD"].map(
+        (currency): Edit => ({
+          op: "create",
+          entity: "transaction",
+          row: row({ id: currency, sourceId: "s0", status: "pending", pendingReason: "fx", occurredAt: noon, money: { amount: 100 as never, currency } }),
+        }),
+      ),
+    ]);
+    await db.batch(
+      unserved.map((currency) =>
+        db.prepare("INSERT INTO unservedCurrencies (currency, at) VALUES (?1, ?2)").bind(currency, Date.now()),
+      ),
+    );
+    await job({ kind: "fx", ownerId: owner }, "fx job, past currencies nobody quotes");
+  });
+
   test("a message that is no job is dropped", async () => {
     await job({ kind: "mail", ownerId: 7 }, "not a job");
   });

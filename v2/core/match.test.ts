@@ -176,7 +176,6 @@ describe("anything less asks", () => {
     expect(outcome(sighting({ occurredAt: noon + day, sender: "bank.test" }), rows)).toBe("new");
   });
 
-  // V1 holds 82 pairs of one sum within an hour and 360 within a day: most are two payments.
   describe("equal money hours apart", () => {
     const later = (over: Partial<Sighting> = {}) => sighting({ occurredAt: noon + 9 * hour, ...over });
 
@@ -201,18 +200,12 @@ describe("anything less asks", () => {
       ["Kopi Kenangan", "ORD-987654", "MIDTRANS", "20260610120005123456"],
       ["Warung", "12345", "MIDTRANS 12345", "BCA-999999"],
       ["Gojek", "GK-998877", "GOJEK A-7X00001", null],
+      ["Toko Rekaan", "REF-104821", "TOKO REKAAN", "REF-992014"],
+      ["Toko Rekaan", "INV-12345678", "TOKO REKAAN", "INV-XXXX5678"],
+      ["Gojek", "A-7X00001", "GOJEK* A-XXX0001", null],
     ])("%s (%s) asks about %s (%s)", (counterparty, reference, name, theirs) => {
       const row = candidate({ counterparty: name, reference: theirs });
       expect(outcome(later({ counterparty, reference }), [row])).toBe("duplicate t");
-    });
-
-    test.each([
-      ["two references", later({ reference: "A-22222222", counterparty: "Lain" }), candidate({ reference: "A-11111111" })],
-      ["a code in the name", later({ counterparty: "GRAB* A-22222222" }), candidate({ reference: "A-11111111" })],
-      ["codes in both names", later({ counterparty: "GRAB* A-22222222" }), candidate({ counterparty: "GRAB* A-11111111" })],
-    ])("%s of one series that differ are two payments", (_, item, row) => {
-      expect(outcome(item, [row])).toBe("new");
-      expect(outcome({ ...item, occurredAt: noon + hour }, [row])).toBe("duplicate t");
     });
   });
 

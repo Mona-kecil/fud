@@ -280,10 +280,8 @@ const retryOne = (
           return mailboxes
             .reschedule(lease, messageId, due.tries, due.nextTryAt)
             .pipe(Effect.andThen(give(lease, tag)));
-        return Effect.map(mailboxes.setAside(lease, messageId, stage), (written) => ({
-          again: written,
-          failed: tag,
-        }));
+        // Cron takes the next one, so an outage cannot spend every turn that is due in seconds.
+        return Effect.as(mailboxes.setAside(lease, messageId, stage), { again: false, failed: tag });
       }),
     );
   });

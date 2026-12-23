@@ -270,6 +270,30 @@ test.each([
   expect(authenticated(gmail(results), "bank.test", "bank.test")).toBe(true);
 });
 
+test("senders: a parenthesis that closes nothing voids the header", () => {
+  const results = "dkim=pass header.i=x)header.d=bank.test)@evil.test; dmarc=none";
+  expect(authenticated(gmail(results), "bank.test")).toBe(false);
+});
+
+test("senders: a listed parent admits what the listed child's own check would not", () => {
+  const mail = {
+    receivedAt: received,
+    size: 1,
+    labels: ["INBOX"],
+    headers: [
+      { name: "from", value: "alerts@mail.bank.test" },
+      ...gmail("dkim=pass header.d=bank.test; dmarc=none"),
+    ],
+  };
+  const [child, parent] = ["mail.bank.test", "bank.test"].map((domain) => ({
+    kind: "domain" as const,
+    domain,
+  }));
+  for (const senders of [[child!, parent!], [parent!, child!]])
+    expect(admit(senders, mail, { mailbox: own, ...window }).kind).toBe("admitted");
+  expect(admit([child!], mail, { mailbox: own, ...window }).kind).toBe("refused");
+});
+
 const within = (name: string, domain: string) => name === domain || name.endsWith(`.${domain}`);
 
 propTest(

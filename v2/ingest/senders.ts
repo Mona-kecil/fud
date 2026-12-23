@@ -51,7 +51,7 @@ export function searchQuery(
 /**
  * The text of an Authentication-Results header as clauses. Comments go, and quoted strings
  * become a plain word, since both can hold what the sender wrote, semicolons included.
- * Null when one never closes.
+ * Null when one never closes, or closes nothing.
  */
 function clauses(value: string): string[] | null {
   const parts: string[] = [""];
@@ -68,8 +68,9 @@ function clauses(value: string): string[] | null {
     } else if (char === '"') {
       quoted = true;
       parts[parts.length - 1] += "q";
-    } else if (char === ";") parts.push("");
-    else parts[parts.length - 1] += char === ")" ? " " : char;
+    } else if (char === ")") return null;
+    else if (char === ";") parts.push("");
+    else parts[parts.length - 1] += char;
   }
   return comment > 0 || quoted
     ? null
@@ -180,14 +181,14 @@ export function admit(
   )
     return mail.labels.includes("SENT") ? admitted : refused(address.domain);
 
-  const listed = senders.find(
-    (entry) =>
-      entry.kind === "domain" &&
-      hostname.test(entry.domain) &&
-      (address.domain === entry.domain || address.domain.endsWith(`.${entry.domain}`)),
-  );
-  if (listed?.kind !== "domain") return refused();
-  return authenticated(mail.headers, address.domain, listed.domain)
-    ? admitted
-    : refused(listed.domain);
+  // Of a listed domain and its listed parent, the parent allows more signers.
+  const [listed] = senders
+    .flatMap((entry) =>
+      entry.kind === "domain" && hostname.test(entry.domain) && within(address.domain, entry.domain)
+        ? [entry.domain]
+        : [],
+    )
+    .sort((a, b) => a.length - b.length);
+  if (listed === undefined) return refused();
+  return authenticated(mail.headers, address.domain, listed) ? admitted : refused(listed);
 }

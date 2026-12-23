@@ -130,6 +130,30 @@ describe("a set-aside email", () => {
     expect(await world.go(mailboxes.setAsides())).toEqual([]);
   });
 
+  test("a short outage costs one of the emails that are due its turn, not all", async () => {
+    const ids = ["m1", "m2", "m3", "m4"];
+    const world = await syncWorld(ids.map((id) => fromBank(id)));
+    world.fault = (call) => (call.kind === "gemini" ? "fail" : undefined);
+    await jobs(world, 28);
+    expect(await world.go(world.harness.mailboxes.setAsides())).toHaveLength(4);
+    const asked = () => world.calls.filter((call) => call.kind === "gemini").length;
+    const before = asked();
+    // A day on, all four are due. The first tick may only close the run left open.
+    world.now += 24 * 60 * minute;
+    for (let tick = 0; tick < 2; tick++) {
+      for (let each = 0; each < 20; each++) {
+        const step = await world.job();
+        if (step === "killed" || !step.again) break;
+      }
+      world.now += 20 * minute;
+    }
+    expect(asked() - before).toBeLessThanOrEqual(2);
+    expect(asked()).toBeGreaterThan(before);
+    world.fault = () => {};
+    await world.days(2);
+    expect(await world.sources()).toEqual(Object.fromEntries(ids.map((id) => [id, "read"])));
+  });
+
   test("D1 refuses one email's commit every time, and the rest is read", async () => {
     const world = await syncWorld([
       fromBank("m1"),

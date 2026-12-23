@@ -55,6 +55,8 @@ export const settleFx = (lookups = 5) =>
     /** Currencies, and dates of one, that this run will not ask again. */
     const failed = new Set<string>();
     let asked = 0;
+    /** Asks that cost no call. Each still costs D1 two statements, and a job has fifty. */
+    let free = 0;
 
     for (let attempt = 0; attempt < attempts; attempt++) {
       const { head, settings } = yield* store.basis();
@@ -82,8 +84,8 @@ export const settleFx = (lookups = 5) =>
           if (Result.isSuccess(quoted)) rates.set(key, quoted.success);
           else {
             failed.add(meetsEveryDate(quoted.failure) ? currency : key);
-            // A currency known to be unserved costs no call, so it does not use one up.
-            if (quoted.failure.reason === "unserved") asked--;
+            // A currency known to be unserved costs no call, so the first few use none up.
+            if (quoted.failure.reason === "unserved" && free++ < lookups) asked--;
           }
         }
         const quoted = rates.get(key);
