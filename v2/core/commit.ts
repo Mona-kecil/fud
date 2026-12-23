@@ -13,7 +13,7 @@ import {
   type Payee,
   type Row,
   type SeriesKey,
-  type Settings,
+  Settings,
   type SourceRecord,
   type Transaction,
 } from "./model.ts";
@@ -313,6 +313,10 @@ function settle(
   const changed = [...touched]
     .map((id) => slots.get(id)!)
     .filter(({ before, current }) => !Equal.equals(before, current));
+  // Reads decode settings with the model, so a row it rejects could never be read again.
+  // The caller checks input first: this is a fault in the caller, not an answer to show.
+  if (changed.some((slot) => slot.entity === "settings" && !Schema.is(Settings)(slot.current)))
+    throw new Error("the model rejects these settings");
   const broken = brokenRule(slots, changed);
   if (broken) return Result.fail(broken);
   return Result.succeed(

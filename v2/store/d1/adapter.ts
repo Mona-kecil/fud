@@ -158,10 +158,10 @@ const compoundTerms = 5;
 
 /** `from` defaults to the table. Names are qualified, since `json_each` has an `id` too. */
 const arm =
-  (kind: string, table: Table, where: Arm, from = table.name): Arm =>
+  (kind: string, table: Table, where: Arm, from = table.name, select = "SELECT"): Arm =>
   (bind) => {
     const values = table.columns.map(({ name }) => `${table.name}."${name}"`).join(", ");
-    return `SELECT '${kind}' AS kind, json_array(${values}) AS "row" FROM ${from} WHERE ownerId = ?1 ${where(bind)}`;
+    return `${select} '${kind}' AS kind, json_array(${values}) AS "row" FROM ${from} WHERE ownerId = ?1 ${where(bind)}`;
   };
 
 const headArm: Arm = () =>
@@ -556,6 +556,8 @@ export function makeD1(db: D1Database): Adapter {
                 `AND occurredAt >= json_each.value ->> 'from' AND occurredAt < json_each.value ->> 'before'`,
               // The windows drive the join, so each one is a search of the index.
               `json_each(?2) CROSS JOIN ${transaction.name}`,
+              // A row lies in every window that overlaps it, and no UNION follows to drop it.
+              "SELECT DISTINCT",
             ),
           );
         if (payeeKeys.length) arms.push(arm("payee", payee, listed("key", payeeKeys)));

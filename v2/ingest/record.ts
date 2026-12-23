@@ -17,8 +17,8 @@ export type Mail = {
 
 const ingest: Actor = { kind: "system", job: "ingest" };
 
-/** How often a moved head sends the plan back to be read again. */
-export const attempts = 5;
+/** How often a moved head sends the plan back to be read again. The queue handles the rest. */
+export const attempts = 3;
 
 /** `already` when the Store holds this email, which is success. */
 export const record = (mail: Mail, gmailConnectionId: string) =>

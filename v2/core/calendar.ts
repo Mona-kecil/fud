@@ -171,7 +171,7 @@ function findDay(text: string): Day | null {
     : null;
 }
 
-type Clock = { hour: number; minute: number; second: number };
+type Clock = { hour: number; minute: number; second: number; seconded: boolean };
 
 /** `am`, `PM` or `p.m.`, with or without a space before it. */
 const meridiem = /^\s*([ap])\.?\s?m\b\.?/i;
@@ -224,7 +224,12 @@ function takeClock(text: string): { clock: Clock | null; rest: string } {
   if (!time) return { clock: null, rest: text };
   const { hour, rest } = readHour(Number(time[1]), text.slice(time.index + time[0].length));
   return {
-    clock: { hour, minute: Number(time[2] ?? 0), second: Number(time[3] ?? 0) },
+    clock: {
+      hour,
+      minute: Number(time[2] ?? 0),
+      second: Number(time[3] ?? 0),
+      seconded: time[3] !== undefined,
+    },
     rest: `${text.slice(0, time.index)} ${rest}`,
   };
 }
@@ -261,7 +266,12 @@ function readWritten(
     const rest = `${joined.slice(0, iso.index)} ${iso[7] ?? ""} ${after}`;
     return {
       date,
-      clock: { hour, minute: Number(iso[5]), second: Number(iso[6] ?? 0) },
+      clock: {
+        hour,
+        minute: Number(iso[5]),
+        second: Number(iso[6] ?? 0),
+        seconded: iso[6] !== undefined,
+      },
       offset: writtenOffset(rest),
     };
   }
@@ -279,16 +289,19 @@ function relativeOffset(text: string): number | null {
   return null;
 }
 
-/** Whether the text names a day and no time of day, so its instant is a stand-in. */
-export function namesDayOnly(
+/** How finely the text writes an instant. Null when it names no day. */
+export function writtenPrecision(
   dateText: string | null | undefined,
   timeText: string | null | undefined,
-): boolean {
-  if (!dateText) return false;
-  const written = readWritten(dateText, timeText);
-  if (written) return written.clock === null;
+): "day" | "minute" | "second" | null {
+  if (!dateText) return null;
   const joined = firstOfRange([dateText, timeText].filter(Boolean).join(" "));
-  return relativeOffset(joined) !== null && takeClock(joined).clock === null;
+  const written =
+    readWritten(dateText, timeText) ??
+    (relativeOffset(joined) === null ? null : takeClock(joined));
+  if (!written) return null;
+  if (!written.clock) return "day";
+  return written.clock.seconded ? "second" : "minute";
 }
 
 export function parseWrittenDateTime(

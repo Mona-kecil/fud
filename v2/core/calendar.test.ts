@@ -14,7 +14,7 @@ import {
   localMonth,
   monthEnd,
   monthStart,
-  namesDayOnly,
+  writtenPrecision,
   parseClockTime,
   parseWrittenDateTime,
   resolveOccurredAt,
@@ -435,15 +435,19 @@ describe("12-hour times", () => {
 });
 
 test.each([
-  ["10 Jun 2026", null, true],
-  ["kemarin", null, true],
-  ["10 Jun 2026", "12:00 WIB", false],
-  ["10 Jun 2026 12:00", null, false],
-  ["2026-06-10T12:00:00Z", null, false],
-  ["hari ini", "7 PM", false],
-  [null, "12:00", false],
-  [null, null, false],
-  ["soon", null, false],
-])("namesDayOnly(%s, %s) is %s", (dateText, timeText, expected) => {
-  expect(namesDayOnly(dateText, timeText)).toBe(expected);
+  ["10 Jun 2026", null, "day"],
+  ["kemarin", null, "day"],
+  ["10.06.2026", null, "day"],
+  ["10 Jun 2026", "12:00 WIB", "minute"],
+  ["10 Jun 2026 12:00", null, "minute"],
+  ["2026-06-10T12:00:00Z", null, "second"],
+  ["10 Jun 2026 12:00:05", null, "second"],
+  ["10.06.2026", "14.30.00", "second"],
+  ["hari ini", "7 PM", "minute"],
+  ["hari ini 07:00:09", null, "second"],
+  [null, "12:00", null],
+  [null, null, null],
+  ["soon", null, null],
+] as const)("writtenPrecision(%s, %s) is %s", (dateText, timeText, expected) => {
+  expect(writtenPrecision(dateText, timeText)).toBe(expected);
 });

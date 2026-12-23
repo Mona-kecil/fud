@@ -181,10 +181,21 @@ export const Payee = Schema.Struct({
 });
 export type Payee = typeof Payee.Type;
 
+// Both go into a Gmail search, so neither may hold anything that changes what it asks.
+const hostname =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+const unquoted = /^[^"\u201c\u201d\u2028\u2029\p{Cc}]+$/u;
+
 /** Mail fud may open. */
 export const Sender = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("domain"), domain: Schema.NonEmptyString }),
-  Schema.Struct({ kind: Schema.Literal("forwarded"), subject: Schema.NonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("domain"),
+    domain: Schema.String.check(Schema.isPattern(hostname)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("forwarded"),
+    subject: Schema.String.check(Schema.isPattern(unquoted)),
+  }),
 ]);
 export type Sender = typeof Sender.Type;
 
@@ -192,7 +203,7 @@ export const Settings = Schema.Struct({
   zone: TimeZone,
   transferCheckMinIdr: Minor,
   ownerNames: Schema.Array(Schema.String),
-  senders: Schema.Array(Sender),
+  senders: Schema.Array(Sender).check(Schema.isMaxLength(50)),
 });
 export type Settings = typeof Settings.Type;
 

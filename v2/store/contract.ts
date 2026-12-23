@@ -7,6 +7,7 @@ import {
   ChangeId,
   type Actor,
   type LocalDate,
+  type Settings,
   type SourceRecord,
   type TimeZone,
 } from "../core/model.ts";
@@ -649,6 +650,25 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
       });
     });
 
+    describe("senders", () => {
+      test.each([
+        ["an uppercase domain", [{ kind: "domain", domain: "BCA.co.id" }]],
+        ["a quoted subject", [{ kind: "forwarded", subject: 'a" OR "b' }]],
+        [
+          "51 senders",
+          Array.from({ length: 51 }, (_, n) => ({ kind: "domain", domain: `s${n}.test` })),
+        ],
+      ] as ReadonlyArray<readonly [string, Settings["senders"]]>)(
+        "a commit refuses %s, and writes nothing",
+        async (_, senders) => {
+          await expect(
+            alice.commit([{ op: "set", entity: "settings", set: { senders } }]),
+          ).rejects.toThrow(/settings/i);
+          expect(await alice.log()).toEqual([]);
+        },
+      );
+    });
+
     describe("reads", () => {
       const spread = () =>
         alice.commit([
@@ -840,6 +860,17 @@ export function storeContract(name: string, make: () => Promise<Harness>) {
         expect(byId(found.rows)).toEqual(["gone", "t10", "t20", "t30", "t50"]);
         expect(found.payees).toEqual([{ key: "SHOP", categoryId: "c", suggestedCategoryId: null }]);
         expect(found.rows.find((row) => row.id === "t10")).toEqual(await alice.transaction("t10"));
+      });
+
+      test("nearby gives a row once, however many windows hold it", async () => {
+        await seed();
+        const all = { from: 0, before: Number.MAX_SAFE_INTEGER };
+        for (const payeeKeys of [[], ["SHOP"]]) {
+          const found = await alice.go(
+            alice.store.nearby({ windows: [all, all, all], payeeKeys }),
+          );
+          expect(byId(found.rows)).toEqual(["t"]);
+        }
       });
 
       test("nearby and sourcesById answer each part alone, and nothing for nothing", async () => {

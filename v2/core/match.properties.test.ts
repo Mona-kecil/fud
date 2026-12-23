@@ -39,6 +39,7 @@ const sighting = ({ stated, fee, copy, ...rest }: Side): Sighting => {
   return {
     ...rest,
     copy,
+    wording: copy,
     toTheSecond: copy === "a",
     dayOnly: copy === "c",
     statedIdr,
@@ -72,7 +73,7 @@ const candidate = (spec: Side): Candidate => {
               rateSource: "statement",
             },
     }),
-    reports: [{ sender, reference, copy, figures }],
+    reports: [{ sender, reference, copy, wording: sight.wording, figures, statedIdr }],
   };
 };
 

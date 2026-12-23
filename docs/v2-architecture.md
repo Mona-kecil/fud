@@ -334,7 +334,8 @@ Each side carries the money its source printed: amount, total, amount plus fee, 
 
 | Evidence | Result |
 | --- | --- |
-| Same sender, every copied field the same, time printed to the second | link: the bank sent it twice |
+| Same sender, every copied field, item name and note the same, time printed to the second | link: the bank sent it twice |
+| Same sender, every copied field the same, item name or note not | ask: a tip can match its fare |
 | Other sender, equal money, within 3 days, and one side's reference equals the other's or appears as a whole word in its counterparty, one candidate | link |
 | Same sender, every copied field the same, no time or no seconds | ask |
 | Same sender, same reference and equal money, within 3 days, anything else differs | ask |
@@ -348,7 +349,7 @@ Each side carries the money its source printed: amount, total, amount plus fee, 
 
 - To ask is to post the item as `pending: duplicate`. It stays out of every total until the Owner answers. The screen finds the candidates again with the same function, so the row stores no pointer.
 - To link is to add the source to the row's `alsoSourceIds`, and to fill an empty note. The row keeps its money, counterparty and time. A stated rupiah amount replaces a market rate.
-- "Every copied field" leaves out the item name and the note, where the model's wording drifts.
+- "Every copied field" leaves out the item name and the note, since the model's wording drifts there. They are compared apart, whatever their case and spacing. A match on the copied fields is proof only when the name and note match too. A name or note on one side only is a difference. A resend whose wording drifted asks, and that is the price: a Grab tip can repeat its ride's code, time and sum.
 - **One charge takes one source per sender.** A row that already has a source from the item's sender is only a candidate for the same-sender rules. The sender is the matched domain. For forwarded mail it is the subject, since all of it comes from the Owner's address.
 - **Only a posted row or one in `pending: fx` takes a link.** Evidence that points at any other pending row asks.
 - **The answers.** "Another payment" posts the row. "Same payment" keeps one of the two rows, deletes the other and moves its sources over. By default it keeps the row whose rupiah a source printed over one priced at a market rate, then the larger amount, since that one includes the fee. The edits hold whole source lists, so whoever commits an answer pins `head`.

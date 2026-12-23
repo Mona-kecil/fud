@@ -22,7 +22,7 @@ import type {
 } from "../core/model.ts";
 import { CurrentOwner, type Page, type PageQuery, type TxCursor } from "../core/services.ts";
 import { makeD1 } from "../store/d1/adapter.ts";
-import { v1Scale } from "./money.ts";
+import { fromV1, toV1 } from "./money.ts";
 import { ownerIds, ownerRows, type V1Owner } from "./plan.ts";
 import { categoryRows, tripLabel, type Row, type V1Dump } from "./v1.ts";
 
@@ -114,7 +114,7 @@ const openDrafts = (v1: V1Owner) =>
   v1.ingestionSources.filter((row) => row.status === "draft" && row.expiresAt > v1.asOf);
 
 const v1Money = ({ money }: Pick<Transaction, "money">) => ({
-  amountMinor: money.amount * v1Scale(money.currency),
+  amountMinor: toV1(money.amount, money.currency),
   currency: money.currency,
 });
 
@@ -387,7 +387,7 @@ function settledRows(v1: V1Owner, v2: V2, shown: Shown, note: Note) {
   for (const { payeeKey: name, currency, amount } of v2.dismissals) {
     const paid = v1.transactions
       .filter((row) => payeeKey(row.counterparty) === name && row.currency === currency)
-      .map((row) => row.amountMinor / v1Scale(currency));
+      .map((row) => fromV1(row.amountMinor, currency));
     if (amount < Math.min(...paid) || amount > Math.max(...paid))
       note("dismissal", { name, amount });
   }

@@ -13,12 +13,17 @@ export function written(instant: number) {
   return { dateText: iso.slice(0, 10), timeText: iso.slice(11, 19) };
 }
 
-export const mail = (messageId: string, from: string, receivedAt: number): GmailSource => ({
+export const mail = (
+  messageId: string,
+  from: string,
+  receivedAt: number,
+  subject = "Bukti transaksi",
+): GmailSource => ({
   kind: "gmail",
   mailbox: "kotak@contoh.test",
   messageId,
   from,
-  subject: "Bukti transaksi",
+  subject,
   receivedAt,
 });
 

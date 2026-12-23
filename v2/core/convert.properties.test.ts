@@ -1,6 +1,6 @@
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/vitest";
-import { expect } from "vitest";
+import { expect, test } from "vitest";
 import { impliedRate, toIdr } from "./convert.ts";
 import { minor } from "./fixtures.ts";
 import { decimalsOf } from "./money.ts";
@@ -64,7 +64,11 @@ propTest(
       const money = { amount: minor(amount), currency };
       const rate = impliedRate(money, minor(idr));
       // Ten places cannot hold a rate below one ten-billionth.
-      if (rate !== "0") expect(toIdr(money, rate), rate).toBe(idr);
+      if (rate !== "0") expect(toIdr(money, rate!), rate!).toBe(idr);
     },
   ),
 );
+
+test("no rate comes from a zero amount", () => {
+  expect(impliedRate({ amount: minor(0), currency: "USD" }, minor(100))).toBeNull();
+});

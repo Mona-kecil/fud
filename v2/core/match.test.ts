@@ -27,6 +27,7 @@ const sighting = (over: Partial<Sighting> = {}): Sighting => ({
   sender: "merchant.test",
   reference: null,
   copy: "item",
+  wording: "",
   figures: [],
   toTheSecond: true,
   dayOnly: false,
@@ -43,7 +44,17 @@ const candidate = (
   report: Partial<Report> = {},
 ): Candidate => ({
   row: row({ occurredAt: noon, counterparty: "REKAAN JAKARTA", ...over }),
-  reports: [{ sender: "bank.test", reference: null, copy: "row", figures: [], ...report }],
+  reports: [
+    {
+      sender: "bank.test",
+      reference: null,
+      copy: "row",
+      wording: "",
+      figures: [],
+      statedIdr: null,
+      ...report,
+    },
+  ],
   dayOnly: false,
   onlyItem: true,
 });
@@ -75,6 +86,11 @@ describe("proof links", () => {
     expect(outcome(unreferenced, [candidate()])).toBe("link t");
   });
 
+  test("the same fields under another name ask", () => {
+    const item = sighting({ sender: "bank.test", copy: "row", wording: "tip" });
+    expect(outcome(item, [candidate({ id: "ride" })])).toBe("duplicate ride");
+  });
+
   test("a copy joins the row that holds it, not another its reference fits", () => {
     const item = sighting({ ...sameBank, copy: "row" });
     const rows = [
@@ -101,8 +117,10 @@ describe("proof links", () => {
 
   test("a code must stand as a word, be long and hold a digit", () => {
     const rows = [candidate({ counterparty: "GOJ* XA-7XY12345Z 99999 ABCDEFGH" })];
+    // Other money, so nothing but the code could make it ask.
+    const item = sighting({ money: rupiah(9_000_000), occurredAt: noon + 2 * hour });
     for (const reference of ["A-7XY12345", "99999", "ABCDEFGH"])
-      expect(outcome(sighting({ reference, occurredAt: noon + 2 * hour }), rows)).toBe("new");
+      expect(outcome({ ...item, reference }, rows)).toBe("new");
   });
 
   test.each([
@@ -150,10 +168,59 @@ describe("anything less asks", () => {
   });
 
   // Words no longer link: the names match and it still asks.
-  test.each(["REKAAN JAKARTA", "Lain"])("equal money within the hour, named %s", (counterparty) => {
+  test.each(["REKAAN JAKARTA", "Lain"])("equal money within a day, named %s", (counterparty) => {
     const rows = [candidate({ counterparty })];
-    expect(outcome(sighting({ occurredAt: noon + hour }), rows)).toBe("duplicate t");
-    expect(outcome(sighting({ occurredAt: noon + hour + 1 }), rows)).toBe("new");
+    expect(outcome(sighting({ occurredAt: noon + day }), rows)).toBe("duplicate t");
+    expect(outcome(sighting({ occurredAt: noon - day }), rows)).toBe("duplicate t");
+    expect(outcome(sighting({ occurredAt: noon + day + 1 }), rows)).toBe("new");
+    expect(outcome(sighting({ occurredAt: noon + day, sender: "bank.test" }), rows)).toBe("new");
+  });
+
+  test("related money asks within an hour only", () => {
+    const item = sighting({ money: rupiah(101), figures: [rupiah(100)], counterparty: "Lain" });
+    expect(outcome({ ...item, occurredAt: noon + hour }, [candidate()])).toBe("duplicate t");
+    expect(outcome({ ...item, occurredAt: noon + hour + 1 }, [candidate()])).toBe("new");
+  });
+
+  // Rp 10.000 is 1_000_000 sen.
+  describe("a fee the bank folded in", () => {
+    const rows = [candidate({ money: rupiah(2_500_000) })];
+    const bank = sighting({ money: rupiah(3_500_000), occurredAt: noon + hour });
+
+    test("at most Rp 10.000 apart, within an hour, a word shared: asks, from either side", () => {
+      expect(outcome(bank, rows)).toBe("duplicate t");
+      expect(outcome({ ...bank, money: rupiah(1_500_000) }, rows)).toBe("duplicate t");
+    });
+
+    test.each([
+      ["more apart", sighting({ money: rupiah(3_500_001) })],
+      ["no word shared", { ...bank, counterparty: "Lain" }],
+      ["over an hour apart", { ...bank, occurredAt: noon + hour + 1 }],
+      ["one sender", { ...bank, sender: "bank.test" }],
+    ])("%s asks nothing", (_, item) => {
+      expect(outcome(item, rows)).toBe("new");
+    });
+
+    test("is a rupiah fee: two foreign amounts that close are two payments", () => {
+      const foreign = [candidate({ money: usd(500) })];
+      expect(outcome(sighting({ money: usd(600) }), foreign)).toBe("new");
+    });
+  });
+
+  test("two stated rupiah that differ are not equal money", () => {
+    const item = sighting({ money: usd(1_000), statedIdr: minor(16_500_000), reference: ref });
+    const stated = (amount: number) => ({ ...statement, amount: minor(amount) });
+    const byRate = candidate({ money: usd(1_000), reference: ref, idr: stated(16_000_000) });
+    expect(outcome(item, [byRate])).toBe("duplicate t");
+    expect(outcome({ ...item, statedIdr: minor(16_000_000) }, [byRate])).toBe("link t");
+    expect(outcome({ ...item, statedIdr: null }, [byRate])).toBe("link t");
+    // A closed row keeps its market rate, and its sources still say what the bank took.
+    const bySource = candidate(
+      { money: usd(1_000), reference: ref },
+      { statedIdr: minor(16_000_000) },
+    );
+    expect(outcome(item, [bySource])).toBe("duplicate t");
+    expect(outcome({ ...item, statedIdr: minor(16_000_000) }, [bySource])).toBe("link t");
   });
 
   test("a printed figure meets a printed figure: the bank's price with its fee", () => {
@@ -166,7 +233,8 @@ describe("anything less asks", () => {
     const shop = sighting({ money: rupiah(1_000) });
     const rows = [candidate({ money: rupiah(1_025) }, { figures: [rupiah(1_000)] })];
     expect(outcome(shop, rows)).toBe("duplicate t");
-    expect(outcome(shop, [candidate({ money: rupiah(1_025) })])).toBe("new");
+    const unnamed = candidate({ money: rupiah(1_025), counterparty: "Lain" });
+    expect(outcome(shop, [unnamed])).toBe("new");
   });
 
   test("two currencies with no figure in common ask when a word is shared", () => {
@@ -174,8 +242,8 @@ describe("anything less asks", () => {
     expect(outcome(item, [candidate()])).toBe("duplicate t");
     expect(outcome(item, [candidate({ counterparty: "Lain" })])).toBe("new");
     expect(outcome({ ...item, occurredAt: noon + hour + 1 }, [candidate()])).toBe("new");
-    // One currency and two amounts are two payments, whatever the names.
-    expect(outcome(sighting({ money: rupiah(101) }), [candidate()])).toBe("new");
+    // One currency and two amounts further apart than a fee are two payments.
+    expect(outcome(sighting({ money: rupiah(1_000_101) }), [candidate()])).toBe("new");
   });
 });
 
@@ -205,16 +273,24 @@ describe("a deleted row answers to proof alone", () => {
     expect(outcome(item, [only])).toBe("duplicate t");
   });
 
+  test("equal money within an hour asks", () => {
+    expect(outcome(sighting({ occurredAt: noon + hour }), [deleted()])).toBe("duplicate t");
+  });
+
   test.each([
-    ["equal money within the hour", sighting(), deleted()],
-    ["a copy without seconds", sighting({ sender: "bank.test", copy: "row", toTheSecond: false }), deleted()],
+    ["equal money after an hour", sighting({ occurredAt: noon + hour + 1 }), deleted()],
+    ["related money", sighting({ money: rupiah(101), figures: [rupiah(100)] }), deleted()],
+    ["a copy without seconds, hours on", sighting({ sender: "bank.test", copy: "row", toTheSecond: false, occurredAt: noon + 2 * hour }), deleted()],
     ["a reference with other money", sighting({ reference: ref, money: rupiah(101) }), deleted({ reference: ref })],
   ])("%s does nothing", (_, item, only) => {
     expect(outcome(item, [only])).toBe("new");
   });
 
   test("a second row that fits the reference leaves no proof, and only the live one asks", () => {
-    const rows = [deleted({ id: "a", reference: ref }), candidate({ id: "b", reference: ref })];
+    const rows = [
+      deleted({ id: "a", reference: ref, occurredAt: noon - 2 * hour }),
+      candidate({ id: "b", reference: ref }),
+    ];
     expect(outcome(sighting({ reference: ref }), rows)).toBe("duplicate b");
   });
 
@@ -235,31 +311,38 @@ describe("a deleted row answers to proof alone", () => {
   });
 });
 
-describe("a side that prints no time asks all day", () => {
-  // Noon UTC+7 on the 10th, and the two ends of that day in Jakarta.
+describe("a side that prints no time asks a day each way", () => {
+  // Noon UTC+7 on the 10th. The row is timed, the item dated, unless a case says.
   const start = Date.UTC(2026, 5, 9, 17);
   const end = start + day - 1;
   const untimed = { ...candidate(), dayOnly: true };
+  const near = [start - day, noon - day - hour, noon + day + hour, end + day];
+  const far = [start - day - 1, end + day + 1];
 
-  test.each([start, end])("the item has no time", (occurredAt) => {
+  test.each(near)("the item has no time, and is at %i", (occurredAt) => {
     expect(outcome(sighting({ dayOnly: true, occurredAt }), [candidate()])).toBe("duplicate t");
   });
 
-  test.each([start, end])("the row has no time", (occurredAt) => {
+  test.each(near)("the row has no time, and the item is at %i", (occurredAt) => {
     expect(outcome(sighting({ occurredAt }), [untimed])).toBe("duplicate t");
   });
 
-  test.each([start - 1, end + 1])("the day before and after are other days", (occurredAt) => {
+  test.each(far)("two local days away is another payment", (occurredAt) => {
     expect(outcome(sighting({ dayOnly: true, occurredAt }), [candidate()])).toBe("new");
   });
 
   test("a printed figure the two share is enough", () => {
-    const item = sighting({ dayOnly: true, occurredAt: end, money: rupiah(101), figures: [rupiah(100)] });
+    const item = sighting({
+      dayOnly: true,
+      occurredAt: end,
+      money: rupiah(101),
+      figures: [rupiah(100)],
+    });
     expect(outcome(item, [candidate()])).toBe("duplicate t");
   });
 
   test.each([
-    ["two printed times", sighting({ occurredAt: end })],
+    ["two printed times", sighting({ occurredAt: noon + day + hour })],
     ["other money", sighting({ dayOnly: true, occurredAt: end, money: rupiah(101) })],
     ["the same sender", sighting({ dayOnly: true, occurredAt: end, sender: "bank.test" })],
   ])("%s ask nothing", (_, item) => {
@@ -380,6 +463,30 @@ describe("a mail's figures and copy", () => {
     ]);
   });
 
+  test("seconds written beside the date count, and a dotted date is no time", () => {
+    const written = (dateText: string, timeText: string | null) =>
+      sight(extracted({ dateText, timeText })).toTheSecond;
+    expect(written("10 Jun 2026 12:00:05", null)).toBe(true);
+    expect(written("10.06.2026", "12:00")).toBe(false);
+    expect(written("10.06.2026", null)).toBe(false);
+  });
+
+  test("an item's name and note are its wording, not its copy", () => {
+    const plain = sight(extracted({}));
+    const named = sight(extracted({ itemText: "Kopi", note: "Pagi" }));
+    expect(named.copy).toBe(plain.copy);
+    expect(named.wording).not.toBe(plain.wording);
+  });
+
+  test("wording is the same whatever its case and spacing", () => {
+    const wording = (itemText: string | null, note: string | null = null) =>
+      sight(extracted({ itemText, note })).wording;
+    expect(wording(" Kopi   Susu ")).toBe(wording("kopi susu"));
+    expect(wording("")).toBe(wording(null));
+    expect(wording("Kopi")).not.toBe(wording(null, "Kopi"));
+    expect(wording("Ride")).not.toBe(wording("Tip"));
+  });
+
   test("seconds and a date make a time to the second", () => {
     expect(sight(extracted()).toTheSecond).toBe(true);
     expect(sight(extracted({ timeText: "12:00" })).toTheSecond).toBe(false);
@@ -389,7 +496,7 @@ describe("a mail's figures and copy", () => {
   test("a copy differs with any copied field, and not with a label", () => {
     const first = sight(extracted()).copy;
     expect(sight(extracted({ bankTransfer: true, categorySure: true })).copy).toBe(first);
-    for (const over of [{ note: "x" }, { itemText: "x" }, { accountText: "x" }])
+    for (const over of [{ referenceText: "x" }, { accountText: "x" }, { timeText: "12:00:01" }])
       expect(sight(extracted(over)).copy).not.toBe(first);
   });
 
@@ -524,6 +631,23 @@ describe("the Owner's answer", () => {
   });
 
   const market = { ...statement, rateSource: "frankfurter" as const };
+
+  test("a kept row that waits as a duplicate goes on waiting", () => {
+    const waiting = onRecord({ status: "pending", pendingReason: "duplicate", money: rupiah(99) });
+    const [, kept] = answerDuplicate(pending, { sameAs: waiting }, context);
+    expect(kept).toMatchObject({ id: "p" });
+    expect(kept).not.toHaveProperty("set.status");
+  });
+
+  test.each([
+    ["the larger of two stated rupiah", statement, { ...statement, amount: minor(101) }],
+    ["the larger of two market rupiah", market, { ...market, amount: minor(101) }],
+    ["a row with a rate over one without", null, market],
+  ])("on equal foreign money, keeps %s", (_, onRecordIdr, pendingIdr) => {
+    const asked = { ...pending, money: usd(5), idr: pendingIdr };
+    const target = onRecord({ money: usd(5), idr: onRecordIdr });
+    expect(answerDuplicate(asked, { sameAs: target }, context)[0]).toEqual(gone("r"));
+  });
 
   test.each(["statement", "owner"] as const)(
     "keeps a rate by %s over a larger one at the market",

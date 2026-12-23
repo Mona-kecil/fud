@@ -127,13 +127,12 @@ function priced(
 ): Transaction["idr"] {
   const { money, statedIdr } = resolved;
   if (money.currency === "IDR") return null;
-  if (statedIdr !== null)
-    return {
-      amount: statedIdr,
-      rate: impliedRate(money, statedIdr),
-      rateDate: date,
-      rateSource: "statement",
-    };
+  if (statedIdr !== null) {
+    const rate = impliedRate(money, statedIdr);
+    return rate === null
+      ? null
+      : { amount: statedIdr, rate, rateDate: date, rateSource: "statement" };
+  }
   const quoted = rates.get(rateKey(money.currency, date));
   if (!quoted) return null;
   const amount = toIdr(money, quoted.rate);

@@ -2,15 +2,18 @@ import { Minor, type Money } from "./model.ts";
 
 const zeroDecimal = new Set(["JPY", "KRW", "VND", "CLP", "ISK", "UGX", "XAF", "XOF"]);
 
+const threeDecimal = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
+
 export const knownCurrencies: ReadonlySet<string> = new Set(
   (
-    "AED AUD BDT BGN BHD BND BRL CAD CHF CLP CNY COP CZK DKK EGP EUR GBP HKD HUF IDR ILS INR ISK JPY KES KHR KRW KWD " +
-    "LAK LKR MAD MMK MOP MXN MYR NGN NOK NPR NZD OMR PEN PHP PKR PLN QAR RON RUB SAR SEK SGD THB TRY TWD UAH UGX USD " +
+    "AED AUD BDT BGN BHD BND BRL CAD CHF CLP CNY COP CZK DKK EGP EUR GBP HKD HUF IDR ILS INR ISK JOD JPY KES KHR KRW KWD " +
+    "LAK LKR MAD MMK MOP MXN MYR NGN NOK NPR NZD OMR PEN PHP PKR PLN QAR RON RUB SAR SEK SGD THB TND TRY TWD UAH UGX USD " +
     "VND XAF XOF ZAR"
   ).split(" "),
 );
 
-export const decimalsOf = (currency: string) => (zeroDecimal.has(currency) ? 0 : 2);
+export const decimalsOf = (currency: string) =>
+  zeroDecimal.has(currency) ? 0 : threeDecimal.has(currency) ? 3 : 2;
 
 const grouped = (whole: string, mark: string) =>
   new RegExp(`^\\d{1,3}(?:\\${mark}\\d{3})+$`).test(whole);
@@ -39,7 +42,14 @@ export function parseNumber(token: string, decimals: number): Minor | null {
     if (repeated) {
       if (!grouped(token, mark)) return null;
       whole = token.replaceAll(mark, "");
-    } else if (tail.length === 3 && head !== "0" && head.length >= 1 && head.length <= 3) {
+    } else if (
+      tail.length === 3 &&
+      head !== "0" &&
+      head.length >= 1 &&
+      head.length <= 3 &&
+      // A dinar has a thousand parts, so `1.500` is one and a half.
+      !(decimals === 3 && mark === ".")
+    ) {
       whole = head + tail;
     } else {
       whole = head;

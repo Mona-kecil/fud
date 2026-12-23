@@ -28,7 +28,7 @@ import {
 } from "../core/model.ts";
 import { repeatingSeries } from "../core/repeating.ts";
 import { MigrationError } from "./errors.ts";
-import { amountText, v1Scale } from "./money.ts";
+import { amountText, fromV1 } from "./money.ts";
 import { categoryRows, tableNames, tripLabel, type Row, type Rows, type V1Dump } from "./v1.ts";
 
 export type V1Owner = Rows & {
@@ -130,10 +130,10 @@ const isBlank = ({ categoryId, suggestedCategoryId }: Payee) =>
 function moneyOf(amountMinor: number, currency: string, row: string): Transaction["money"] {
   if (!/^[A-Z]{3}$/.test(currency)) fail("money.currency", row, currency);
   if (amountMinor < 0) fail("money.negative", row);
-  const scale = v1Scale(currency);
+  const amount = fromV1(amountMinor, currency);
   // Zero-decimal currencies have no hundredths, so a remainder would be lost money.
-  if (amountMinor % scale) fail("money.fraction", row, `${currency} ${amountMinor}`);
-  return { amount: Minor.make(amountMinor / scale), currency };
+  if (!Number.isInteger(amount)) fail("money.fraction", row, `${currency} ${amountMinor}`);
+  return { amount: Minor.make(amount), currency };
 }
 
 type Facts = {

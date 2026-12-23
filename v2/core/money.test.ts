@@ -277,3 +277,14 @@ describe("display", () => {
     expect(formatIdrCompact(-250_000_000)).toBe("−Rp 2,5 jt");
   });
 });
+
+// Three decimals: a dot before three digits is a decimal mark, not a thousands mark.
+test.each([
+  ["KWD 1.500", 1_500, "KWD"],
+  ["BHD 0.125", 125, "BHD"],
+  ["OMR 12.5", 12_500, "OMR"],
+  ["JOD 1,234.500", 1_234_500, "JOD"],
+  ["TND 1.234,500", 1_234_500, "TND"],
+])("parseMoney(%s) is %i thousandths", (text, amount, currency) => {
+  expect(parseMoney(text)).toEqual({ amount, currency });
+});

@@ -1,4 +1,5 @@
 import { Clock, Effect, Schema, type Context, type Duration } from "effect";
+import { addDays } from "../core/calendar.ts";
 import { LocalDate } from "../core/model.ts";
 import { Fx, FxUnavailable, type Rate, type RateCache } from "../core/services.ts";
 
@@ -17,6 +18,7 @@ const decodeQuote = Schema.decodeUnknownOption(Schema.fromJsonString(Quote));
 const written = /"IDR"\s*:\s*([0-9.eE+-]+)/;
 
 const weekMs = 7 * 86_400_000;
+const recentDays = 30;
 
 const unavailable = (reason: FxUnavailable["reason"], httpStatus: number | null = null) =>
   new FxUnavailable({ reason, httpStatus });
@@ -28,7 +30,7 @@ export function frankfurterFx(options: {
   readonly timeout?: Duration.Input;
 }): Context.Service.Shape<typeof Fx> {
   const today = Clock.currentTimeMillis.pipe(
-    Effect.map((now) => new Date(now).toISOString().slice(0, 10)),
+    Effect.map((now) => new Date(now).toISOString().slice(0, 10) as LocalDate),
   );
   const ask = (currency: string, date: LocalDate) =>
     Effect.gen(function* () {
@@ -46,9 +48,10 @@ export function frankfurterFx(options: {
         }),
       );
       if (!response.ok) {
-        // A past day that is not found is a currency the service does not quote. Today may
-        // only be early.
-        if (response.status === 404 && date < (yield* today))
+        // A recent day that is over and not found is a currency the service does not quote.
+        // Today may only be early, and an old day may be older than the currency.
+        const day = yield* today;
+        if (response.status === 404 && date < day && date >= addDays(day, -recentDays))
           yield* options.cache
             .markUnserved(currency, yield* Clock.currentTimeMillis)
             .pipe(Effect.catchTag("StoreError", () => Effect.void));

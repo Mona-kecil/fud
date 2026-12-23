@@ -88,6 +88,19 @@ describe("Frankfurter", () => {
     expect(fx.stored.size).toBe(0);
   });
 
+  // Today is 2026-06-10, so the thirtieth day back is 2026-05-11.
+  test.each([
+    ["the day before today", "2026-06-09", "unserved"],
+    ["30 days back", "2026-05-11", "unserved"],
+    ["31 days back", "2026-05-10", "http"],
+    ["a day in 1998", "1998-06-10", "http"],
+    ["a day to come", "2026-06-11", "http"],
+  ])("a 404 for %s, then the next ask fails as %s", async (_, date, reason) => {
+    const fx = setup(() => new Response("{}", { status: 404 }));
+    await fx.failure(date as LocalDate);
+    expect(await fx.failure(saturday)).toMatchObject({ reason });
+  });
+
   test("asks again about an unserved currency only after a week", async () => {
     const fx = setup(() => new Response("{}", { status: 404 }));
     expect(await fx.failure(saturday)).toMatchObject({ reason: "http", httpStatus: 404 });

@@ -1,7 +1,10 @@
+import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import { groups } from "../../domain/groups";
 import { groupLabels } from "../../domain/reportText";
+import { parseMoney } from "../core/money.ts";
 import { defaultSettings } from "../core/commit.ts";
+import { Settings } from "../core/model.ts";
 import { MigrationError } from "./errors.ts";
 import type { OwnerPlan } from "./plan.ts";
 import { ownerIds, ownerRows, planOwner } from "./plan.ts";
@@ -161,6 +164,17 @@ describe("transactions", () => {
     const plan = planFor(payment("t1", { currency: "JPY", amountMinor: 150_000 }));
     expect(txn(plan, "t1").money).toEqual({ amount: 1_500, currency: "JPY" });
     expect(source(plan, "e-t1").extraction?.items[0]?.amountText).toBe("JPY 1.500");
+  });
+
+  test.each([
+    [150, 1_500, "KWD 1.500"],
+    [123_456, 1_234_560, "KWD 1,234.560"],
+    [7, 70, "KWD 0.070"],
+  ])("V1's %i hundredths of a dinar are %i thousandths", (amountMinor, amount, text) => {
+    const plan = planFor(payment("t1", { currency: "KWD", amountMinor }));
+    expect(txn(plan, "t1").money).toEqual({ amount, currency: "KWD" });
+    expect(source(plan, "e-t1").extraction?.items[0]?.amountText).toBe(text);
+    expect(parseMoney(text)).toEqual({ amount, currency: "KWD" });
   });
 
   test("a yen amount with a fraction stops the run", () => {
@@ -466,6 +480,12 @@ describe("history", () => {
       { kind: "forwarded", subject: "Fwd: Your invoice from Apple." },
     ]);
     expect(connected('["receipts"]')).toEqual([]);
+    const all = planFor({
+      gmailConnections: [
+        gmailConnection(ALICE, { sources: '["bca","klikbca","grab","apple","receipts"]' }),
+      ],
+    }).settings;
+    expect(Schema.is(Settings)(all)).toBe(true);
     expect(planFor({}).settings).toBeNull();
     expect(() => connected('["paypal"]')).toThrow("gmail.source.unknown");
   });
